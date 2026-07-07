@@ -1,0 +1,243 @@
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+
+function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("auth_token");
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    ...((options.headers as Record<string, string>) ?? {}),
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  if (!(options.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      `Cannot reach the server at ${API_BASE}. Make sure the backend is running.`,
+    );
+  }
+
+  if (res.status === 401) {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("auth_token");
+      localStorage.removeItem("auth_user");
+      window.location.href = "/login";
+    }
+    throw new Error("Unauthorized");
+  }
+
+  if (!res.ok) {
+    let message = `Request failed with status ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body.message) {
+        if (Array.isArray(body.message)) {
+          message = body.message.join(", ");
+        } else {
+          message = body.message;
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+    throw new Error(message);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  return res.json();
+}
+
+export interface User {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: User;
+}
+
+export interface GitHubAccount {
+  id: string;
+  userId: string;
+  githubUserId: number;
+  username: string;
+  avatarUrl: string | null;
+  createdAt: string;
+  repositoryCount?: number;
+}
+
+export interface Repository {
+  id: string;
+  githubAccountId: string;
+  githubRepoId: number;
+  name: string;
+  fullName: string;
+  description: string | null;
+  private: boolean;
+  htmlUrl: string;
+  cloneUrl: string | null;
+  language: string | null;
+  starsCount: number;
+  defaultBranch: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  name: string;
+  description: string | null;
+  avatarUrl: string | null;
+  repositoryMode: "single" | "dual" | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProjectRepositoryRole = "single" | "frontend" | "backend";
+
+export interface ProjectRepository {
+  id: string;
+  projectId: string;
+  repositoryId: string;
+  role: ProjectRepositoryRole;
+  repository: Repository;
+  createdAt: string;
+}
+
+export interface SetProjectRepositoriesInput {
+  mode: "single" | "dual";
+  repositories: { role: ProjectRepositoryRole; repositoryId: string }[];
+}
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string;
+  avatarUrl?: string;
+}
+
+export const api = {
+  getApiBase() {
+    return API_BASE;
+  },
+
+  auth: {
+    login(email: string, password: string) {
+      return request<AuthResponse>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+    },
+    register(data: {
+      firstName: string;
+      lastName: string;
+      email: string;
+      password: string;
+    }) {
+      return request<AuthResponse>("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+  },
+
+  github: {
+    getAccounts() {
+      return request<GitHubAccount[]>("/api/github/accounts");
+    },
+
+    connectWithToken(token: string) {
+      return request<GitHubAccount>("/api/github/accounts/token", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
+    },
+
+    disconnectAccount(accountId: string) {
+      return request<void>(`/api/github/accounts/${accountId}`, {
+        method: "DELETE",
+      });
+    },
+
+    getRepositories(accountId: string) {
+      return request<Repository[]>(
+        `/api/github/accounts/${accountId}/repositories`,
+      );
+    },
+
+    syncRepositories(accountId: string) {
+      return request<Repository[]>(
+        `/api/github/accounts/${accountId}/sync`,
+        { method: "POST" },
+      );
+    },
+  },
+
+  projects: {
+    list() {
+      return request<Project[]>("/api/projects");
+    },
+
+    get(id: string) {
+      return request<Project>(`/api/projects/${id}`);
+    },
+
+    create(data: CreateProjectInput) {
+      return request<Project>("/api/projects", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    update(id: string, data: Partial<CreateProjectInput>) {
+      return request<Project>(`/api/projects/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      });
+    },
+
+    remove(id: string) {
+      return request<void>(`/api/projects/${id}`, { method: "DELETE" });
+    },
+
+    getRepositories(id: string) {
+      return request<ProjectRepository[]>(`/api/projects/${id}/repositories`);
+    },
+
+    setRepositories(id: string, data: SetProjectRepositoriesInput) {
+      return request<ProjectRepository[]>(`/api/projects/${id}/repositories`, {
+        method: "PUT",
+        body: JSON.stringify(data),
+      });
+    },
+
+    clearRepositories(id: string) {
+      return request<void>(`/api/projects/${id}/repositories`, {
+        method: "DELETE",
+      });
+    },
+  },
+};

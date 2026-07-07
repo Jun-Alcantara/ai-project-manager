@@ -1,0 +1,157 @@
+"use client";
+
+import { useEffect } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Button, Separator } from "@heroui/react";
+import { FolderIcon, RectangleStackIcon } from "@heroicons/react/24/outline";
+import { useAuth } from "@/contexts/auth-context";
+import { ThemeToggle } from "@/components/theme-toggle";
+
+function HomeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className ?? "size-4"}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      viewBox="0 0 24 24"
+    >
+      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <polyline points="9 22 9 12 15 12 15 22" />
+    </svg>
+  );
+}
+
+function SignOutIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className ?? "size-4"}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      viewBox="0 0 24 24"
+    >
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" x2="9" y1="12" y2="12" />
+    </svg>
+  );
+}
+
+const defaultNavItems = [
+  { href: "/", label: "Home", icon: HomeIcon },
+  { href: "/projects", label: "Projects", icon: RectangleStackIcon },
+  { href: "/repositories", label: "Repositories", icon: FolderIcon },
+];
+
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { user, logout } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!user) {
+      router.push("/login");
+    }
+  }, [user, router]);
+
+  if (!user) return null;
+
+  const projectMatch = pathname.match(/^\/projects\/([^/]+)/);
+  const navItems = projectMatch
+    ? [
+        {
+          href: `/projects/${projectMatch[1]}`,
+          label: "General Settings",
+          icon: HomeIcon,
+        },
+      ]
+    : defaultNavItems;
+
+  const isActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    return pathname.startsWith(href);
+  };
+
+  return (
+    <div className="flex min-h-screen flex-1 bg-background">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
+        <Link href="/" className="flex items-center gap-2 px-2 pb-4">
+          <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-accent to-success" />
+          <div>
+            <p className="text-sm font-semibold text-foreground">Project Manager</p>
+            <p className="text-xs text-muted">AI-Powered</p>
+          </div>
+        </Link>
+
+        <Separator />
+
+        <nav className="mt-4 flex flex-1 flex-col gap-1">
+          {navItems.map((item) => {
+            const active = isActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  active
+                    ? "bg-accent font-medium text-accent-foreground"
+                    : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                }`}
+              >
+                <item.icon className="size-4" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <Separator />
+
+        <div className="mt-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between px-2">
+            <span className="text-xs text-muted">Theme</span>
+            <ThemeToggle />
+          </div>
+
+          <Button
+            variant="ghost"
+            fullWidth
+            className="justify-start gap-2 text-muted hover:text-foreground"
+            onPress={() => {
+              logout();
+              router.push("/login");
+            }}
+          >
+            <SignOutIcon />
+            Sign out
+          </Button>
+        </div>
+      </aside>
+
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-4xl p-6 md:p-10">
+          <div className="mb-6 flex items-center justify-between md:hidden">
+            <Link href="/">
+              <p className="text-sm font-semibold">Project Manager</p>
+            </Link>
+            <ThemeToggle />
+          </div>
+
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}
