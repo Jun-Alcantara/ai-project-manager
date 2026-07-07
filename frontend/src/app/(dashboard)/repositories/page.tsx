@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Dropdown,
@@ -426,18 +425,16 @@ export default function RepositoriesPage() {
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <p className="truncate text-sm font-medium text-foreground">
+                                <p className="min-w-0 truncate text-sm font-medium text-foreground">
                                 {repo.fullName}
                               </p>
-                              {repo.private && (
-                                <Badge className="shrink-0">
-                                  <LockClosedIcon
-                                    aria-hidden="true"
-                                    className="size-3"
-                                  />
-                                  Private
-                                </Badge>
-                              )}
+                              <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted">
+                                <LockClosedIcon
+                                  aria-hidden="true"
+                                  className="size-3"
+                                />
+                                Private
+                              </span>
                             </div>
                             {repo.description && (
                               <p className="mt-0.5 line-clamp-1 text-xs text-muted">

@@ -28,6 +28,7 @@ import {
   type ProjectRepositoryRole,
   type Repository,
 } from "@/lib/api";
+import { CloneProgress } from "@/components/clone-progress";
 
 type Mode = "single" | "dual";
 
@@ -360,6 +361,10 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
             </Button>
           </Card.Content>
         </Card>
+      )}
+
+      {isConnected && links.length > 0 && (
+        <CloneProgress projectId={projectId} links={links} />
       )}
 
       <Modal.Backdrop

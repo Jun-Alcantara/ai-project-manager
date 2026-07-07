@@ -70,7 +70,7 @@ export class ProjectsService {
     await this.findOne(projectId, userId);
     return this.projectRepoLinkRepo.find({
       where: { projectId },
-      relations: { repository: { githubAccount: true } },
+      relations: { repository: { githubAccount: true }, project: true },
       order: { role: 'ASC' },
     });
   }

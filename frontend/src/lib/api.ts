@@ -133,6 +133,28 @@ export interface SetProjectRepositoriesInput {
   repositories: { role: ProjectRepositoryRole; repositoryId: string }[];
 }
 
+export type CloneJobStatus = "pending" | "cloning" | "cloned" | "failed";
+
+export interface CloneJob {
+  role: string;
+  repositoryId: string;
+  status: CloneJobStatus;
+  log: string[];
+  startTime: string | null;
+  endTime: string | null;
+  error: string | null;
+}
+
+export type CloneSessionStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface CloneSession {
+  projectId: string;
+  status: CloneSessionStatus;
+  jobs: CloneJob[];
+  startTime: string;
+  endTime: string | null;
+}
+
 export interface CreateProjectInput {
   name: string;
   description?: string;
@@ -238,6 +260,28 @@ export const api = {
       return request<void>(`/api/projects/${id}/repositories`, {
         method: "DELETE",
       });
+    },
+
+    clone(id: string) {
+      return request<CloneSession>(`/api/projects/${id}/clone`, {
+        method: "POST",
+      });
+    },
+
+    getCloneStatus(id: string) {
+      return request<CloneSession | null>(`/api/projects/${id}/clone/status`);
+    },
+
+    cancelClone(id: string) {
+      return request<{ cancelled: boolean }>(
+        `/api/projects/${id}/clone/cancel`,
+        { method: "POST" },
+      );
+    },
+
+    getCloneStreamUrl(id: string): string {
+      const token = getToken();
+      return `${API_BASE}/api/projects/${id}/clone/stream?token=${encodeURIComponent(token ?? "")}`;
     },
   },
 };
