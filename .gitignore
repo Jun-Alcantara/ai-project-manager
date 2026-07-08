@@ -1,5 +1,5 @@
 .playwright-mcp
-projects/
+/projects/
 backend/.env
 backend/node_modules
 frontend/.env
