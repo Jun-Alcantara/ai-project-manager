@@ -4,7 +4,11 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button, Separator } from "@heroui/react";
-import { FolderIcon, RectangleStackIcon } from "@heroicons/react/24/outline";
+import {
+  ChatBubbleLeftRightIcon,
+  FolderIcon,
+  RectangleStackIcon,
+} from "@heroicons/react/24/outline";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -76,11 +80,17 @@ export default function DashboardLayout({
           label: "General Settings",
           icon: HomeIcon,
         },
+        {
+          href: `/projects/${projectMatch[1]}/chat`,
+          label: "Chat",
+          icon: ChatBubbleLeftRightIcon,
+        },
       ]
     : defaultNavItems;
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
+    if (projectMatch) return pathname === href;
     return pathname.startsWith(href);
   };
 

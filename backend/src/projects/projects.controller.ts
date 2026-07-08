@@ -59,10 +59,7 @@ export class ProjectsController {
   }
 
   @Get(':id/repositories')
-  getRepositories(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ) {
+  getRepositories(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     return this.projectsService.getRepositories(id, req.user.id);
   }
 
@@ -77,10 +74,7 @@ export class ProjectsController {
 
   @Delete(':id/repositories')
   @HttpCode(HttpStatus.NO_CONTENT)
-  clearRepositories(
-    @Param('id') id: string,
-    @Req() req: AuthenticatedRequest,
-  ) {
+  clearRepositories(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     return this.projectsService.clearRepositories(id, req.user.id);
   }
 }

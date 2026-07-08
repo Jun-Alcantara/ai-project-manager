@@ -17,6 +17,7 @@ const users_module_1 = require("./users/users.module");
 const github_module_1 = require("./github/github.module");
 const repositories_module_1 = require("./repositories/repositories.module");
 const projects_module_1 = require("./projects/projects.module");
+const ai_module_1 = require("./ai/ai.module");
 let AppModule = class AppModule {
 };
 exports.AppModule = AppModule;
@@ -43,6 +44,7 @@ exports.AppModule = AppModule = __decorate([
             github_module_1.GitHubModule,
             repositories_module_1.RepositoriesModule,
             projects_module_1.ProjectsModule,
+            ai_module_1.AiModule,
         ],
         controllers: [app_controller_1.AppController],
         providers: [app_service_1.AppService],

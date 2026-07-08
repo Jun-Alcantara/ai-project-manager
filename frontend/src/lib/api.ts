@@ -155,6 +155,22 @@ export interface CloneSession {
   endTime: string | null;
 }
 
+export interface ChatSession {
+  id: string;
+  projectId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+}
+
 export interface CreateProjectInput {
   name: string;
   description?: string;
@@ -282,6 +298,50 @@ export const api = {
     getCloneStreamUrl(id: string): string {
       const token = getToken();
       return `${API_BASE}/api/projects/${id}/clone/stream?token=${encodeURIComponent(token ?? "")}`;
+    },
+
+    // Chat
+    createChatSession(projectId: string, title: string) {
+      return request<ChatSession>(
+        `/api/projects/${projectId}/chat/sessions`,
+        { method: "POST", body: JSON.stringify({ title }) },
+      );
+    },
+
+    listChatSessions(projectId: string) {
+      return request<ChatSession[]>(
+        `/api/projects/${projectId}/chat/sessions`,
+      );
+    },
+
+    getChatSession(projectId: string, sessionId: string) {
+      return request<ChatSession & { messages: ChatMessage[] }>(
+        `/api/projects/${projectId}/chat/sessions/${sessionId}`,
+      );
+    },
+
+    getChatStreamUrl(
+      projectId: string,
+      sessionId: string,
+      message: string,
+    ): string {
+      const token = getToken();
+      const params = new URLSearchParams({
+        sessionId,
+        message,
+        token: token ?? "",
+      });
+      return `${API_BASE}/api/projects/${projectId}/chat/stream?${params.toString()}`;
+    },
+
+    saveFile(projectId: string, filePath: string, content: string) {
+      return request<{ path: string }>(
+        `/api/projects/${projectId}/files`,
+        {
+          method: "POST",
+          body: JSON.stringify({ path: filePath, content }),
+        },
+      );
     },
   },
 };

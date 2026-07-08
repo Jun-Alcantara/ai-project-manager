@@ -8,6 +8,7 @@ import { UsersModule } from './users/users.module';
 import { GitHubModule } from './github/github.module';
 import { RepositoriesModule } from './repositories/repositories.module';
 import { ProjectsModule } from './projects/projects.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { ProjectsModule } from './projects/projects.module';
     GitHubModule,
     RepositoriesModule,
     ProjectsModule,
+    AiModule,
   ],
   controllers: [AppController],
   providers: [AppService],
