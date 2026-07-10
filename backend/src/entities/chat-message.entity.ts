@@ -26,6 +26,9 @@ export class ChatMessage {
   @Column({ type: 'text' })
   content: string;
 
+  @Column({ type: 'jsonb', nullable: true })
+  metadata: Record<string, unknown> | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

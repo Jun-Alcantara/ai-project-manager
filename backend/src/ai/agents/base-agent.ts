@@ -2,6 +2,7 @@ import type {
   AIEngine,
   ChatMessage,
   GenerateOptions,
+  StreamEvent,
 } from '../engine/ai-engine.interface';
 
 export abstract class BaseAIAgent {
@@ -16,16 +17,16 @@ export abstract class BaseAIAgent {
     prompt: string,
     messages: ChatMessage[],
     options?: GenerateOptions,
-  ): AsyncIterable<string> {
+  ): AsyncIterable<StreamEvent> {
     const systemPrompt = this.getSystemPrompt();
 
-    for await (const chunk of this.engine.generateStream(
+    for await (const event of this.engine.generateStream(
       systemPrompt,
       prompt,
       messages,
       options,
     )) {
-      yield chunk;
+      yield event;
     }
   }
 }

@@ -31,7 +31,13 @@ export class ChatController {
     @Param('projectId') projectId: string,
     @Body() dto: CreateSessionDto,
   ) {
-    return this.aiService.createSession(projectId, dto.title);
+    return this.aiService.createSession(projectId, dto.title, dto.agentId);
+  }
+
+  @Get('chat/agents')
+  @UseGuards(JwtAuthGuard)
+  listAgents() {
+    return this.aiService.listAgents();
   }
 
   @Get('chat/sessions')
@@ -86,16 +92,23 @@ export class ChatController {
     }, 15000);
 
     try {
-      for await (const chunk of this.aiService.streamChat(
+      for await (const event of this.aiService.streamChat(
         sessionId,
         projectId,
         message,
       )) {
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (line.trim()) {
-            res.write(`data: ${JSON.stringify({ content: line })}\n\n`);
-          }
+        if (event.type === 'tool_call') {
+          res.write(
+            `data: ${JSON.stringify({ tool_call: { name: event.name, input: event.input } })}\n\n`,
+          );
+        } else if (event.type === 'tool_progress') {
+          res.write(
+            `data: ${JSON.stringify({ tool_progress: { toolName: event.toolName, content: event.content } })}\n\n`,
+          );
+        } else if (event.type === 'title') {
+          res.write(`data: ${JSON.stringify({ title: event.content })}\n\n`);
+        } else {
+          res.write(`data: ${JSON.stringify({ content: event.content })}\n\n`);
         }
       }
 
@@ -115,5 +128,105 @@ export class ChatController {
   @HttpCode(HttpStatus.OK)
   saveFile(@Param('projectId') projectId: string, @Body() dto: SaveFileDto) {
     return this.aiService.saveFile(projectId, dto.path, dto.content);
+  }
+
+  @Get('opencode/stream')
+  async streamOpenCode(
+    @Param('projectId') projectId: string,
+    @Query('message') message: string,
+    @Query('token') token: string,
+    @Res() res: Response,
+  ) {
+    if (!token) {
+      throw new UnauthorizedException('Token query parameter is required');
+    }
+
+    try {
+      this.jwtService.verify(token);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    if (!message) {
+      res.status(400).json({ error: 'message is required' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    const keepalive = setInterval(() => {
+      res.write(': keepalive\n\n');
+    }, 15000);
+
+    try {
+      for await (const event of this.aiService.streamOpenCode(
+        projectId,
+        message,
+      )) {
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+      }
+      res.write(`event: done\ndata: {}\n\n`);
+    } catch (err) {
+      res.write(
+        `event: error\ndata: ${JSON.stringify({ message: err instanceof Error ? err.message : 'Stream failed' })}\n\n`,
+      );
+    } finally {
+      clearInterval(keepalive);
+      res.end();
+    }
+  }
+
+  @Get('claude-code/stream')
+  async streamClaudeCode(
+    @Param('projectId') projectId: string,
+    @Query('message') message: string,
+    @Query('token') token: string,
+    @Res() res: Response,
+  ) {
+    if (!token) {
+      throw new UnauthorizedException('Token query parameter is required');
+    }
+
+    try {
+      this.jwtService.verify(token);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    if (!message) {
+      res.status(400).json({ error: 'message is required' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    const keepalive = setInterval(() => {
+      res.write(': keepalive\n\n');
+    }, 15000);
+
+    try {
+      for await (const event of this.aiService.streamClaudeCode(
+        projectId,
+        message,
+      )) {
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+      }
+      res.write(`event: done\ndata: {}\n\n`);
+    } catch (err) {
+      res.write(
+        `event: error\ndata: ${JSON.stringify({ message: err instanceof Error ? err.message : 'Stream failed' })}\n\n`,
+      );
+    } finally {
+      clearInterval(keepalive);
+      res.end();
+    }
   }
 }

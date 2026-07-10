@@ -6,6 +6,7 @@ import * as path from 'path';
 import { ProjectsService } from './projects.service';
 import { GitHubService } from '../github/github.service';
 import type { ProjectRepository } from '../entities/project-repository.entity';
+import { resolveWorkspaceRoot } from '../common/workspace-path';
 
 export type CloneJobStatus = 'pending' | 'cloning' | 'cloned' | 'failed';
 export type CloneSessionStatus =
@@ -432,11 +433,10 @@ export class CloneService {
   }
 
   private resolveWorkspaceRoot(projectId: string): string {
-    const base = this.configService.get<string>(
-      'WORKSPACE_ROOT',
-      '../projects',
+    return resolveWorkspaceRoot(
+      this.configService.get<string>('WORKSPACE_ROOT'),
+      projectId,
     );
-    return path.resolve(process.cwd(), base, projectId);
   }
 
   private broadcast(projectId: string, event: CloneEvent): void {

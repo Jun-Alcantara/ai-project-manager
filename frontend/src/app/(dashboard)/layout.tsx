@@ -6,6 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Button, Separator } from "@heroui/react";
 import {
   ChatBubbleLeftRightIcon,
+  CommandLineIcon,
+  CpuChipIcon,
   FolderIcon,
   RectangleStackIcon,
 } from "@heroicons/react/24/outline";
@@ -85,6 +87,16 @@ export default function DashboardLayout({
           label: "Chat",
           icon: ChatBubbleLeftRightIcon,
         },
+        {
+          href: `/projects/${projectMatch[1]}/opencode`,
+          label: "Open Code",
+          icon: CommandLineIcon,
+        },
+        {
+          href: `/projects/${projectMatch[1]}/claude-code`,
+          label: "Claude Code",
+          icon: CpuChipIcon,
+        },
       ]
     : defaultNavItems;
 
@@ -94,9 +106,14 @@ export default function DashboardLayout({
     return pathname.startsWith(href);
   };
 
+  const isChatPage =
+    pathname.includes("/chat") ||
+    pathname.includes("/opencode") ||
+    pathname.includes("/claude-code");
+
   return (
-    <div className="flex min-h-screen flex-1 bg-background">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
+    <div className="flex h-screen overflow-hidden bg-background">
+      <aside className="hidden h-full w-64 shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
         <Link href="/" className="flex items-center gap-2 px-2 pb-4">
           <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-accent to-success" />
           <div>
@@ -150,18 +167,30 @@ export default function DashboardLayout({
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl p-6 md:p-10">
-          <div className="mb-6 flex items-center justify-between md:hidden">
+      {isChatPage ? (
+        <main className="flex flex-1 flex-col overflow-hidden">
+          <div className="mb-4 flex items-center justify-between p-4 pb-0 md:hidden">
             <Link href="/">
               <p className="text-sm font-semibold">Project Manager</p>
             </Link>
             <ThemeToggle />
           </div>
-
           {children}
-        </div>
-      </main>
+        </main>
+      ) : (
+        <main className="flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-4xl p-6 md:p-10">
+            <div className="mb-6 flex items-center justify-between md:hidden">
+              <Link href="/">
+                <p className="text-sm font-semibold">Project Manager</p>
+              </Link>
+              <ThemeToggle />
+            </div>
+
+            {children}
+          </div>
+        </main>
+      )}
     </div>
   );
 }

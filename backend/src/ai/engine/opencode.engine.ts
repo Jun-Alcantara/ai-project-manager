@@ -4,6 +4,7 @@ import type {
   AIEngine,
   ChatMessage,
   GenerateOptions,
+  StreamEvent,
 } from './ai-engine.interface';
 
 interface OpenCodeEngineConfig {
@@ -24,17 +25,30 @@ export class OpenCodeEngine implements AIEngine {
     this.deepseekApiKey = config.deepseekApiKey;
   }
 
+  generateTitle(userMessage: string): Promise<string> {
+    return Promise.resolve(
+      userMessage.slice(0, 60).trim() || 'New conversation',
+    );
+  }
+
   async generate(
     systemPrompt: string,
     prompt: string,
     messages: ChatMessage[],
     options?: GenerateOptions,
   ): Promise<string> {
-    const chunks: string[] = [];
-    for await (const chunk of this.generateStream(systemPrompt, prompt, messages, options)) {
-      chunks.push(chunk);
+    const parts: string[] = [];
+    for await (const event of this.generateStream(
+      systemPrompt,
+      prompt,
+      messages,
+      options,
+    )) {
+      if (event.type === 'text') {
+        parts.push(event.content);
+      }
     }
-    return chunks.join('');
+    return parts.join('');
   }
 
   async *generateStream(
@@ -42,7 +56,7 @@ export class OpenCodeEngine implements AIEngine {
     prompt: string,
     messages: ChatMessage[],
     options?: GenerateOptions,
-  ): AsyncIterable<string> {
+  ): AsyncIterable<StreamEvent> {
     const model = 'deepseek/deepseek-v4-pro';
 
     const previousMessages = messages
@@ -64,8 +78,12 @@ export class OpenCodeEngine implements AIEngine {
 
     const startTime = Date.now();
 
-    this.logger.log(`[${this.projectId}] Spawning: opencode run --dir ${this.workspaceRoot} --model ${model}`);
-    this.logger.log(`[${this.projectId}] Prompt: ${prompt.slice(0, 120)}${prompt.length > 120 ? '...' : ''}`);
+    this.logger.log(
+      `[${this.projectId}] Spawning: opencode run --dir ${this.workspaceRoot} --model ${model}`,
+    );
+    this.logger.log(
+      `[${this.projectId}] Prompt: ${prompt.slice(0, 120)}${prompt.length > 120 ? '...' : ''}`,
+    );
 
     const child = spawn(
       'opencode',
@@ -112,7 +130,7 @@ export class OpenCodeEngine implements AIEngine {
         if (trimmed) {
           lineCount++;
           outputCharCount += trimmed.length;
-          yield trimmed + '\n';
+          yield { type: 'text' as const, content: trimmed + '\n' };
         }
       }
     }
@@ -120,7 +138,7 @@ export class OpenCodeEngine implements AIEngine {
     if (buffer.trim()) {
       lineCount++;
       outputCharCount += buffer.trim().length;
-      yield buffer.trim();
+      yield { type: 'text' as const, content: buffer.trim() };
     }
 
     const stderr = decoder.decode(Buffer.concat(stderrParts));
@@ -139,7 +157,8 @@ export class OpenCodeEngine implements AIEngine {
         `[${this.projectId}] opencode failed (exit ${exitCode}, ${elapsed}s): ${stderr || 'no stderr'}`,
       );
       throw new Error(
-        stderr || `opencode failed with exit code ${exitCode} after ${elapsed}s`,
+        stderr ||
+          `opencode failed with exit code ${exitCode} after ${elapsed}s`,
       );
     }
 

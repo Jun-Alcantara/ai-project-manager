@@ -159,8 +159,15 @@ export interface ChatSession {
   id: string;
   projectId: string;
   title: string;
+  agentId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  description: string;
 }
 
 export interface ChatMessage {
@@ -168,6 +175,9 @@ export interface ChatMessage {
   sessionId: string;
   role: "user" | "assistant";
   content: string;
+  metadata?: {
+    toolCalls?: { name: string; input: Record<string, unknown> }[];
+  } | null;
   createdAt: string;
 }
 
@@ -301,11 +311,15 @@ export const api = {
     },
 
     // Chat
-    createChatSession(projectId: string, title: string) {
+    createChatSession(projectId: string, title: string, agentId?: string) {
       return request<ChatSession>(
         `/api/projects/${projectId}/chat/sessions`,
-        { method: "POST", body: JSON.stringify({ title }) },
+        { method: "POST", body: JSON.stringify({ title, agentId }) },
       );
+    },
+
+    listAgents(projectId: string) {
+      return request<Agent[]>(`/api/projects/${projectId}/chat/agents`);
     },
 
     listChatSessions(projectId: string) {
@@ -332,6 +346,24 @@ export const api = {
         token: token ?? "",
       });
       return `${API_BASE}/api/projects/${projectId}/chat/stream?${params.toString()}`;
+    },
+
+    getOpenCodeStreamUrl(projectId: string, message: string): string {
+      const token = getToken();
+      const params = new URLSearchParams({
+        message,
+        token: token ?? "",
+      });
+      return `${API_BASE}/api/projects/${projectId}/opencode/stream?${params.toString()}`;
+    },
+
+    getClaudeCodeStreamUrl(projectId: string, message: string): string {
+      const token = getToken();
+      const params = new URLSearchParams({
+        message,
+        token: token ?? "",
+      });
+      return `${API_BASE}/api/projects/${projectId}/claude-code/stream?${params.toString()}`;
     },
 
     saveFile(projectId: string, filePath: string, content: string) {

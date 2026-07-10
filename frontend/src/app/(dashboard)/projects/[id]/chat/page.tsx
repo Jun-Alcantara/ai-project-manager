@@ -2,18 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { Button, Input, TextField, Spinner } from "@heroui/react";
+import { Button, Input, TextField, Spinner, Select, Label, ListBox } from "@heroui/react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Highlight, themes } from "prism-react-renderer";
 import {
   PaperAirplaneIcon,
   SparklesIcon,
   PlusIcon,
+  MagnifyingGlassIcon,
+  DocumentTextIcon,
+  FolderIcon,
+  ChevronRightIcon,
+  ClipboardIcon,
 } from "@heroicons/react/24/outline";
-import { api, type ChatSession, type ChatMessage } from "@/lib/api";
+import { api, type ChatSession, type ChatMessage, type Agent } from "@/lib/api";
+
+type ToolCall = {
+  name: string;
+  input: Record<string, unknown>;
+  output: string;
+};
 
 type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  toolCalls?: ToolCall[];
 };
 
 function EmptyState() {
@@ -33,19 +48,244 @@ function EmptyState() {
   );
 }
 
+function ToolIcon({ name }: { name: string }) {
+  switch (name) {
+    case "search_code":
+      return <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+    case "read_file":
+      return <DocumentTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+    case "list_directory":
+      return <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+    default:
+      return <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+  }
+}
+
+function getToolLabel(name: string, input: Record<string, unknown>): string {
+  switch (name) {
+    case "search_code":
+      return `pattern="${input.pattern}"${input.path ? ` in ${input.path}` : ""}${input.file_types ? ` (${input.file_types})` : ""}`;
+    case "read_file":
+      return `${input.path}`;
+    case "list_directory":
+      return `${input.path || "/"}`;
+    default:
+      return Object.values(input).slice(0, 2).join(", ");
+  }
+}
+
+function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
+  const isExplore = toolCall.name === "explore_codebase";
+  const [expanded, setExpanded] = useState(false);
+  const [outputExpanded, setOutputExpanded] = useState(isExplore);
+  const label = getToolLabel(toolCall.name, toolCall.input);
+  const hasOutput = toolCall.output.length > 0;
+  const outputRef = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (isExplore && outputExpanded && outputRef.current) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+    }
+  }, [toolCall.output, isExplore, outputExpanded]);
+
+  return (
+    <div className="my-1 rounded-md border border-border bg-surface text-xs">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-secondary/50 transition-colors"
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={`size-3 shrink-0 text-muted transition-transform ${expanded ? "rotate-90" : ""}`}
+        />
+        <ToolIcon name={toolCall.name} />
+        <code className="rounded bg-surface-secondary px-1 py-0.5 text-[11px] font-medium text-foreground">
+          {toolCall.name}
+        </code>
+        <span className="truncate text-muted">{label}</span>
+      </button>
+      {expanded && (
+        <div className="border-t border-border px-2.5 py-1.5 font-mono text-[11px] text-muted">
+          {Object.entries(toolCall.input).map(([key, value]) => (
+            <div key={key}>
+              <span className="text-foreground">{key}</span>
+              {" = "}
+              {JSON.stringify(value)}
+            </div>
+          ))}
+        </div>
+      )}
+      {hasOutput && (
+        <div className="border-t border-border">
+          <button
+            onClick={() => setOutputExpanded(!outputExpanded)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-secondary/50 transition-colors"
+          >
+            <ChevronRightIcon
+              aria-hidden="true"
+              className={`size-3 shrink-0 text-muted transition-transform ${outputExpanded ? "rotate-90" : ""}`}
+            />
+            <span className="text-muted">
+              {toolCall.name === "explore_codebase"
+                ? "Streaming output..."
+                : "Tool output"}
+            </span>
+          </button>
+          {outputExpanded && (
+            <pre
+              ref={outputRef}
+              className="max-h-80 overflow-y-auto border-t border-border px-2.5 py-1.5 text-[11px] text-muted whitespace-pre-wrap break-words font-mono"
+            >
+              {toolCall.output}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CodeBlock({ language, code }: { language?: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="group relative my-2 rounded-md border border-border overflow-hidden">
+      <div className="flex items-center justify-between bg-surface px-3 py-1.5 border-b border-border">
+        <span className="text-[11px] text-muted font-mono">
+          {language || "text"}
+        </span>
+        <button
+          onClick={handleCopy}
+          className="flex items-center gap-1 text-[11px] text-muted hover:text-foreground transition-colors"
+        >
+          {copied ? (
+            <span className="text-[11px]">Copied!</span>
+          ) : (
+            <>
+              <ClipboardIcon aria-hidden="true" className="size-3" />
+              Copy
+            </>
+          )}
+        </button>
+      </div>
+      <Highlight
+        theme={themes.vsDark}
+        code={code.trimEnd()}
+        language={language || "text"}
+      >
+        {({ style, tokens, getLineProps, getTokenProps }) => (
+          <pre
+            className="overflow-x-auto p-3 text-[13px] leading-relaxed"
+            style={style}
+          >
+            <code>
+              {tokens.map((line, i) => (
+                <div key={i} {...getLineProps({ line, key: i })}>
+                  {line.map((token, key) => (
+                    <span key={key} {...getTokenProps({ token, key })} />
+                  ))}
+                </div>
+              ))}
+            </code>
+          </pre>
+        )}
+      </Highlight>
+    </div>
+  );
+}
+
+function AIContent({ content }: { content: string }) {
+  if (!content.trim()) return null;
+
+  return (
+    <div className="text-foreground leading-relaxed text-sm [&_p]:my-2 [&_ul]:my-2 [&_ul]:pl-4 [&_ul]:list-disc [&_ol]:my-2 [&_ol]:pl-4 [&_ol]:list-decimal [&_li]:my-0.5 [&_h1]:text-base [&_h2]:text-base [&_h3]:text-sm [&_h4]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_h4]:font-semibold [&_h1]:mt-4 [&_h2]:mt-4 [&_h3]:mt-3 [&_h4]:mt-3 [&_hr]:border-border [&_a]:text-accent [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted [&_blockquote]:my-2 [&_table]:w-full [&_table]:border-collapse [&_table]:my-2 [&_th]:border [&_th]:border-border [&_th]:bg-surface-secondary [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-1.5 [&_td]:text-xs [&_tr]:even:bg-surface/30 [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-surface-secondary [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-[13px] [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:before:content-none [&_:not(pre)>code]:after:content-none [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:p-3 [&_pre]:text-[13px] [&_pre]:font-mono [&_pre]:whitespace-pre [&_pre]:bg-[#1e1e1e] [&_pre]:text-[#d4d4d4]">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          code({ className, children, ...props }) {
+            const match = /language-(\w+)/.exec(className || "");
+            const codeStr = extractCodeText(children).replace(/\n$/, "");
+
+            if (match) {
+              return <CodeBlock language={match[1]} code={codeStr} />;
+            }
+
+            return (
+              <code className={className} {...props}>
+                {children}
+              </code>
+            );
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+function extractCodeText(children: React.ReactNode): string {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children))
+    return children
+      .map((c) => (typeof c === "string" ? c : ""))
+      .join("");
+  return "";
+}
+
+function ToolCallsBubble({ toolCalls }: { toolCalls: ToolCall[] }) {
+  const isStreaming = toolCalls.length > 0 && toolCalls[toolCalls.length - 1].name === "explore_codebase";
+
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] rounded-lg border border-dashed border-border bg-surface-secondary/50 px-4 py-2.5">
+        <div className="mb-1.5 flex items-center gap-1.5">
+          <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 text-muted" />
+          <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
+            {isStreaming ? "Exploring codebase..." : "Tool activity"}
+          </span>
+          {isStreaming && (
+            <span className="flex items-center gap-0.5 ml-0.5">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.2s]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.4s]" />
+            </span>
+          )}
+        </div>
+        {toolCalls.map((tc, i) => (
+          <ToolCallCard key={`${tc.name}-${i}`} toolCall={tc} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const isUser = message.role === "user";
+  const hasContent = message.content.trim().length > 0;
+
+  if (!hasContent && !isUser) return null;
 
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[75%] rounded-lg px-4 py-2.5 text-sm ${
+        className={`max-w-[85%] rounded-lg px-4 py-2.5 text-sm ${
           isUser
-            ? "bg-accent text-accent-foreground"
+            ? "bg-accent text-accent-foreground whitespace-pre-wrap"
             : "bg-surface-secondary text-foreground"
         }`}
       >
-        {message.content}
+        {isUser ? (
+          message.content
+        ) : (
+          <AIContent content={message.content} />
+        )}
       </div>
     </div>
   );
@@ -61,12 +301,36 @@ export default function ProjectChatPage() {
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(
+    "project-assistant",
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const activeAgent =
+    agents.find((a) => a.id === activeSession?.agentId) ?? null;
 
   useEffect(() => {
     api.projects.listChatSessions(projectId).then(setSessions).finally(() => {
       setIsLoadingSessions(false);
     });
+  }, [projectId]);
+
+  useEffect(() => {
+    api.projects
+      .listAgents(projectId)
+      .then((list) => {
+        setAgents(list);
+        if (list.length > 0) {
+          setSelectedAgentId((prev) =>
+            list.some((a) => a.id === prev) ? prev : list[0].id,
+          );
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
   }, [projectId]);
 
   useEffect(() => {
@@ -81,6 +345,7 @@ export default function ProjectChatPage() {
       const session = await api.projects.createChatSession(
         projectId,
         "New conversation",
+        selectedAgentId,
       );
       setSessions((prev) => [session, ...prev]);
       setActiveSessionId(session.id);
@@ -90,7 +355,7 @@ export default function ProjectChatPage() {
     } finally {
       setIsSending(false);
     }
-  }, [projectId]);
+  }, [projectId, selectedAgentId]);
 
   const selectSession = useCallback(
     async (sessionId: string) => {
@@ -105,6 +370,10 @@ export default function ProjectChatPage() {
             id: m.id,
             role: m.role,
             content: m.content,
+            toolCalls: (m.metadata?.toolCalls ?? []).map((tc) => ({
+              ...tc,
+              output: "",
+            })),
           })),
         );
       } catch {
@@ -132,11 +401,12 @@ export default function ProjectChatPage() {
     setIsSending(true);
 
     let fullContent = "";
+    const toolCalls: ToolCall[] = [];
     const assistantMsgId = crypto.randomUUID();
 
     setMessages((prev) => [
       ...prev,
-      { id: assistantMsgId, role: "assistant", content: "" },
+      { id: assistantMsgId, role: "assistant", content: "", toolCalls: [] },
     ]);
 
     const url = api.projects.getChatStreamUrl(projectId, sessionId, trimmed);
@@ -145,11 +415,44 @@ export default function ProjectChatPage() {
     eventSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
-        if (data.content) {
+        if (data.tool_call) {
+          toolCalls.push({
+            name: data.tool_call.name,
+            input: data.tool_call.input,
+            output: "",
+          });
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, toolCalls: [...toolCalls] }
+                : m,
+            ),
+          );
+        } else if (data.tool_progress) {
+          const last = toolCalls[toolCalls.length - 1];
+          if (last) {
+            last.output += data.tool_progress.content;
+          }
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, toolCalls: [...toolCalls] }
+                : m,
+            ),
+          );
+        } else if (data.title) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId ? { ...s, title: data.title } : s,
+            ),
+          );
+        } else if (data.content) {
           fullContent += data.content;
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantMsgId ? { ...m, content: fullContent } : m,
+              m.id === assistantMsgId
+                ? { ...m, content: fullContent }
+                : m,
             ),
           );
         }
@@ -164,7 +467,9 @@ export default function ProjectChatPage() {
 
       setSessions((prev) =>
         prev.map((s) =>
-          s.id === sessionId ? { ...s, title: getTitle(trimmed), updatedAt: new Date().toISOString() } : s,
+          s.id === sessionId
+            ? { ...s, updatedAt: new Date().toISOString() }
+            : s,
         ),
       );
     });
@@ -206,61 +511,127 @@ export default function ProjectChatPage() {
   };
 
   return (
-    <div className="flex gap-4" style={{ height: "calc(100vh - 160px)" }}>
-      <aside className="hidden w-48 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border pr-3 md:flex">
-        <Button
-          variant="ghost"
-          className="justify-start gap-2 text-sm"
-          onPress={startNewSession}
-          fullWidth
-        >
-          <PlusIcon aria-hidden="true" className="size-4" />
-          New chat
-        </Button>
-
-        {isLoadingSessions && (
-          <div className="flex justify-center py-4">
-            <Spinner size="sm" />
-          </div>
-        )}
-
-        {sessions.map((session) => (
-          <button
-            key={session.id}
-            onClick={() => selectSession(session.id)}
-            className={`truncate rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${
-              session.id === activeSessionId
-                ? "bg-surface-secondary font-medium text-foreground"
-                : "text-muted hover:bg-surface-secondary hover:text-foreground"
-            }`}
+    <div className="flex h-full">
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-border md:flex">
+        <div className="flex flex-col gap-2 p-3">
+          <Button
+            variant="ghost"
+            className="justify-start gap-2 text-sm"
+            onPress={startNewSession}
+            fullWidth
           >
-            {session.title}
-          </button>
-        ))}
+            <PlusIcon aria-hidden="true" className="size-4" />
+            New chat
+          </Button>
 
-        {!isLoadingSessions && sessions.length === 0 && (
-          <p className="px-2 text-xs text-muted">No conversations yet</p>
-        )}
+          {agents.length > 0 && (
+            <Select
+              aria-label="Agent for new conversations"
+              placeholder="Select an agent"
+              fullWidth
+              variant="secondary"
+              value={selectedAgentId}
+              onChange={(value) => {
+                if (typeof value === "string") setSelectedAgentId(value);
+              }}
+            >
+              <Label className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                Agent
+              </Label>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {agents.map((agent) => (
+                    <ListBox.Item
+                      key={agent.id}
+                      id={agent.id}
+                      textValue={agent.name}
+                    >
+                      {agent.name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2 pb-2">
+          {isLoadingSessions && (
+            <div className="flex justify-center py-4">
+              <Spinner size="sm" />
+            </div>
+          )}
+
+          {sessions.map((session) => (
+            <button
+              key={session.id}
+              onClick={() => selectSession(session.id)}
+              className={`w-full truncate rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${
+                session.id === activeSessionId
+                  ? "bg-surface-secondary font-medium text-foreground"
+                  : "text-muted hover:bg-surface-secondary hover:text-foreground"
+              }`}
+            >
+              {session.title}
+            </button>
+          ))}
+
+          {!isLoadingSessions && sessions.length === 0 && (
+            <p className="px-2 text-xs text-muted">No conversations yet</p>
+          )}
+        </div>
       </aside>
 
-      <div className="flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {activeSessionId && activeAgent && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2">
+            <SparklesIcon aria-hidden="true" className="size-4 text-accent" />
+            <span className="text-sm font-medium text-foreground">
+              {activeAgent.name}
+            </span>
+            <span className="truncate text-xs text-muted">
+              {activeAgent.description}
+            </span>
+          </div>
+        )}
         <div
           ref={scrollRef}
-          className="flex-1 space-y-4 overflow-y-auto px-1"
+          className="flex-1 space-y-3 overflow-y-auto px-4 py-4"
         >
           {messages.length === 0 ? (
             <EmptyState />
           ) : (
-            messages.map((msg) => (
-              <MessageBubble key={msg.id} message={msg} />
-            ))
+            (() => {
+              const bubbles: React.ReactNode[] = [];
+              for (const msg of messages) {
+                if (
+                  msg.role === "assistant" &&
+                  msg.toolCalls &&
+                  msg.toolCalls.length > 0
+                ) {
+                  bubbles.push(
+                    <ToolCallsBubble
+                      key={`tools-${msg.id}`}
+                      toolCalls={msg.toolCalls}
+                    />,
+                  );
+                }
+                bubbles.push(<MessageBubble key={msg.id} message={msg} />);
+              }
+              return bubbles;
+            })()
           )}
           {isSending &&
             messages.length > 0 &&
             messages[messages.length - 1]?.role === "assistant" &&
             messages[messages.length - 1]?.content === "" && (
               <div className="flex justify-start">
-                <div className="max-w-[75%] rounded-lg bg-surface-secondary px-4 py-3">
+                <div className="rounded-lg bg-surface-secondary px-4 py-3">
                   <div className="flex items-center gap-1.5">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-muted" />
                     <span className="h-2 w-2 animate-pulse rounded-full bg-muted [animation-delay:0.2s]" />
@@ -271,39 +642,37 @@ export default function ProjectChatPage() {
             )}
         </div>
 
-        <div className="mt-4 flex items-end gap-2 border-t border-border pt-4">
-          <TextField
-            value={input}
-            onChange={setInput}
-            className="flex-1"
-            isDisabled={isSending}
-          >
-            <Input
-              placeholder={
-                activeSessionId
-                  ? "Type a message..."
-                  : "Create a new conversation to start chatting"
-              }
-              onKeyDown={handleKeyDown}
-              className="border border-border"
-              disabled={!activeSessionId}
-            />
-          </TextField>
-          <Button
-            variant="primary"
-            isIconOnly
-            onPress={handleSend}
-            isDisabled={!input.trim() || isSending || !activeSessionId}
-            aria-label="Send message"
-          >
-            <PaperAirplaneIcon aria-hidden="true" className="size-4" />
-          </Button>
+        <div className="shrink-0 border-t border-border p-4">
+          <div className="flex items-end gap-2">
+            <TextField
+              value={input}
+              onChange={setInput}
+              className="flex-1"
+              isDisabled={isSending}
+            >
+              <Input
+                placeholder={
+                  activeSessionId
+                    ? "Type a message..."
+                    : "Create a new conversation to start chatting"
+                }
+                onKeyDown={handleKeyDown}
+                className="border border-border"
+                disabled={!activeSessionId}
+              />
+            </TextField>
+            <Button
+              variant="primary"
+              isIconOnly
+              onPress={handleSend}
+              isDisabled={!input.trim() || isSending || !activeSessionId}
+              aria-label="Send message"
+            >
+              <PaperAirplaneIcon aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
         </div>
       </div>
     </div>
   );
-}
-
-function getTitle(message: string): string {
-  return message.slice(0, 60) + (message.length > 60 ? "..." : "");
 }

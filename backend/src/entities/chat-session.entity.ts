@@ -27,6 +27,9 @@ export class ChatSession {
   @Column()
   title: string;
 
+  @Column({ type: 'varchar', default: 'project-assistant' })
+  agentId: string;
+
   @CreateDateColumn()
   createdAt: Date;
 
