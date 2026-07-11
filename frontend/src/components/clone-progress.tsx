@@ -10,6 +10,7 @@ import {
   ArrowDownTrayIcon,
   StopIcon,
   ClockIcon,
+  FolderIcon,
 } from "@heroicons/react/24/outline";
 import {
   api,
@@ -38,6 +39,7 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
   >("loading");
   const [jobs, setJobs] = useState<JobState[]>([]);
   const [cloning, setCloning] = useState(false);
+  const [workspacePath, setWorkspacePath] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const logRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -79,6 +81,9 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
           setSessionStatus(
             session.status === "running" ? "running" : session.status,
           );
+          if (session.workspacePath) {
+            setWorkspacePath(session.workspacePath);
+          }
         } else {
           setJobs(initJobs());
           setSessionStatus("idle");
@@ -103,7 +108,6 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
 
     const url = api.projects.getCloneStreamUrl(projectId);
 
-    // Using fetch with ReadableStream for SSE (more control than EventSource)
     fetch(url, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok || !response.body) return;
@@ -193,7 +197,10 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
   const handleClone = async () => {
     setCloning(true);
     try {
-      await api.projects.clone(projectId);
+      const session = await api.projects.clone(projectId);
+      if (session.workspacePath) {
+        setWorkspacePath(session.workspacePath);
+      }
       setSessionStatus("running");
       startSSE();
     } catch (err) {
@@ -257,7 +264,7 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
   };
 
   const isRunning = sessionStatus === "running";
-  const showLogs = jobs.some(
+  const hasLogs = jobs.some(
     (j) => j.log.length > 0 || j.status === "cloning",
   );
 
@@ -306,7 +313,26 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
         </div>
       </Card.Header>
 
-      {showLogs && (
+      {sessionStatus === "completed" && workspacePath && (
+        <Card.Content className="mt-4">
+          <div className="flex items-center gap-3 rounded-lg border border-success/20 bg-success/5 p-4">
+            <CheckCircleIcon className="size-5 shrink-0 text-success" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">
+                Cloned successfully
+              </p>
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+                <FolderIcon className="size-3.5 shrink-0" />
+                <code className="truncate rounded bg-surface-secondary px-1 py-0.5 font-mono text-xs">
+                  {workspacePath}
+                </code>
+              </div>
+            </div>
+          </div>
+        </Card.Content>
+      )}
+
+      {isRunning && hasLogs && (
         <Card.Content className="mt-4 flex flex-col gap-4">
           {jobs.map((job) => (
             <div

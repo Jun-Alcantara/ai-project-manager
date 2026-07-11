@@ -8,6 +8,7 @@ import {
   ChatBubbleLeftRightIcon,
   CommandLineIcon,
   CpuChipIcon,
+  DocumentTextIcon,
   FolderIcon,
   RectangleStackIcon,
 } from "@heroicons/react/24/outline";
@@ -83,6 +84,11 @@ export default function DashboardLayout({
           icon: HomeIcon,
         },
         {
+          href: `/projects/${projectMatch[1]}/project-context`,
+          label: "Project Context",
+          icon: DocumentTextIcon,
+        },
+        {
           href: `/projects/${projectMatch[1]}/chat`,
           label: "Chat",
           icon: ChatBubbleLeftRightIcon,
@@ -110,6 +116,8 @@ export default function DashboardLayout({
     pathname.includes("/chat") ||
     pathname.includes("/opencode") ||
     pathname.includes("/claude-code");
+
+  const isWidePage = pathname.includes("/project-context");
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -179,7 +187,11 @@ export default function DashboardLayout({
         </main>
       ) : (
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-4xl p-6 md:p-10">
+          <div
+            className={`mx-auto w-full p-6 md:p-10 ${
+              isWidePage ? "max-w-7xl" : "max-w-4xl"
+            }`}
+          >
             <div className="mb-6 flex items-center justify-between md:hidden">
               <Link href="/">
                 <p className="text-sm font-semibold">Project Manager</p>

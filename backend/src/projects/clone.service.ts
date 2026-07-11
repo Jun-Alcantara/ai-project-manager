@@ -28,6 +28,7 @@ export interface CloneSession {
   jobs: CloneJob[];
   startTime: string;
   endTime: string | null;
+  workspacePath: string;
 }
 
 type CloneSubscriber = (event: CloneEvent) => void;
@@ -62,6 +63,7 @@ interface SessionManifest {
   status: CloneSessionStatus;
   startTime: string;
   endTime: string | null;
+  workspacePath: string;
   jobs: {
     role: string;
     repositoryId: string;
@@ -70,6 +72,13 @@ interface SessionManifest {
     endTime: string | null;
     error: string | null;
   }[];
+}
+
+function getCloneDir(workspaceRoot: string, role: string): string {
+  if (role === 'backend') {
+    return path.join(workspaceRoot, 'backend');
+  }
+  return workspaceRoot;
 }
 
 @Injectable()
@@ -143,30 +152,38 @@ export class CloneService {
       error: null,
     }));
 
+    const workspacePath = this.resolveWorkspaceRoot(projectId);
+
     const session: CloneSession = {
       projectId,
       status: 'running',
       jobs,
       startTime: new Date().toISOString(),
       endTime: null,
+      workspacePath,
     };
 
     this.sessions.set(projectId, session);
     this.broadcast(projectId, { type: 'session-status', status: 'running' });
 
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-
-    if (fs.existsSync(workspaceRoot)) {
-      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    if (fs.existsSync(workspacePath)) {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
     }
-    fs.mkdirSync(workspaceRoot, { recursive: true });
+    fs.mkdirSync(workspacePath, { recursive: true });
 
-    const promises = links.map((link, index) =>
-      this.cloneRepository(projectId, link, workspaceRoot, jobs[index]),
-    );
+    // Clone sequentially: non-backend first (single/frontend), then backend
+    const primaryLinks = links.filter((l) => l.role !== 'backend');
+    const backendLinks = links.filter((l) => l.role === 'backend');
 
     try {
-      await Promise.all(promises);
+      for (const link of primaryLinks) {
+        const job = jobs.find((j) => j.role === link.role)!;
+        await this.cloneRepository(projectId, link, workspacePath, job);
+      }
+      for (const link of backendLinks) {
+        const job = jobs.find((j) => j.role === link.role)!;
+        await this.cloneRepository(projectId, link, workspacePath, job);
+      }
       const allCloned = jobs.every((j) => j.status === 'cloned');
       session.status = allCloned ? 'completed' : 'failed';
     } catch {
@@ -179,7 +196,7 @@ export class CloneService {
 
     if (session.status === 'completed') {
       try {
-        this.generateAgentsMd(projectId, links, workspaceRoot);
+        this.generateAgentsMd(projectId, links, workspacePath);
       } catch (err) {
         this.logger.error(
           `Failed to generate AGENTS.md for project ${projectId}`,
@@ -188,7 +205,7 @@ export class CloneService {
       }
     }
 
-    this.writeSessionManifest(workspaceRoot, session);
+    this.writeSessionManifest(workspacePath, session);
 
     this.sessions.set(projectId, session);
     this.broadcast(projectId, {
@@ -235,7 +252,7 @@ export class CloneService {
     const repoUrl = new URL(link.repository.cloneUrl);
     const authedUrl = `https://${token}@${repoUrl.host}${repoUrl.pathname}`;
 
-    const targetDir = path.join(workspaceRoot, link.role);
+    const targetDir = getCloneDir(workspaceRoot, link.role);
     const logPath = path.join(workspaceRoot, `${link.role}.log`);
 
     return new Promise((resolve, reject) => {
@@ -311,6 +328,7 @@ export class CloneService {
       status: session.status,
       startTime: session.startTime,
       endTime: session.endTime,
+      workspacePath: session.workspacePath,
       jobs: session.jobs.map((job) => ({
         role: job.role,
         repositoryId: job.repositoryId,
@@ -373,6 +391,7 @@ export class CloneService {
         jobs,
         startTime: manifest.startTime,
         endTime: manifest.endTime,
+        workspacePath: manifest.workspacePath ?? workspaceRoot,
       };
     } catch (err) {
       this.logger.warn(
@@ -398,6 +417,11 @@ export class CloneService {
       backend: 'Backend',
     };
 
+    const localPath = (role: string): string => {
+      if (role === 'backend') return './backend/';
+      return './';
+    };
+
     let md = '';
     md += `# ${project?.name ?? 'Project'}\n\n`;
     if (project?.description) {
@@ -411,14 +435,14 @@ export class CloneService {
     md += '|------|-----------|------------|----------|----------------|\n';
     for (const link of links) {
       const repo = link.repository;
-      md += `| ${roleLabel[link.role] ?? link.role} | [${repo.fullName}](${repo.htmlUrl}) | ./${link.role}/ | ${repo.language ?? '-'} | ${repo.defaultBranch ?? '-'} |\n`;
+      md += `| ${roleLabel[link.role] ?? link.role} | [${repo.fullName}](${repo.htmlUrl}) | ${localPath(link.role)} | ${repo.language ?? '-'} | ${repo.defaultBranch ?? '-'} |\n`;
     }
     md += '\n';
 
     md += '## Getting Started\n\n';
     for (const link of links) {
       const repo = link.repository;
-      md += `### ${roleLabel[link.role] ?? link.role} (./${link.role}/)\n\n`;
+      md += `### ${roleLabel[link.role] ?? link.role} (${localPath(link.role)})\n\n`;
       md += `- **Remote:** ${repo.htmlUrl}\n`;
       if (repo.description) {
         md += `- **Description:** ${repo.description}\n`;

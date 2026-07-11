@@ -84,7 +84,7 @@ export class AnthropicEngine implements AIEngine {
       { role: 'user', content: prompt },
     ];
 
-    const maxTurns = 30;
+    const maxTurns = 50;
     let turn = 0;
 
     while (turn < maxTurns) {
@@ -117,6 +117,12 @@ export class AnthropicEngine implements AIEngine {
 
       const toolBlocks = message.content.filter(
         (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use',
+      );
+
+      this.logger.log(
+        `Turn ${turn} finished: stop_reason=${message.stop_reason}, ` +
+          `tool_uses=${toolBlocks.length}, ` +
+          `output_tokens=${message.usage?.output_tokens ?? '?'}`,
       );
 
       if (toolBlocks.length === 0) {

@@ -26,6 +26,197 @@ import {
 } from './tools/explore-codebase.tool';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
+
+const CONTEXT_DIR = '.aiprojectmanager';
+const FEATURES_FILE = 'features.json';
+
+export type ContextStreamEvent =
+  | StreamEvent
+  | { type: 'saved'; docKey: string; path: string; content: string };
+
+export interface FeatureSubModule {
+  id: string;
+  name: string;
+  fileHints?: string[];
+}
+
+export interface ProjectFeature {
+  id: string;
+  name: string;
+  subModules: FeatureSubModule[];
+}
+
+export type FeatureStreamEvent =
+  StreamEvent | { type: 'features'; features: ProjectFeature[] };
+
+interface RawSubModule {
+  name: string;
+  fileHints?: string[];
+}
+
+interface RawFeature {
+  name: string;
+  subModules: RawSubModule[];
+}
+
+const FEATURES_DISCOVERY_PROMPT = [
+  'Your task is to DISCOVER the FEATURES and SUB-MODULES of this project.',
+  'Explore the workspace with your tools (list_directory, read_file, search_code,',
+  'explore_codebase) before answering. Inspect real code — routes, pages,',
+  'controllers, services, modules, and UI navigation — never guess.',
+  '',
+  'Identify the major user-facing FEATURES (functional areas / domains) of the',
+  'application, and for each feature the SUB-MODULES (specific capabilities or',
+  'actions) it contains.',
+  '',
+  'Example shape (illustrative only, do not copy):',
+  '- Student Masterlist',
+  '  - Listing students',
+  '  - Edit student profile',
+  '  - Link parent account',
+  '',
+  'At THIS stage do NOT describe specifics or write explanations — only produce the',
+  'LIST of features and their sub-modules.',
+  '',
+  'Output ONLY a single JSON object, with NO surrounding prose and NO code fence,',
+  'in exactly this shape:',
+  '{',
+  '  "features": [',
+  '    {',
+  '      "name": "<feature name>",',
+  '      "subModules": [',
+  '        {',
+  '          "name": "<sub-module name>",',
+  '          "fileHints": ["<relative/path/to/most/relevant/file>", "..."]',
+  '        }',
+  '      ]',
+  '    }',
+  '  ]',
+  '}',
+  '',
+  'STRICT RULES:',
+  '- Base everything on real code you inspected.',
+  '- Keep names short (a few words), human-readable; use Title Case for feature names.',
+  '- Include every significant feature; each feature should have one or more sub-modules.',
+  '- For each sub-module, include 1-5 fileHints: RELATIVE paths (from the workspace',
+  '  root) to the files MOST relevant to that sub-module. These help later',
+  '  documentation steps start in the right place. Only list files you actually saw.',
+  '- Output valid JSON only. No markdown, no comments, no trailing text.',
+].join('\n');
+
+interface ContextDocDefinition {
+  fileName: string;
+  label: string;
+  description: string;
+  prompt: string;
+}
+
+const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
+  'file-structure': {
+    fileName: 'file-structure.md',
+    label: 'File Structure',
+    description:
+      "The project's file and folder structure — whether it is a single repository or contains multiple sub-repositories, the folder organization and naming conventions, where different kinds of files belong, and what each significant directory contains.",
+    prompt: [
+      'Your task is to LEARN and DOCUMENT the high-level file structure of this project.',
+      'Explore the workspace with your tools (list_directory, read_file, search_code,',
+      'explore_codebase) before writing. Inspect real paths — never guess.',
+      '',
+      'Produce a CONCISE Markdown document with EXACTLY these sections, in this order:',
+      '',
+      '# File Structure',
+      '',
+      '## Overview',
+      'A short paragraph summarizing what the project is and how it is organized.',
+      '',
+      '## Is this a Single Repository?',
+      'State clearly whether this is a single repository or contains multiple',
+      'sub-repositories (e.g. separate `frontend/` and `backend/` folders / monorepo),',
+      'and briefly justify from what you observed.',
+      '',
+      '## Top-Level Directory Map',
+      'A directory tree of the TOP-LEVEL directories (you may go at most one level deep',
+      'for important sub-apps). Give ONE short line describing the purpose of each',
+      'DIRECTORY only.',
+      '',
+      '## Top-Level Files',
+      'Briefly describe the files that live at the repository ROOT only (e.g. config,',
+      'manifests, README). One line each.',
+      '',
+      '## Key Architectural Observations',
+      'Bullet points on folder conventions, naming patterns, and where each kind of file',
+      'generally belongs.',
+      '',
+      'STRICT RULES:',
+      '- Do NOT describe or enumerate individual files nested inside directories — only',
+      '  directories in the map, and only root-level files in "Top-Level Files".',
+      '- Keep it high-level and concise. No extra sections, no preamble, no closing',
+      '  remarks, and do NOT wrap the whole document in a code fence.',
+      '- Use only real paths you observed, relative to the workspace root.',
+    ].join('\n'),
+  },
+  'tech-stack': {
+    fileName: 'tech-stack.md',
+    label: 'Tech Stack',
+    description:
+      'The technologies powering the project — programming languages and their versions, frameworks and their versions, databases, ORMs, server/runtime requirements, and the third-party libraries used along with their purpose.',
+    prompt: [
+      'Your task is to DISCOVER and DOCUMENT the technology stack of this project.',
+      'Explore the workspace with your tools (list_directory, read_file, search_code,',
+      'explore_codebase) before writing. Inspect real manifest and config files —',
+      'e.g. package.json, requirements.txt, pyproject.toml, go.mod, composer.json,',
+      'Gemfile, pom.xml, build.gradle, *.csproj, Dockerfile, lock files, .nvmrc,',
+      'tsconfig, ORM/database config — never guess versions or dependencies.',
+      '',
+      'Produce a CONCISE Markdown document with EXACTLY these sections, in this order:',
+      '',
+      '# Tech Stack',
+      '',
+      '## Overview',
+      'A short paragraph summarizing the overall stack and how the pieces fit together.',
+      'If the project has separate apps (e.g. frontend/backend), note that each may have',
+      'its own stack.',
+      '',
+      '## Languages',
+      'A table of the programming languages used and their versions. Columns:',
+      '`Language | Version | Where Used | Source`. Derive the version from real evidence',
+      '(engines field, .nvmrc, runtime config, language directive in a manifest). If a',
+      'version cannot be determined, write "unspecified" and say where it would normally',
+      'be declared.',
+      '',
+      '## Frameworks',
+      'A table of frameworks and major libraries that define the architecture and their',
+      'versions. Columns: `Framework | Version | Purpose | Source`.',
+      '',
+      '## Database & ORM',
+      'Describe the database(s) used and any ORM / data-access layer, with versions where',
+      'available. If none is found, state that explicitly.',
+      '',
+      '## Server / Runtime Requirements',
+      'Bullet points on runtime and server requirements you can infer — required runtime',
+      'versions, package manager, containerization (Docker), ports, and any environment',
+      'prerequisites. If something is not determinable, say so briefly instead of guessing.',
+      '',
+      '## Third-Party Libraries',
+      'A table of notable third-party libraries (exclude the frameworks already listed and',
+      'trivial utilities). Columns: `Library | Version | Purpose`. Group by app if the',
+      'project has multiple (use a short sub-heading per app).',
+      '',
+      'STRICT RULES:',
+      '- Base every version and dependency on real files you read; cite the file in the',
+      '  Source column where a column exists.',
+      '- Keep it high-level and concise. No extra sections, no preamble, no closing',
+      '  remarks, and do NOT wrap the whole document in a code fence.',
+      '- Use only real paths and values you observed, relative to the workspace root.',
+    ].join('\n'),
+  },
+};
+
+export function getContextDocDefinition(
+  docKey: string,
+): ContextDocDefinition | null {
+  return CONTEXT_DOCS[docKey] ?? null;
+}
 import { runOpenCode, type OpenCodeRunEvent } from './opencode-runner';
 import { runClaudeCode, type ClaudeRunEvent } from './claude-code-runner';
 import { resolveWorkspaceRoot } from '../common/workspace-path';
@@ -348,6 +539,411 @@ export class AiService {
     return { path: cleanPath };
   }
 
+  getContextDoc(
+    projectId: string,
+    docKey: string,
+  ): { docKey: string; path: string; content: string | null } {
+    const def = getContextDocDefinition(docKey);
+    if (!def) {
+      throw new Error(`Unknown context document: ${docKey}`);
+    }
+
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const relPath = path.posix.join(CONTEXT_DIR, def.fileName);
+    const absolutePath = path.join(workspaceRoot, CONTEXT_DIR, def.fileName);
+
+    if (!fs.existsSync(absolutePath)) {
+      return { docKey, path: relPath, content: null };
+    }
+
+    return {
+      docKey,
+      path: relPath,
+      content: fs.readFileSync(absolutePath, 'utf-8'),
+    };
+  }
+
+  async *streamLearnContext(
+    projectId: string,
+    docKey: string,
+  ): AsyncIterable<ContextStreamEvent> {
+    const def = getContextDocDefinition(docKey);
+    if (!def) {
+      throw new Error(`Unknown context document: ${docKey}`);
+    }
+
+    const project = await this.projectRepo.findOne({
+      where: { id: projectId },
+    });
+    if (!project) {
+      throw new Error('Project not found');
+    }
+
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    if (!fs.existsSync(workspaceRoot)) {
+      throw new Error(
+        'Project workspace not found. Clone the repositories first.',
+      );
+    }
+
+    const agent = this.getOrCreateAgent(
+      projectId,
+      project.name,
+      'project-assistant',
+    );
+
+    let fullText = '';
+    for await (const event of agent.generateStream(def.prompt, [], {
+      temperature: 0.3,
+      maxTokens: 8192,
+    })) {
+      if (event.type === 'text') {
+        fullText += event.content;
+      }
+      yield event;
+    }
+
+    const markdown = this.normalizeMarkdown(fullText);
+    const relPath = this.writeContextDoc(projectId, def, markdown);
+    this.upsertAgentsMdReference(projectId);
+
+    yield { type: 'saved', docKey, path: relPath, content: markdown };
+  }
+
+  getProjectFeatures(projectId: string): { features: ProjectFeature[] } {
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const absolutePath = path.join(workspaceRoot, CONTEXT_DIR, FEATURES_FILE);
+
+    if (!fs.existsSync(absolutePath)) {
+      return { features: [] };
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(absolutePath, 'utf-8')) as {
+        features?: ProjectFeature[];
+      };
+      return { features: parsed.features ?? [] };
+    } catch {
+      return { features: [] };
+    }
+  }
+
+  async *streamDiscoverFeatures(
+    projectId: string,
+  ): AsyncIterable<FeatureStreamEvent> {
+    const project = await this.projectRepo.findOne({
+      where: { id: projectId },
+    });
+    if (!project) {
+      throw new Error('Project not found');
+    }
+
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    if (!fs.existsSync(workspaceRoot)) {
+      throw new Error(
+        'Project workspace not found. Clone the repositories first.',
+      );
+    }
+
+    const agent = this.getOrCreateAgent(
+      projectId,
+      project.name,
+      'project-assistant',
+    );
+
+    let fullText = '';
+    for await (const event of agent.generateStream(
+      FEATURES_DISCOVERY_PROMPT,
+      [],
+      { temperature: 0.3, maxTokens: 8192 },
+    )) {
+      if (event.type === 'text') {
+        fullText += event.content;
+      }
+      yield event;
+    }
+
+    const features = this.parseFeaturesJson(projectId, fullText);
+    this.writeFeaturesFile(projectId, features);
+
+    yield { type: 'features', features };
+  }
+
+  private parseFeaturesJson(projectId: string, raw: string): ProjectFeature[] {
+    let text = raw.trim();
+
+    this.writeFeaturesDebug(projectId, raw);
+    this.logger.log(
+      `Feature discovery raw output: ${text.length} chars. ` +
+        `Head: ${JSON.stringify(text.slice(0, 300))} … ` +
+        `Tail: ${JSON.stringify(text.slice(-300))}`,
+    );
+
+    if (!text) {
+      throw new Error(
+        'The assistant returned no output. It may have run out of steps while ' +
+          'exploring the codebase — please try again.',
+      );
+    }
+
+    if (text.includes('[Maximum tool calls reached')) {
+      throw new Error(
+        'The assistant ran out of exploration steps before producing the ' +
+          'feature list. Please try discovering again.',
+      );
+    }
+
+    const fence = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
+    if (fence && fence[1].includes('{')) {
+      text = fence[1].trim();
+    }
+
+    const rawFeatures = this.extractRawFeatures(text);
+    if (rawFeatures.length === 0) {
+      throw new Error(
+        'The assistant did not return a recognizable feature list. Please try ' +
+          'discovering again.',
+      );
+    }
+
+    const usedIds = new Set<string>();
+    return rawFeatures
+      .filter((f) => f && typeof f.name === 'string' && f.name.trim())
+      .map((f) => {
+        const subUsed = new Set<string>();
+        return {
+          id: this.uniqueId(this.slugify(f.name), usedIds),
+          name: f.name.trim(),
+          subModules: (f.subModules ?? [])
+            .filter((s) => s && typeof s.name === 'string' && s.name.trim())
+            .map((s) => ({
+              id: this.uniqueId(this.slugify(s.name), subUsed),
+              name: s.name.trim(),
+              fileHints: (s.fileHints ?? [])
+                .filter((h) => typeof h === 'string' && h.trim())
+                .map((h) => h.trim()),
+            })),
+        };
+      });
+  }
+
+  private extractRawFeatures(text: string): RawFeature[] {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start !== -1 && end !== -1 && end > start) {
+      try {
+        const parsed = JSON.parse(text.slice(start, end + 1)) as {
+          features?: {
+            name?: string;
+            subModules?: (string | { name?: string; fileHints?: string[] })[];
+          }[];
+        };
+        const features: RawFeature[] = (parsed.features ?? [])
+          .filter((f) => f && typeof f.name === 'string')
+          .map((f) => ({
+            name: f.name as string,
+            subModules: (Array.isArray(f.subModules) ? f.subModules : []).map(
+              (s) =>
+                typeof s === 'string'
+                  ? { name: s, fileHints: [] }
+                  : {
+                      name: s?.name ?? '',
+                      fileHints: Array.isArray(s?.fileHints) ? s.fileHints : [],
+                    },
+            ),
+          }));
+        if (features.length > 0) {
+          return features;
+        }
+      } catch {
+        this.logger.warn(
+          'Feature discovery: JSON parse failed, falling back to markdown outline.',
+        );
+      }
+    }
+
+    return this.parseFeaturesMarkdown(text);
+  }
+
+  private parseFeaturesMarkdown(text: string): RawFeature[] {
+    const stripMd = (s: string) =>
+      s
+        .replace(/^\*\*|\*\*$/g, '')
+        .replace(/`/g, '')
+        .replace(/:\s*$/, '')
+        .trim();
+    const bulletRe = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*\S)\s*$/;
+    const headingRe = /^#{1,6}\s+(.*\S)\s*$/;
+
+    const features: RawFeature[] = [];
+    let current: RawFeature | null = null;
+    let currentFromHeading = false;
+
+    for (const rawLine of text.split('\n')) {
+      if (!rawLine.trim()) continue;
+
+      const heading = rawLine.match(headingRe);
+      if (heading) {
+        current = { name: stripMd(heading[1]), subModules: [] };
+        currentFromHeading = true;
+        features.push(current);
+        continue;
+      }
+
+      const bullet = rawLine.match(bulletRe);
+      if (!bullet) continue;
+
+      const indent = bullet[1].replace(/\t/g, '  ').length;
+      const content = stripMd(bullet[2]);
+      if (!content) continue;
+
+      if (indent > 0 && current) {
+        current.subModules.push({ name: content, fileHints: [] });
+      } else if (indent === 0 && current && currentFromHeading) {
+        // Feature came from a heading; flat bullets under it are its sub-modules.
+        current.subModules.push({ name: content, fileHints: [] });
+      } else {
+        // A new top-level feature defined by a bullet.
+        current = { name: content, subModules: [] };
+        currentFromHeading = false;
+        features.push(current);
+      }
+    }
+
+    return features.filter((f) => f.name);
+  }
+
+  private slugify(text: string): string {
+    return slugify(text);
+  }
+
+  private uniqueId(base: string, used: Set<string>): string {
+    return uniqueId(base, used);
+  }
+
+  public getWorkspaceRoot(projectId: string): string {
+    return this.resolveWorkspaceRoot(projectId);
+  }
+
+  public createAgent(
+    projectId: string,
+    projectName: string,
+    agentId: string,
+  ): ConfigurableAgent {
+    return this.getOrCreateAgent(projectId, projectName, agentId);
+  }
+
+  private writeFeaturesDebug(projectId: string, raw: string): void {
+    try {
+      const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+      const dir = path.join(workspaceRoot, CONTEXT_DIR);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(path.join(dir, '.features-debug.txt'), raw, 'utf-8');
+    } catch {
+      // best-effort debug artifact; ignore failures
+    }
+  }
+
+  private writeFeaturesFile(
+    projectId: string,
+    features: ProjectFeature[],
+  ): void {
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const dir = path.join(workspaceRoot, CONTEXT_DIR);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const absolutePath = path.join(dir, FEATURES_FILE);
+    fs.writeFileSync(
+      absolutePath,
+      `${JSON.stringify({ features }, null, 2)}\n`,
+      'utf-8',
+    );
+    this.logger.log(`Saved features file: ${absolutePath}`);
+  }
+
+  private normalizeMarkdown(raw: string): string {
+    let text = raw.trim();
+    const fenceMatch = text.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/);
+    if (fenceMatch) {
+      text = fenceMatch[1].trim();
+    }
+    return text;
+  }
+
+  private writeContextDoc(
+    projectId: string,
+    def: ContextDocDefinition,
+    content: string,
+  ): string {
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const dir = path.join(workspaceRoot, CONTEXT_DIR);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const absolutePath = path.join(dir, def.fileName);
+    fs.writeFileSync(absolutePath, `${content}\n`, 'utf-8');
+    this.logger.log(`Saved context doc: ${absolutePath}`);
+    return path.posix.join(CONTEXT_DIR, def.fileName);
+  }
+
+  private upsertAgentsMdReference(projectId: string): void {
+    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const contextDir = path.join(workspaceRoot, CONTEXT_DIR);
+    const agentsPath = path.join(workspaceRoot, 'AGENTS.md');
+
+    const generated = fs.existsSync(contextDir)
+      ? fs
+          .readdirSync(contextDir)
+          .filter((f) => f.toLowerCase().endsWith('.md'))
+          .sort()
+      : [];
+
+    const entries = generated.map((fileName) => {
+      const docKey = fileName.replace(/\.md$/i, '');
+      const def = getContextDocDefinition(docKey);
+      const relPath = `./${CONTEXT_DIR}/${fileName}`;
+      const description = def?.description ?? 'Generated project context.';
+      return `- [\`${relPath}\`](${relPath}) — ${description}`;
+    });
+
+    const START = '<!-- aiprojectmanager:context:start -->';
+    const END = '<!-- aiprojectmanager:context:end -->';
+    const block = [
+      START,
+      '## Project Context (AI-generated)',
+      '',
+      'Context documents live in the relative `./' +
+        CONTEXT_DIR +
+        '/` directory:',
+      '',
+      ...entries,
+      END,
+    ].join('\n');
+
+    let existing = fs.existsSync(agentsPath)
+      ? fs.readFileSync(agentsPath, 'utf-8')
+      : '';
+
+    if (!existing.trim()) {
+      existing = '# AGENTS.md\n';
+    }
+
+    const blockRegex = new RegExp(`${START}[\\s\\S]*?${END}`, 'm');
+
+    let next: string;
+    if (blockRegex.test(existing)) {
+      next = existing.replace(blockRegex, block);
+    } else {
+      next = `${existing.replace(/\s*$/, '')}\n\n${block}\n`;
+    }
+
+    fs.writeFileSync(agentsPath, next, 'utf-8');
+    this.logger.log(`Updated AGENTS.md context references: ${agentsPath}`);
+  }
+
   async shutdownProject(projectId: string): Promise<void> {
     const prefix = `${projectId}:`;
     for (const [key, engine] of this.engines) {
@@ -362,4 +958,24 @@ export class AiService {
       }
     }
   }
+}
+
+export function slugify(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'item'
+  );
+}
+
+export function uniqueId(base: string, used: Set<string>): string {
+  let id = base;
+  let i = 2;
+  while (used.has(id)) {
+    id = `${base}-${i++}`;
+  }
+  used.add(id);
+  return id;
 }

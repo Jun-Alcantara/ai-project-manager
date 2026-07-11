@@ -153,6 +153,7 @@ export interface CloneSession {
   jobs: CloneJob[];
   startTime: string;
   endTime: string | null;
+  workspacePath: string;
 }
 
 export interface ChatSession {
@@ -179,6 +180,56 @@ export interface ChatMessage {
     toolCalls?: { name: string; input: Record<string, unknown> }[];
   } | null;
   createdAt: string;
+}
+
+export interface ContextDoc {
+  docKey: string;
+  path: string;
+  content: string | null;
+}
+
+export interface FeatureSubModule {
+  id: string;
+  name: string;
+  fileHints?: string[];
+}
+
+export interface ProjectFeature {
+  id: string;
+  name: string;
+  subModules: FeatureSubModule[];
+}
+
+export interface PlanItem {
+  featureId: string;
+  featureName: string;
+  subModuleId: string;
+  subModuleName: string;
+}
+
+export interface ItemProgress {
+  status: "pending" | "running" | "done" | "failed";
+  docPath: string;
+  attempts: number;
+  error?: string;
+  updatedAt: string;
+}
+
+export interface RollupProgress {
+  status: "pending" | "running" | "done" | "failed";
+  path: string;
+  attempts: number;
+  updatedAt: string;
+}
+
+export interface FeaturesProgress {
+  status: "idle" | "planning" | "running" | "done" | "cancelled";
+  runStartedAt: string;
+  orderedPlan: PlanItem[];
+  projectMemory: string;
+  items: Record<string, ItemProgress>;
+  featureRollups: Record<string, RollupProgress>;
+  featuresHash: string;
 }
 
 export interface CreateProjectInput {
@@ -373,6 +424,57 @@ export const api = {
           method: "POST",
           body: JSON.stringify({ path: filePath, content }),
         },
+      );
+    },
+
+    getContextDoc(projectId: string, docKey: string) {
+      return request<ContextDoc>(
+        `/api/projects/${projectId}/context/${docKey}`,
+      );
+    },
+
+    getContextStreamUrl(projectId: string, docKey: string): string {
+      const token = getToken();
+      const params = new URLSearchParams({ token: token ?? "" });
+      return `${API_BASE}/api/projects/${projectId}/context/${docKey}/stream?${params.toString()}`;
+    },
+
+    getFeatures(projectId: string) {
+      return request<{ features: ProjectFeature[] }>(
+        `/api/projects/${projectId}/features`,
+      );
+    },
+
+    getFeaturesDiscoverStreamUrl(projectId: string): string {
+      const token = getToken();
+      const params = new URLSearchParams({ token: token ?? "" });
+      return `${API_BASE}/api/projects/${projectId}/features/discover/stream?${params.toString()}`;
+    },
+
+    getDocumentProgress(projectId: string) {
+      return request<FeaturesProgress>(
+        `/api/projects/${projectId}/features/document/progress`,
+      );
+    },
+
+    startDocumentation(projectId: string) {
+      return request<{ result: string }>(
+        `/api/projects/${projectId}/features/document/start`,
+        { method: "POST" },
+      );
+    },
+
+    cancelDocumentation(projectId: string) {
+      return request<{ result: string }>(
+        `/api/projects/${projectId}/features/document/cancel`,
+        { method: "POST" },
+      );
+    },
+
+    getFeatureDoc(projectId: string, relPath: string) {
+      const params = new URLSearchParams({ path: relPath });
+      return request<{ content: string; path: string } | null>(
+        `/api/projects/${projectId}/features/document/doc?${params.toString()}`,
       );
     },
   },
