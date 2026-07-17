@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Button, Separator, Spinner } from "@heroui/react";
+import { Button, Modal, Separator, Spinner } from "@heroui/react";
 import {
   ChevronRightIcon,
   SparklesIcon,
@@ -13,6 +13,7 @@ import {
   ClockIcon,
   PlayIcon,
   StopIcon,
+  ExclamationTriangleIcon,
 } from "@heroicons/react/24/outline";
 import { api, type PlanItem, type ItemProgress, type FeaturesProgress } from "@/lib/api";
 import { useFeatures } from "../features-context";
@@ -143,6 +144,7 @@ export default function FeaturesPage() {
   const { progress, loading: progressLoading, startDocumentation, cancelDocumentation } = useProgress();
 
   const [discovering, setDiscovering] = useState(false);
+  const [showRelearnConfirm, setShowRelearnConfirm] = useState(false);
   const [activity, setActivity] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
@@ -338,7 +340,7 @@ export default function FeaturesPage() {
               <DocumentTextIcon aria-hidden="true" className="mr-1 size-4" />
               Document All
             </Button>
-            <Button variant="outline" size="sm" onPress={startDiscovery}>
+            <Button variant="outline" size="sm" onPress={() => setShowRelearnConfirm(true)}>
               Re-learn
             </Button>
           </div>
@@ -394,6 +396,44 @@ export default function FeaturesPage() {
           </ul>
         </>
       )}
+
+      <Modal.Backdrop
+        isOpen={showRelearnConfirm}
+        onOpenChange={setShowRelearnConfirm}
+      >
+        <Modal.Container placement="center">
+          <Modal.Dialog className="sm:max-w-lg">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Icon className="bg-danger/10 text-danger">
+                <ExclamationTriangleIcon aria-hidden="true" className="size-5" />
+              </Modal.Icon>
+              <Modal.Heading>Re-learn all features?</Modal.Heading>
+              <p className="mt-1.5 text-sm leading-5 text-muted">
+                This will permanently delete all existing documentation for this
+                project. A brand-new set of features and sub-modules will be
+                generated from scratch, and you will need to re-learn and
+                re-document each feature and sub-module again. This cannot be
+                undone.
+              </p>
+            </Modal.Header>
+            <Modal.Footer>
+              <Button slot="close" variant="secondary">
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                onPress={() => {
+                  setShowRelearnConfirm(false);
+                  startDiscovery();
+                }}
+              >
+                Delete &amp; Re-learn
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   );
 }
