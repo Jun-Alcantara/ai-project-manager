@@ -169,6 +169,11 @@ export interface Agent {
   id: string;
   name: string;
   description: string;
+  isBuiltIn: boolean;
+  projectId: string | null;
+  toolNames: string[];
+  systemPromptTemplate: string;
+  isDebugLogging: boolean;
 }
 
 export interface ChatMessage {
@@ -259,6 +264,21 @@ export const api = {
       return request<AuthResponse>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(data),
+      });
+    },
+  },
+
+  agents: {
+    list() {
+      return request<Agent[]>("/api/agents");
+    },
+    get(id: string) {
+      return request<Agent>(`/api/agents/${id}`);
+    },
+    toggleDebugLogging(id: string, enabled: boolean) {
+      return request<Agent>(`/api/agents/${id}/debug-logging`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled }),
       });
     },
   },

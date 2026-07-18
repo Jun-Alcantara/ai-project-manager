@@ -6,7 +6,10 @@ import { AuthModule } from '../auth/auth.module';
 import { ChatSession } from '../entities/chat-session.entity';
 import { ChatMessage } from '../entities/chat-message.entity';
 import { Project } from '../entities/project.entity';
+import { Agent } from '../entities/agent.entity';
+import { ToolCall } from '../entities/tool-call.entity';
 import { AiService } from './ai.service';
+import { AgentsService } from './agents/agents.service';
 import { FeatureDocumentationService } from './feature-documentation.service';
 import { ChatController } from './chat.controller';
 import { ProjectContextController } from './project-context.controller';
@@ -15,7 +18,7 @@ import { FeatureDocumentationController } from './feature-documentation.controll
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ChatSession, ChatMessage, Project]),
+    TypeOrmModule.forFeature([ChatSession, ChatMessage, Project, Agent, ToolCall]),
     AuthModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -31,7 +34,7 @@ import { FeatureDocumentationController } from './feature-documentation.controll
     ProjectFeaturesController,
     FeatureDocumentationController,
   ],
-  providers: [AiService, FeatureDocumentationService],
-  exports: [AiService],
+  providers: [AiService, AgentsService, FeatureDocumentationService],
+  exports: [AiService, AgentsService],
 })
 export class AiModule {}

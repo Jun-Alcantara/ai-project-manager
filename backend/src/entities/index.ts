@@ -8,3 +8,5 @@ export {
 } from './project-repository.entity';
 export { ChatSession } from './chat-session.entity';
 export { ChatMessage } from './chat-message.entity';
+export { Agent } from './agent.entity';
+export { ToolCall } from './tool-call.entity';

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { Button, Input, TextField, Spinner, Select, Label, ListBox } from "@heroui/react";
+import { Button, TextArea, TextField, Spinner } from "@heroui/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Highlight, themes } from "prism-react-renderer";
@@ -15,6 +15,7 @@ import {
   FolderIcon,
   ChevronRightIcon,
   ClipboardIcon,
+  ChevronDownIcon,
 } from "@heroicons/react/24/outline";
 import { api, type ChatSession, type ChatMessage, type Agent } from "@/lib/api";
 
@@ -305,6 +306,7 @@ export default function ProjectChatPage() {
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
     "project-assistant",
   );
+  const [agentDropdownOpen, setAgentDropdownOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
@@ -504,7 +506,7 @@ export default function ProjectChatPage() {
   }, [input, isSending, activeSessionId, projectId]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       handleSend();
     }
@@ -524,40 +526,7 @@ export default function ProjectChatPage() {
             New chat
           </Button>
 
-          {agents.length > 0 && (
-            <Select
-              aria-label="Agent for new conversations"
-              placeholder="Select an agent"
-              fullWidth
-              variant="secondary"
-              value={selectedAgentId}
-              onChange={(value) => {
-                if (typeof value === "string") setSelectedAgentId(value);
-              }}
-            >
-              <Label className="text-[11px] font-medium uppercase tracking-wider text-muted">
-                Agent
-              </Label>
-              <Select.Trigger>
-                <Select.Value />
-                <Select.Indicator />
-              </Select.Trigger>
-              <Select.Popover>
-                <ListBox>
-                  {agents.map((agent) => (
-                    <ListBox.Item
-                      key={agent.id}
-                      id={agent.id}
-                      textValue={agent.name}
-                    >
-                      {agent.name}
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  ))}
-                </ListBox>
-              </Select.Popover>
-            </Select>
-          )}
+
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 pb-2">
@@ -650,15 +619,16 @@ export default function ProjectChatPage() {
               className="flex-1"
               isDisabled={isSending}
             >
-              <Input
+              <TextArea
                 placeholder={
                   activeSessionId
-                    ? "Type a message..."
+                    ? "Type a message... (Enter to send, Ctrl+Enter for new line)"
                     : "Create a new conversation to start chatting"
                 }
                 onKeyDown={handleKeyDown}
-                className="border border-border"
+                className="resize-none border border-border"
                 disabled={!activeSessionId}
+                rows={2}
               />
             </TextField>
             <Button
@@ -671,6 +641,46 @@ export default function ProjectChatPage() {
               <PaperAirplaneIcon aria-hidden="true" className="size-4" />
             </Button>
           </div>
+          {agents.length > 0 && (
+            <div className="relative mt-2">
+              <button
+                onClick={() => setAgentDropdownOpen(!agentDropdownOpen)}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:text-foreground transition-colors"
+              >
+                {agents.find((a) => a.id === selectedAgentId)?.name || "Agent"}
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className={`size-3 transition-transform ${agentDropdownOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+              {agentDropdownOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-10"
+                    onClick={() => setAgentDropdownOpen(false)}
+                  />
+                  <div className="absolute bottom-full left-0 z-20 mb-1 min-w-[140px] rounded-md border border-border bg-background py-1 shadow-lg">
+                    {agents.map((agent) => (
+                      <button
+                        key={agent.id}
+                        onClick={() => {
+                          setSelectedAgentId(agent.id);
+                          setAgentDropdownOpen(false);
+                        }}
+                        className={`block w-full px-3 py-1.5 text-left text-xs transition-colors ${
+                          agent.id === selectedAgentId
+                            ? "bg-surface-secondary text-foreground font-medium"
+                            : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                        }`}
+                      >
+                        {agent.name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

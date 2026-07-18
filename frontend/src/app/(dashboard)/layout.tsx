@@ -56,6 +56,7 @@ const defaultNavItems = [
   { href: "/", label: "Home", icon: HomeIcon },
   { href: "/projects", label: "Projects", icon: RectangleStackIcon },
   { href: "/repositories", label: "Repositories", icon: FolderIcon },
+  { href: "/admin/agents", label: "Agents", icon: CpuChipIcon },
 ];
 
 export default function DashboardLayout({

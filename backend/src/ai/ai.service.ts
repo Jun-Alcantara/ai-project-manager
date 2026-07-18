@@ -5,15 +5,10 @@ import { ConfigService } from '@nestjs/config';
 import { ChatSession } from '../entities/chat-session.entity';
 import { ChatMessage } from '../entities/chat-message.entity';
 import { Project } from '../entities/project.entity';
+import { ToolCall } from '../entities/tool-call.entity';
 import { AnthropicEngine } from './engine/anthropic.engine';
 import { ConfigurableAgent } from './agents/configurable-agent';
-import {
-  getAgentDefinition,
-  listAgentMetadata,
-  resolveAgentTools,
-  setAgentToolMap,
-  type AgentMetadata,
-} from './agents/agent-registry';
+import { AgentsService, type AgentMetadata } from './agents/agents.service';
 import {
   readFileTool,
   listDirectoryTool,
@@ -236,7 +231,10 @@ export class AiService {
     private readonly messageRepo: Repository<ChatMessage>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(ToolCall)
+    private readonly toolCallRepo: Repository<ToolCall>,
     private readonly configService: ConfigService,
+    private readonly agentsService: AgentsService,
   ) {}
 
   private resolveWorkspaceRoot(projectId: string): string {
@@ -265,11 +263,15 @@ export class AiService {
     map.set(searchCodeTool.name, searchCodeTool);
     map.set(writeDocumentTool.name, writeDocumentTool);
     map.set(exploreCodebaseTool.name, exploreCodebaseTool);
-    setAgentToolMap(map);
+    this.agentsService.setToolMap(map);
     this.toolMapReady = true;
   }
 
-  private getOrCreateEngine(projectId: string, agentId: string): AIEngine {
+  private getOrCreateEngine(
+    projectId: string,
+    agentId: string,
+    toolNames: string[],
+  ): AIEngine {
     const key = `${projectId}:${agentId}`;
     const existing = this.engines.get(key);
     if (existing) return existing;
@@ -288,7 +290,7 @@ export class AiService {
       apiKey,
       baseUrl,
       model,
-      tools: resolveAgentTools(agentId),
+      tools: this.agentsService.resolveToolsFromNames(toolNames),
       workspaceRoot,
       deepseekApiKey: apiKey,
     });
@@ -297,33 +299,46 @@ export class AiService {
     return engine;
   }
 
-  private getOrCreateAgent(
+  private async getOrCreateAgent(
     projectId: string,
     projectName: string,
     agentId: string,
-  ): ConfigurableAgent {
+  ): Promise<ConfigurableAgent> {
     const key = `${projectId}:${agentId}`;
     const existing = this.agents.get(key);
     if (existing) return existing;
 
     this.ensureToolMap();
 
-    const engine = this.getOrCreateEngine(projectId, agentId);
+    const agentEntity = await this.agentsService.findOne(agentId);
+    if (!agentEntity) {
+      throw new Error(`Agent not found: ${agentId}`);
+    }
+
     const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    const def = getAgentDefinition(agentId);
+    const systemPrompt = this.agentsService.resolveSystemPrompt(agentEntity, {
+      projectName,
+      workspaceRoot,
+    });
+
+    const engine = this.getOrCreateEngine(
+      projectId,
+      agentId,
+      agentEntity.toolNames,
+    );
 
     const agent = new ConfigurableAgent(engine, {
-      name: def.name,
-      description: def.description,
-      systemPrompt: def.systemPrompt(projectName, workspaceRoot),
-      tools: resolveAgentTools(agentId),
+      name: agentEntity.name,
+      description: agentEntity.description,
+      systemPrompt,
+      tools: this.agentsService.resolveTools(agentEntity),
     });
     this.agents.set(key, agent);
     return agent;
   }
 
-  listAgents(): AgentMetadata[] {
-    return listAgentMetadata();
+  async listAgents(projectId?: string): Promise<AgentMetadata[]> {
+    return this.agentsService.findAll(projectId);
   }
 
   async createSession(
@@ -331,10 +346,11 @@ export class AiService {
     title: string,
     agentId?: string,
   ): Promise<ChatSession> {
+    const resolvedAgentId = await this.agentsService.resolveAgentId(agentId);
     const session = this.sessionRepo.create({
       projectId,
       title: title.slice(0, 200),
-      agentId: getAgentDefinition(agentId ?? '').id,
+      agentId: resolvedAgentId,
     });
     return this.sessionRepo.save(session);
   }
@@ -393,9 +409,9 @@ export class AiService {
     const session = await this.sessionRepo.findOne({
       where: { id: sessionId, projectId },
     });
-    const agentId = getAgentDefinition(session?.agentId ?? '').id;
+    const agentId = await this.agentsService.resolveAgentId(session?.agentId);
 
-    const agent = this.getOrCreateAgent(projectId, project.name, agentId);
+    const agent = await this.getOrCreateAgent(projectId, project.name, agentId);
 
     await this.saveMessage(sessionId, 'user', userMessage);
 
@@ -411,7 +427,12 @@ export class AiService {
     const toolCalls: { name: string; input: Record<string, unknown> }[] = [];
     const isFirstExchange = priorMessages.length === 0;
 
+    const agentEntity = await this.agentsService.findOne(agentId);
+    const isDebugLogging = agentEntity?.isDebugLogging ?? false;
+
     try {
+      let currentToolCallId: string | null = null;
+
       for await (const event of agent.generateStream(userMessage, history, {
         temperature: 0.7,
       })) {
@@ -419,17 +440,56 @@ export class AiService {
           fullTextResponse += event.content;
         } else if (event.type === 'tool_call') {
           toolCalls.push({ name: event.name, input: event.input });
+
+          if (isDebugLogging) {
+            const tc = this.toolCallRepo.create({
+              sessionId,
+              toolName: event.name,
+              input: event.input,
+              stepIndex: toolCalls.length - 1,
+              status: 'running',
+            });
+            const saved = await this.toolCallRepo.save(tc);
+            currentToolCallId = saved.id;
+          }
+        } else if (event.type === 'tool_progress') {
+          if (isDebugLogging) {
+            const runningTc = await this.toolCallRepo.findOne({
+              where: { sessionId, status: 'running', toolName: event.toolName },
+              order: { startedAt: 'DESC' },
+            });
+
+            if (runningTc) {
+              await this.toolCallRepo.update(runningTc.id, {
+                output: event.content,
+                status: 'success',
+                completedAt: new Date(),
+                durationMs:
+                  Date.now() - new Date(runningTc.startedAt).getTime(),
+              });
+            }
+          }
         }
         yield event;
       }
     } finally {
       if (fullTextResponse || toolCalls.length > 0) {
-        await this.saveMessage(
+        const savedMessage = await this.saveMessage(
           sessionId,
           'assistant',
           fullTextResponse,
           toolCalls.length > 0 ? { toolCalls } : null,
         );
+
+        if (isDebugLogging && savedMessage) {
+          await this.toolCallRepo
+            .createQueryBuilder()
+            .update(ToolCall)
+            .set({ messageId: savedMessage.id })
+            .where('sessionId = :sessionId', { sessionId })
+            .andWhere('messageId IS NULL')
+            .execute();
+        }
       }
 
       await this.sessionRepo.update(sessionId, { updatedAt: new Date() });
@@ -437,7 +497,7 @@ export class AiService {
 
     if (isFirstExchange && fullTextResponse.trim()) {
       try {
-        const engine = this.getOrCreateEngine(projectId, agentId);
+        const engine = this.getOrCreateEngine(projectId, agentId, []);
         const title = await engine.generateTitle(
           userMessage,
           fullTextResponse,
@@ -586,7 +646,7 @@ export class AiService {
       );
     }
 
-    const agent = this.getOrCreateAgent(
+    const agent = await this.getOrCreateAgent(
       projectId,
       project.name,
       'project-assistant',
@@ -645,7 +705,7 @@ export class AiService {
       );
     }
 
-    const agent = this.getOrCreateAgent(
+    const agent = await this.getOrCreateAgent(
       projectId,
       project.name,
       'project-assistant',
@@ -825,11 +885,11 @@ export class AiService {
     return this.resolveWorkspaceRoot(projectId);
   }
 
-  public createAgent(
+  public async createAgent(
     projectId: string,
     projectName: string,
     agentId: string,
-  ): ConfigurableAgent {
+  ): Promise<ConfigurableAgent> {
     return this.getOrCreateAgent(projectId, projectName, agentId);
   }
 

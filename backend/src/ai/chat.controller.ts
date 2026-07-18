@@ -2,6 +2,8 @@ import {
   Controller,
   Get,
   Post,
+  Put,
+  Delete,
   Param,
   Body,
   Query,
@@ -16,12 +18,19 @@ import type { Request, Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
-import { CreateSessionDto, SaveFileDto } from './dto/chat.dto';
+import { AgentsService } from './agents/agents.service';
+import {
+  CreateSessionDto,
+  CreateAgentDto,
+  UpdateAgentDto,
+  SaveFileDto,
+} from './dto/chat.dto';
 
 @Controller('api/projects/:projectId')
 export class ChatController {
   constructor(
     private readonly aiService: AiService,
+    private readonly agentsService: AgentsService,
     private readonly jwtService: JwtService,
   ) {}
 
@@ -36,8 +45,46 @@ export class ChatController {
 
   @Get('chat/agents')
   @UseGuards(JwtAuthGuard)
-  listAgents() {
-    return this.aiService.listAgents();
+  async listAgents(@Param('projectId') projectId: string) {
+    return this.aiService.listAgents(projectId);
+  }
+
+  @Post('chat/agents')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.CREATED)
+  async createAgent(
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateAgentDto,
+  ) {
+    return this.agentsService.create(
+      {
+        name: dto.name,
+        description: dto.description,
+        systemPromptTemplate: dto.systemPromptTemplate,
+        toolNames: dto.toolNames,
+      },
+      projectId,
+    );
+  }
+
+  @Put('chat/agents/:agentId')
+  @UseGuards(JwtAuthGuard)
+  async updateAgent(
+    @Param('projectId') projectId: string,
+    @Param('agentId') agentId: string,
+    @Body() dto: UpdateAgentDto,
+  ) {
+    return this.agentsService.update(agentId, dto);
+  }
+
+  @Delete('chat/agents/:agentId')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteAgent(
+    @Param('projectId') projectId: string,
+    @Param('agentId') agentId: string,
+  ) {
+    await this.agentsService.deactivate(agentId);
   }
 
   @Get('chat/sessions')

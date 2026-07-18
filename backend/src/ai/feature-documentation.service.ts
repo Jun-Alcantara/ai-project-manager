@@ -574,7 +574,7 @@ export class FeatureDocumentationService {
     const prompt = `${PLANNING_PROMPT}\n\nFEATURES DATA:\n${JSON.stringify(featuresData, null, 2)}`;
 
     const projectName = 'project';
-    const agent = this.aiService.createAgent(
+    const agent = await this.aiService.createAgent(
       projectId,
       projectName,
       'project-assistant',
@@ -673,7 +673,7 @@ export class FeatureDocumentationService {
       projectMemory,
     );
 
-    const agent = this.aiService.createAgent(
+    const agent = await this.aiService.createAgent(
       projectId,
       projectName,
       'project-assistant',
@@ -733,7 +733,7 @@ export class FeatureDocumentationService {
     control: { cancelFlag: boolean },
   ): Promise<boolean> {
     const prompt = buildRollupPrompt(featureName, subDocs);
-    const agent = this.aiService.createAgent(
+    const agent = await this.aiService.createAgent(
       projectId,
       projectName,
       'project-assistant',

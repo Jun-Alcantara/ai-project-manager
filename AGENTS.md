@@ -23,6 +23,7 @@ app/
     layout.tsx              Sidebar nav + auth guard
     page.tsx                Dashboard home
     repositories/page.tsx   GitHub accounts + repos UI
+    admin/agents/             Agent management (list + detail with debug logging toggle)
   component-showcase/       Living UI reference — CHECK BEFORE building new UI (see DESIGN.md)
 components/                 Shared components (theme-toggle, password-strength, showcase sections)
 contexts/auth-context.tsx   useAuth() — JWT in localStorage("auth_token"), user in "auth_user"
@@ -37,7 +38,12 @@ auth/              register/login → JWT. jwt.strategy.ts + jwt-auth.guard.ts p
 users/             UsersService (user lookup/creation)
 github/            OAuth + PAT linking, token encryption (AES-256-GCM), repo sync via octokit
 repositories/      Repository query service
-entities/          TypeORM entities: user, github-account, repository (+ index.ts barrel)
+ai/                AI engine, agents, tools, chat, feature documentation
+  agents/            AgentsService (DB CRUD + seed), template-variables.ts (handlebars prompt templates)
+  engine/            AI engine adapters (OpenCode, Anthropic)
+  tools/             AITool implementations (file ops, code search, explore, write document)
+entities/          TypeORM entities: user, github-account, repository, project, agent, chat-session,
+                   chat-message, tool-call (+ index.ts barrel)
 ```
 
 ## How frontend & backend connect
@@ -46,6 +52,55 @@ entities/          TypeORM entities: user, github-account, repository (+ index.t
 - **CORS:** backend allows `FRONTEND_URL` (default `http://localhost:3000`) with credentials.
 - **GitHub OAuth redirect flow:** browser navigates to `${API_BASE}/api/auth/github` (full-page, not fetch); backend redirects to GitHub, handles the callback, then redirects back to `/repositories?connected=true` (or `?error=`).
 - **DB:** TypeORM with `synchronize: true` in dev — entity changes auto-apply on backend restart (watch mode restarts on save). No migrations.
+
+## Agent System
+
+### Agent storage
+Agents are stored in the `agents` table (TypeORM entity). The old hardcoded `agent-registry.ts` is gone — all agents come from the DB.
+
+- **Global agents** (`projectId = NULL`) — available to all projects. Built-in agents are seeded on `onModuleInit()` via upsert in `AgentsService`.
+- **Project-scoped agents** (`projectId` set) — visible only to that project, soft-deletable via `DELETE /api/projects/:projectId/chat/agents/:agentId`.
+- **Soft delete** — `isActive = false`. Global built-in agents cannot be deactivated.
+- **Default fallback** — `AgentsService.getDefaultAgentId()` returns the first active global built-in agent. Unknown `agentId` in a session falls back to this default.
+
+### Built-in agents (seeded on boot)
+| ID | Name | Tools |
+|---|---|---|
+| `project-assistant` | Project Assistant | `read_file`, `list_directory`, `search_code`, `explore_codebase` |
+| `business-analyst` | Business Analyst | above + `write_document` |
+| `slack-assistant` | Slack Assistant | `read_file`, `list_directory`, `search_code`, `explore_codebase` (no `write_document`) |
+
+The Slack agent is instructed to format all responses in Slack `mrkdwn` syntax (`*bold*`, `_italic_`, `` `code` ``, `\n` newlines, etc.) and stay concise.
+
+### System prompt templates
+System prompts use `{{handlebars}}` placeholders resolved at runtime via `resolveTemplate()` in `template-variables.ts`:
+- `{{projectName}}` — the project's name
+- `{{workspaceRoot}}` — absolute path to the cloned workspace
+
+No stored JS functions. Register new variables in the `TEMPLATE_VARIABLES` map.
+
+### Tool mapping
+Agent `toolNames` is a `jsonb` array of string keys. At runtime, `AgentsService.resolveToolsFromNames()` maps them through a shared `Map<string, AITool>` provided by `AiService.ensureToolMap()`. Tools are defined in `backend/src/ai/tools/`.
+
+### Debug logging (`ToolCall` table)
+Each agent has an `isDebugLogging` boolean (default `false`). Toggle per-agent via `PATCH /api/agents/:id/debug-logging` or the Switch on the admin agent detail page.
+
+- **Off (default):** Only `user` / `assistant` `ChatMessage` rows are saved. Tool calls are summarized in the assistant message's `metadata.toolCalls` JSONB.
+- **On:** Every tool call creates a `ToolCall` row (entity: `backend/src/entities/tool-call.entity.ts`). Fields: `sessionId`, `toolName`, `input` (jsonb), `output` (text), `error`, `status` (`running` / `success` / `error`), `startedAt`, `completedAt`, `durationMs`. The tool call row is created on `tool_call` event, updated with output + duration on `tool_progress` event, and back-linked to the assistant `ChatMessage` after the exchange completes.
+
+### Admin routes (frontend)
+- **`/admin/agents`** — list all agents (global + project-scoped) in a card grid. Each card shows name, description, type badge (Built-in/Custom), scope badge (Global/Project), and tool chips.
+- **`/admin/agents/[id]`** — full agent detail. Shows the system prompt (monospace `<pre>` block), tools list, metadata grid, and a **Debug Logging** toggle (HeroUI `Switch`).
+
+### API endpoints (global, not project-scoped)
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/agents` | JWT | List all agents (including inactive) |
+| `GET` | `/api/agents/:id` | JWT | Full agent including `systemPromptTemplate` |
+| `PATCH` | `/api/agents/:id/debug-logging` | JWT | `{ enabled: boolean }` — toggle debug logging |
+| `POST` | `/api/projects/:projectId/chat/agents` | JWT | Create project-scoped agent |
+| `PUT` | `/api/projects/:projectId/chat/agents/:agentId` | JWT | Update agent |
+| `DELETE` | `/api/projects/:projectId/chat/agents/:agentId` | JWT | Soft-deactivate agent |
 
 ## Tech stack
 - **Frontend:** Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · Tailwind CSS v4 · HeroUI v3. `src/` dir, import alias `@/*`.

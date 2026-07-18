@@ -1,4 +1,10 @@
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  IsArray,
+} from 'class-validator';
 
 export class SendMessageDto {
   @IsNotEmpty()
@@ -17,6 +23,50 @@ export class CreateSessionDto {
   @IsString()
   @MaxLength(100)
   agentId?: string;
+}
+
+export class CreateAgentDto {
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(200)
+  name: string;
+
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(2000)
+  description: string;
+
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(10000)
+  systemPromptTemplate: string;
+
+  @IsNotEmpty()
+  @IsArray()
+  @IsString({ each: true })
+  toolNames: string[];
+}
+
+export class UpdateAgentDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10000)
+  systemPromptTemplate?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  toolNames?: string[];
 }
 
 export class SaveFileDto {

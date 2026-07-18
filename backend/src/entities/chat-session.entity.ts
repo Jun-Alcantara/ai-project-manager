@@ -8,6 +8,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Project } from './project.entity';
+import { Agent } from './agent.entity';
 
 @Entity('chat_sessions')
 export class ChatSession {
@@ -27,8 +28,12 @@ export class ChatSession {
   @Column()
   title: string;
 
-  @Column({ type: 'varchar', default: 'project-assistant' })
+  @Column({ type: 'varchar' })
   agentId: string;
+
+  @ManyToOne(() => Agent, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'agentId' })
+  agent: Agent;
 
   @CreateDateColumn()
   createdAt: Date;
