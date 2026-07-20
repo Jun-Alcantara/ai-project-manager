@@ -6,11 +6,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { Button, Separator } from "@heroui/react";
 import {
   ChatBubbleLeftRightIcon,
+  Cog6ToothIcon,
   CommandLineIcon,
   CpuChipIcon,
   DocumentTextIcon,
   FolderIcon,
   RectangleStackIcon,
+  ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -95,6 +97,16 @@ export default function DashboardLayout({
           icon: ChatBubbleLeftRightIcon,
         },
         {
+          href: `/projects/${projectMatch[1]}/settings/slack`,
+          label: "Slack",
+          icon: Cog6ToothIcon,
+        },
+        {
+          href: `/projects/${projectMatch[1]}/kanban`,
+          label: "Kanban",
+          icon: ViewColumnsIcon,
+        },
+        {
           href: `/projects/${projectMatch[1]}/opencode`,
           label: "Open Code",
           icon: CommandLineIcon,
@@ -109,7 +121,10 @@ export default function DashboardLayout({
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
-    if (projectMatch) return pathname === href;
+    if (projectMatch) {
+      if (href === `/projects/${projectMatch[1]}`) return pathname === href;
+      return pathname === href || pathname.startsWith(`${href}/`);
+    }
     return pathname.startsWith(href);
   };
 
@@ -118,7 +133,10 @@ export default function DashboardLayout({
     pathname.includes("/opencode") ||
     pathname.includes("/claude-code");
 
-  const isWidePage = pathname.includes("/project-context");
+  const isWidePage =
+    pathname.includes("/project-context") || pathname.includes("/kanban");
+
+  const isFullWidth = /\/projects\/[^/]+\/kanban\/[^/]+/.test(pathname);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -189,8 +207,14 @@ export default function DashboardLayout({
       ) : (
         <main className="flex-1 overflow-y-auto">
           <div
-            className={`mx-auto w-full p-6 md:p-10 ${
-              isWidePage ? "max-w-7xl" : "max-w-4xl"
+            className={`mx-auto w-full ${
+              isFullWidth ? "p-4 md:p-6" : "p-6 md:p-10"
+            } ${
+              isFullWidth
+                ? ""
+                : isWidePage
+                  ? "max-w-7xl"
+                  : "max-w-4xl"
             }`}
           >
             <div className="mb-6 flex items-center justify-between md:hidden">

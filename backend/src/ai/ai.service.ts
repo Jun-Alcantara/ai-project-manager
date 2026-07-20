@@ -6,6 +6,7 @@ import { ChatSession } from '../entities/chat-session.entity';
 import { ChatMessage } from '../entities/chat-message.entity';
 import { Project } from '../entities/project.entity';
 import { ToolCall } from '../entities/tool-call.entity';
+import { SlackWorkspace } from '../entities/slack-workspace.entity';
 import { AnthropicEngine } from './engine/anthropic.engine';
 import { ConfigurableAgent } from './agents/configurable-agent';
 import { AgentsService, type AgentMetadata } from './agents/agents.service';
@@ -19,8 +20,11 @@ import {
   exploreCodebaseTool,
   initExploreCodebaseTool,
 } from './tools/explore-codebase.tool';
+import { createKanbanManageTool } from './tools/kanban-tools';
+import { createSlackFetchHistoryTool } from './tools/slack-tools';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
+import { KanbanService } from '../kanban/kanban.service';
 
 const CONTEXT_DIR = '.aiprojectmanager';
 const FEATURES_FILE = 'features.json';
@@ -233,8 +237,11 @@ export class AiService {
     private readonly projectRepo: Repository<Project>,
     @InjectRepository(ToolCall)
     private readonly toolCallRepo: Repository<ToolCall>,
+    @InjectRepository(SlackWorkspace)
+    private readonly slackWorkspaceRepo: Repository<SlackWorkspace>,
     private readonly configService: ConfigService,
     private readonly agentsService: AgentsService,
+    private readonly kanbanService: KanbanService,
   ) {}
 
   private resolveWorkspaceRoot(projectId: string): string {
@@ -263,6 +270,17 @@ export class AiService {
     map.set(searchCodeTool.name, searchCodeTool);
     map.set(writeDocumentTool.name, writeDocumentTool);
     map.set(exploreCodebaseTool.name, exploreCodebaseTool);
+    const kanbanTool = createKanbanManageTool(
+      this.kanbanService,
+      this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+    );
+    map.set(kanbanTool.name, kanbanTool);
+    const slackHistoryTool = createSlackFetchHistoryTool(
+      this.sessionRepo,
+      this.slackWorkspaceRepo,
+      this.configService.get<string>('ENCRYPTION_KEY', 'default-key-32chars!!!'),
+    );
+    map.set(slackHistoryTool.name, slackHistoryTool);
     this.agentsService.setToolMap(map);
     this.toolMapReady = true;
   }
@@ -292,6 +310,7 @@ export class AiService {
       model,
       tools: this.agentsService.resolveToolsFromNames(toolNames),
       workspaceRoot,
+      projectId,
       deepseekApiKey: apiKey,
     });
 
@@ -397,6 +416,7 @@ export class AiService {
     sessionId: string,
     projectId: string,
     userMessage: string,
+    userMessageMetadata?: Record<string, unknown> | null,
   ): AsyncIterable<StreamEvent> {
     const project = await this.projectRepo.findOne({
       where: { id: projectId },
@@ -413,7 +433,12 @@ export class AiService {
 
     const agent = await this.getOrCreateAgent(projectId, project.name, agentId);
 
-    await this.saveMessage(sessionId, 'user', userMessage);
+    await this.saveMessage(
+      sessionId,
+      'user',
+      userMessage,
+      userMessageMetadata ?? null,
+    );
 
     const allMessages = await this.getMessages(sessionId);
     const priorMessages = allMessages.slice(0, -1);

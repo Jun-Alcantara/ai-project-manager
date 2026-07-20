@@ -1,0 +1,25 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { KanbanBoard } from '../entities/kanban-board.entity';
+import { KanbanColumn } from '../entities/kanban-column.entity';
+import { KanbanTask } from '../entities/kanban-task.entity';
+import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import { ProjectsModule } from '../projects/projects.module';
+import { KanbanController } from './kanban.controller';
+import { KanbanService } from './kanban.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      KanbanBoard,
+      KanbanColumn,
+      KanbanTask,
+      KanbanTaskComment,
+    ]),
+    ProjectsModule,
+  ],
+  controllers: [KanbanController],
+  providers: [KanbanService],
+  exports: [KanbanService],
+})
+export class KanbanModule {}

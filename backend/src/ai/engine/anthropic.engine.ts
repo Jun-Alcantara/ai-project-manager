@@ -14,6 +14,7 @@ interface AnthropicEngineConfig {
   model: string;
   tools: AITool[];
   workspaceRoot: string;
+  projectId: string;
   deepseekApiKey?: string;
 }
 
@@ -24,6 +25,7 @@ export class AnthropicEngine implements AIEngine {
   private readonly toolDefinitions: Anthropic.Tool[];
   private readonly toolMap: Map<string, AITool>;
   private readonly workspaceRoot: string;
+  private readonly projectId: string;
   private readonly deepseekApiKey: string;
 
   constructor(config: AnthropicEngineConfig) {
@@ -33,6 +35,7 @@ export class AnthropicEngine implements AIEngine {
     });
     this.model = config.model;
     this.workspaceRoot = config.workspaceRoot;
+    this.projectId = config.projectId;
     this.deepseekApiKey = config.deepseekApiKey ?? '';
     this.toolMap = new Map();
 
@@ -154,6 +157,7 @@ export class AnthropicEngine implements AIEngine {
 
           const rawResult = tool.execute(input, {
             workspaceRoot: this.workspaceRoot,
+            projectId: this.projectId,
             deepseekApiKey: this.deepseekApiKey,
           });
 

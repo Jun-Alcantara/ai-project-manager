@@ -1,6 +1,7 @@
 export interface ToolExecutionContext {
   workspaceRoot: string;
   deepseekApiKey?: string;
+  projectId?: string;
 }
 
 export interface AITool {

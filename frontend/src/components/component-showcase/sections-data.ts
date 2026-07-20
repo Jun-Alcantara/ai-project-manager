@@ -23,6 +23,7 @@ export const sections: Section[] = [
   { id: "feedback", label: "Feedback", description: "Alerts, progress and loading indicators.", accent: "success" },
   { id: "navigation", label: "Navigation", description: "Tabs and accordions for organizing content.", accent: "accent" },
   { id: "tables", label: "Tables", description: "Structured data with sorting and selection.", accent: "warning" },
+  { id: "kanban", label: "Kanban", description: "Board columns and draggable task cards.", accent: "accent" },
 ];
 
 export function getSection(id: string): Section | undefined {

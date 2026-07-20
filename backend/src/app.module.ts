@@ -9,6 +9,8 @@ import { GitHubModule } from './github/github.module';
 import { RepositoriesModule } from './repositories/repositories.module';
 import { ProjectsModule } from './projects/projects.module';
 import { AiModule } from './ai/ai.module';
+import { KanbanModule } from './kanban/kanban.module';
+import { SlackModule } from './slack/slack.module';
 
 @Module({
   imports: [
@@ -36,6 +38,8 @@ import { AiModule } from './ai/ai.module';
     RepositoriesModule,
     ProjectsModule,
     AiModule,
+    KanbanModule,
+    SlackModule,
   ],
   controllers: [AppController],
   providers: [AppService],

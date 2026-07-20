@@ -1,0 +1,250 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  Req,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { KanbanService } from './kanban.service';
+import {
+  CreateBoardDto,
+  UpdateBoardDto,
+  CreateColumnDto,
+  UpdateColumnDto,
+  CreateTaskDto,
+  UpdateTaskDto,
+  MoveTaskDto,
+  CreateTaskCommentDto,
+} from './dto/kanban.dto';
+
+interface AuthenticatedRequest extends Request {
+  user: { id: string; email: string };
+}
+
+@Controller('api/projects/:projectId/kanban')
+@UseGuards(JwtAuthGuard)
+export class KanbanController {
+  constructor(private readonly kanbanService: KanbanService) {}
+
+  @Get('boards')
+  listBoards(
+    @Param('projectId') projectId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listBoards(projectId, req.user.id);
+  }
+
+  @Post('boards')
+  createBoard(
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateBoardDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createBoard(projectId, dto, req.user.id);
+  }
+
+  @Get('boards/:boardId')
+  getBoard(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.getBoard(projectId, boardId, req.user.id);
+  }
+
+  @Patch('boards/:boardId')
+  updateBoard(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: UpdateBoardDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateBoard(projectId, boardId, dto, req.user.id);
+  }
+
+  @Delete('boards/:boardId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeBoard(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.removeBoard(projectId, boardId, req.user.id);
+  }
+
+  @Post('boards/:boardId/columns')
+  createColumn(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: CreateColumnDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createColumn(
+      projectId,
+      boardId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Patch('boards/:boardId/columns/:columnId')
+  updateColumn(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('columnId') columnId: string,
+    @Body() dto: UpdateColumnDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateColumn(
+      projectId,
+      boardId,
+      columnId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Delete('boards/:boardId/columns/:columnId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeColumn(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('columnId') columnId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.removeColumn(
+      projectId,
+      boardId,
+      columnId,
+      req.user.id,
+    );
+  }
+
+  @Post('boards/:boardId/tasks')
+  createTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: CreateTaskDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createTask(projectId, boardId, dto, req.user.id);
+  }
+
+  @Patch('boards/:boardId/tasks/:taskId')
+  updateTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Body() dto: UpdateTaskDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateTask(
+      projectId,
+      boardId,
+      taskId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Patch('boards/:boardId/tasks/:taskId/move')
+  moveTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Body() dto: MoveTaskDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.moveTask(
+      projectId,
+      boardId,
+      taskId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Delete('boards/:boardId/tasks/:taskId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.removeTask(
+      projectId,
+      boardId,
+      taskId,
+      req.user.id,
+    );
+  }
+
+  @Get('boards/:boardId/tasks/:taskId')
+  getTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.getTask(projectId, boardId, taskId, req.user.id);
+  }
+
+  @Post('boards/:boardId/tasks/:taskId/comments')
+  createComment(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Body() dto: CreateTaskCommentDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createComment(
+      projectId,
+      boardId,
+      taskId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Get('boards/:boardId/tasks/:taskId/comments')
+  listComments(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listComments(
+      projectId,
+      boardId,
+      taskId,
+      req.user.id,
+    );
+  }
+
+  @Delete('boards/:boardId/tasks/:taskId/comments/:commentId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteComment(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.deleteComment(
+      projectId,
+      boardId,
+      taskId,
+      commentId,
+      req.user.id,
+    );
+  }
+}

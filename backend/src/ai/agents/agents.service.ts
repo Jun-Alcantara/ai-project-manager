@@ -59,6 +59,7 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       'list_directory',
       'search_code',
       'explore_codebase',
+      'kanban_manage',
     ],
   },
   {
@@ -128,6 +129,7 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       'search_code',
       'explore_codebase',
       'write_document',
+      'kanban_manage',
     ],
   },
   {
@@ -167,6 +169,9 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       '- `search_code`: Search for text/regex patterns in the workspace.',
       '- `explore_codebase`: Delegate complex multi-step exploration to a sub-agent.',
       '  Use for tasks requiring many file reads, patterns, and synthesis.',
+      '- `slack_fetch_history`: Fetch recent messages from this Slack channel or thread.',
+      '  Use when you need context about what was discussed before the current question.',
+      '  Accepts an optional `limit` parameter (default 10, max 50).',
       '',
       'TOOL USAGE:',
       '- Always explore the relevant files before answering codebase questions.',
@@ -184,6 +189,8 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       'list_directory',
       'search_code',
       'explore_codebase',
+      'kanban_manage',
+      'slack_fetch_history',
     ],
   },
 ];

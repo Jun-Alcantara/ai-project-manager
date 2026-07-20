@@ -160,6 +160,9 @@ export interface ChatSession {
   id: string;
   projectId: string;
   title: string;
+  source?: "web" | "slack";
+  slackChannelId?: string | null;
+  slackThreadTs?: string | null;
   agentId?: string;
   createdAt: string;
   updatedAt: string;
@@ -183,6 +186,9 @@ export interface ChatMessage {
   content: string;
   metadata?: {
     toolCalls?: { name: string; input: Record<string, unknown> }[];
+    slackUserId?: string;
+    slackUserName?: string;
+    slackMessageTs?: string;
   } | null;
   createdAt: string;
 }
@@ -241,6 +247,65 @@ export interface CreateProjectInput {
   name: string;
   description?: string;
   avatarUrl?: string;
+}
+
+export interface KanbanBoard {
+  id: string;
+  projectId: string;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KanbanColumn {
+  id: string;
+  boardId: string;
+  name: string;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KanbanTask {
+  id: string;
+  boardId: string;
+  columnId: string;
+  title: string;
+  description: string | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KanbanBoardDetail extends KanbanBoard {
+  columns: (KanbanColumn & { tasks: KanbanTask[] })[];
+}
+
+export interface KanbanComment {
+  id: string;
+  taskId: string;
+  userId: string | null;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  user: { id: string; firstName: string; lastName: string } | null;
+}
+
+export interface KanbanTaskDetail {
+  task: KanbanTask;
+  comments: KanbanComment[];
+}
+
+export interface SlackWorkspace {
+  id: string;
+  userId: string;
+  teamId: string;
+  teamName: string;
+  botUserId: string;
+  scopes: string[];
+  isActive: boolean;
+  createdAt: string;
 }
 
 export const api = {
@@ -496,6 +561,177 @@ export const api = {
       return request<{ content: string; path: string } | null>(
         `/api/projects/${projectId}/features/document/doc?${params.toString()}`,
       );
+    },
+
+    // Kanban
+    listKanbanBoards(projectId: string) {
+      return request<KanbanBoard[]>(`/api/projects/${projectId}/kanban/boards`);
+    },
+
+    createKanbanBoard(
+      projectId: string,
+      data: { name: string; description?: string },
+    ) {
+      return request<KanbanBoard>(`/api/projects/${projectId}/kanban/boards`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    getKanbanBoard(projectId: string, boardId: string) {
+      return request<KanbanBoardDetail>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}`,
+      );
+    },
+
+    updateKanbanBoard(
+      projectId: string,
+      boardId: string,
+      data: { name?: string; description?: string },
+    ) {
+      return request<KanbanBoard>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeKanbanBoard(projectId: string, boardId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    createKanbanColumn(
+      projectId: string,
+      boardId: string,
+      data: { name: string; position?: number },
+    ) {
+      return request<KanbanColumn>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/columns`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    updateKanbanColumn(
+      projectId: string,
+      boardId: string,
+      columnId: string,
+      data: { name?: string; position?: number },
+    ) {
+      return request<KanbanColumn>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/columns/${columnId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeKanbanColumn(projectId: string, boardId: string, columnId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/columns/${columnId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    createKanbanTask(
+      projectId: string,
+      boardId: string,
+      data: {
+        columnId: string;
+        title: string;
+        description?: string;
+        position?: number;
+      },
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    updateKanbanTask(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      data: { title?: string; description?: string },
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    moveKanbanTask(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      data: { columnId: string; position: number },
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/move`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeKanbanTask(projectId: string, boardId: string, taskId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    getKanbanTask(projectId: string, boardId: string, taskId: string) {
+      return request<KanbanTaskDetail>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
+      );
+    },
+
+    createKanbanComment(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      data: { content: string },
+    ) {
+      return request<KanbanComment>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    listKanbanComments(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+    ) {
+      return request<KanbanComment[]>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
+      );
+    },
+
+    removeKanbanComment(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      commentId: string,
+    ) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments/${commentId}`,
+        { method: "DELETE" },
+      );
+    },
+  },
+
+  slack: {
+    getWorkspaces(projectId: string) {
+      return request<SlackWorkspace[]>(`/api/projects/${projectId}/slack/workspaces`);
+    },
+    getAuthUrl(projectId: string) {
+      const token = getToken();
+      return `${API_BASE}/api/projects/${projectId}/slack/oauth?token=${encodeURIComponent(token ?? "")}`;
+    },
+    disconnect(projectId: string, workspaceId: string) {
+      return request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`, {
+        method: "DELETE",
+      });
     },
   },
 };

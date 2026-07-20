@@ -28,6 +28,15 @@ export class ChatSession {
   @Column()
   title: string;
 
+  @Column({ type: 'varchar', default: 'web' })
+  source: 'web' | 'slack';
+
+  @Column({ type: 'varchar', nullable: true })
+  slackChannelId: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  slackThreadTs: string | null;
+
   @Column({ type: 'varchar' })
   agentId: string;
 

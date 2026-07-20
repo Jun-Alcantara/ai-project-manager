@@ -8,9 +8,11 @@ import { ChatMessage } from '../entities/chat-message.entity';
 import { Project } from '../entities/project.entity';
 import { Agent } from '../entities/agent.entity';
 import { ToolCall } from '../entities/tool-call.entity';
+import { SlackWorkspace } from '../entities/slack-workspace.entity';
 import { AiService } from './ai.service';
 import { AgentsService } from './agents/agents.service';
 import { FeatureDocumentationService } from './feature-documentation.service';
+import { KanbanModule } from '../kanban/kanban.module';
 import { ChatController } from './chat.controller';
 import { ProjectContextController } from './project-context.controller';
 import { ProjectFeaturesController } from './project-features.controller';
@@ -18,8 +20,16 @@ import { FeatureDocumentationController } from './feature-documentation.controll
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ChatSession, ChatMessage, Project, Agent, ToolCall]),
+    TypeOrmModule.forFeature([
+      ChatSession,
+      ChatMessage,
+      Project,
+      Agent,
+      ToolCall,
+      SlackWorkspace,
+    ]),
     AuthModule,
+    KanbanModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

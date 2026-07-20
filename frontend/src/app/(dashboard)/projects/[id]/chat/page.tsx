@@ -16,6 +16,7 @@ import {
   ChevronRightIcon,
   ClipboardIcon,
   ChevronDownIcon,
+  HashtagIcon,
 } from "@heroicons/react/24/outline";
 import { api, type ChatSession, type ChatMessage, type Agent } from "@/lib/api";
 
@@ -30,6 +31,11 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   toolCalls?: ToolCall[];
+  metadata?: {
+    slackUserId?: string;
+    slackUserName?: string;
+    slackMessageTs?: string;
+  } | null;
 };
 
 function EmptyState() {
@@ -267,9 +273,10 @@ function ToolCallsBubble({ toolCalls }: { toolCalls: ToolCall[] }) {
   );
 }
 
-function MessageBubble({ message }: { message: Message }) {
+function MessageBubble({ message, isSlack }: { message: Message; isSlack?: boolean }) {
   const isUser = message.role === "user";
   const hasContent = message.content.trim().length > 0;
+  const slackUserName = message.metadata?.slackUserName;
 
   if (!hasContent && !isUser) return null;
 
@@ -282,6 +289,15 @@ function MessageBubble({ message }: { message: Message }) {
             : "bg-surface-secondary text-foreground"
         }`}
       >
+        {isUser && slackUserName && (
+          <div className="mb-1 flex items-center gap-1.5">
+            <HashtagIcon className="size-3 text-accent-foreground/60" />
+            <span className="text-[11px] font-medium text-accent-foreground/70">
+              {slackUserName}
+            </span>
+            <span className="text-[10px] text-accent-foreground/50">from Slack</span>
+          </div>
+        )}
         {isUser ? (
           message.content
         ) : (
@@ -312,6 +328,7 @@ export default function ProjectChatPage() {
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
   const activeAgent =
     agents.find((a) => a.id === activeSession?.agentId) ?? null;
+  const isSlackSession = activeSession?.source === "slack";
 
   useEffect(() => {
     api.projects.listChatSessions(projectId).then(setSessions).finally(() => {
@@ -372,6 +389,13 @@ export default function ProjectChatPage() {
             id: m.id,
             role: m.role,
             content: m.content,
+            metadata: m.metadata
+              ? {
+                  slackUserId: m.metadata.slackUserId,
+                  slackUserName: m.metadata.slackUserName,
+                  slackMessageTs: m.metadata.slackMessageTs,
+                }
+              : null,
             toolCalls: (m.metadata?.toolCalls ?? []).map((tc) => ({
               ...tc,
               output: "",
@@ -540,13 +564,16 @@ export default function ProjectChatPage() {
             <button
               key={session.id}
               onClick={() => selectSession(session.id)}
-              className={`w-full truncate rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${
+              className={`flex w-full items-center gap-1.5 truncate rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${
                 session.id === activeSessionId
                   ? "bg-surface-secondary font-medium text-foreground"
                   : "text-muted hover:bg-surface-secondary hover:text-foreground"
               }`}
             >
-              {session.title}
+              {session.source === "slack" && (
+                <HashtagIcon className="size-3.5 shrink-0 text-accent" />
+              )}
+              <span className="truncate">{session.title}</span>
             </button>
           ))}
 
@@ -559,13 +586,22 @@ export default function ProjectChatPage() {
       <div className="flex flex-1 flex-col overflow-hidden">
         {activeSessionId && activeAgent && (
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2">
-            <SparklesIcon aria-hidden="true" className="size-4 text-accent" />
+            {isSlackSession ? (
+              <HashtagIcon aria-hidden="true" className="size-4 text-[#4A154B]" />
+            ) : (
+              <SparklesIcon aria-hidden="true" className="size-4 text-accent" />
+            )}
             <span className="text-sm font-medium text-foreground">
               {activeAgent.name}
             </span>
             <span className="truncate text-xs text-muted">
               {activeAgent.description}
             </span>
+            {isSlackSession && (
+              <span className="rounded bg-[#4A154B]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#4A154B]">
+                Slack
+              </span>
+            )}
           </div>
         )}
         <div
@@ -590,7 +626,7 @@ export default function ProjectChatPage() {
                     />,
                   );
                 }
-                bubbles.push(<MessageBubble key={msg.id} message={msg} />);
+                bubbles.push(<MessageBubble key={msg.id} message={msg} isSlack={isSlackSession} />);
               }
               return bubbles;
             })()
@@ -612,7 +648,15 @@ export default function ProjectChatPage() {
         </div>
 
         <div className="shrink-0 border-t border-border p-4">
-          <div className="flex items-end gap-2">
+          {isSlackSession && activeSessionId ? (
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-surface-secondary/50 px-4 py-3">
+              <HashtagIcon className="size-4 text-muted" />
+              <span className="text-sm text-muted">
+                This conversation is from Slack. Reply in the Slack channel to continue.
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-end gap-2">
             <TextField
               value={input}
               onChange={setInput}
@@ -641,6 +685,7 @@ export default function ProjectChatPage() {
               <PaperAirplaneIcon aria-hidden="true" className="size-4" />
             </Button>
           </div>
+          )}
           {agents.length > 0 && (
             <div className="relative mt-2">
               <button

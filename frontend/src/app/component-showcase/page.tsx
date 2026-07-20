@@ -8,6 +8,7 @@ import { SelectionSection } from "@/components/component-showcase/selection-sect
 import { DataDisplaySection } from "@/components/component-showcase/data-display-section";
 import { FeedbackSection } from "@/components/component-showcase/feedback-section";
 import { NavigationSection } from "@/components/component-showcase/navigation-section";
+import { KanbanSection } from "@/components/component-showcase/kanban-section";
 
 const sectionComponents: Record<string, () => React.ReactNode> = {
   buttons: ButtonsSection,
@@ -17,6 +18,7 @@ const sectionComponents: Record<string, () => React.ReactNode> = {
   "data-display": DataDisplaySection,
   feedback: FeedbackSection,
   navigation: NavigationSection,
+  kanban: KanbanSection,
 };
 
 export default function ComponentShowcaseHubPage() {

@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Card, Spinner } from "@heroui/react";
 import {
   ArrowLeftIcon,
+  HashtagIcon,
   RectangleStackIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
@@ -137,6 +138,30 @@ export default function ProjectDetailPage() {
           </header>
 
           <ProjectRepositories projectId={project.id} />
+
+          <Card className="mt-6">
+            <Card.Header>
+              <Card.Title>Integrations</Card.Title>
+            </Card.Header>
+            <Card.Content>
+              <Link
+                href={`/projects/${project.id}/settings/slack`}
+                className="flex items-center gap-3 rounded-lg border border-border bg-surface-secondary/50 p-4 transition-colors hover:bg-surface-secondary"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#4A154B] text-white">
+                  <HashtagIcon className="size-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Slack
+                  </p>
+                  <p className="text-xs text-muted">
+                    Connect a Slack workspace to this project
+                  </p>
+                </div>
+              </Link>
+            </Card.Content>
+          </Card>
         </>
       )}
     </div>
