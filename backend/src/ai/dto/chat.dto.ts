@@ -25,6 +25,13 @@ export class CreateSessionDto {
   agentId?: string;
 }
 
+export class UpdateSessionDto {
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(100)
+  agentId: string;
+}
+
 export class CreateAgentDto {
   @IsNotEmpty()
   @IsString()

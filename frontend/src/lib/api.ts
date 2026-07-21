@@ -454,6 +454,17 @@ export const api = {
       );
     },
 
+    updateChatSessionAgent(
+      projectId: string,
+      sessionId: string,
+      agentId: string,
+    ) {
+      return request<ChatSession>(
+        `/api/projects/${projectId}/chat/sessions/${sessionId}`,
+        { method: "PATCH", body: JSON.stringify({ agentId }) },
+      );
+    },
+
     listAgents(projectId: string) {
       return request<Agent[]>(`/api/projects/${projectId}/chat/agents`);
     },

@@ -376,6 +376,31 @@ export default function ProjectChatPage() {
     }
   }, [projectId, selectedAgentId]);
 
+  const changeAgent = useCallback(
+    async (agentId: string) => {
+      setSelectedAgentId(agentId);
+      setAgentDropdownOpen(false);
+      if (!activeSessionId) return;
+      // Persist the agent switch for the active conversation, otherwise the
+      // backend keeps using the agent the session was created with.
+      try {
+        await api.projects.updateChatSessionAgent(
+          projectId,
+          activeSessionId,
+          agentId,
+        );
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSessionId ? { ...s, agentId } : s,
+          ),
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [projectId, activeSessionId],
+  );
+
   const selectSession = useCallback(
     async (sessionId: string) => {
       setActiveSessionId(sessionId);
@@ -384,6 +409,9 @@ export default function ProjectChatPage() {
           projectId,
           sessionId,
         );
+        if (session?.agentId) {
+          setSelectedAgentId(session.agentId);
+        }
         setMessages(
           session.messages.map((m: ChatMessage) => ({
             id: m.id,
@@ -709,8 +737,7 @@ export default function ProjectChatPage() {
                       <button
                         key={agent.id}
                         onClick={() => {
-                          setSelectedAgentId(agent.id);
-                          setAgentDropdownOpen(false);
+                          void changeAgent(agent.id);
                         }}
                         className={`block w-full px-3 py-1.5 text-left text-xs transition-colors ${
                           agent.id === selectedAgentId

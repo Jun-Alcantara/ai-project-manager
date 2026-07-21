@@ -390,6 +390,27 @@ export class AiService {
     });
   }
 
+  async updateSessionAgent(
+    sessionId: string,
+    projectId: string,
+    agentId: string,
+  ): Promise<ChatSession> {
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId, projectId },
+    });
+    if (!session) {
+      throw new Error('Session not found');
+    }
+
+    const agent = await this.agentsService.findOneActive(agentId, projectId);
+    if (!agent) {
+      throw new Error(`Agent not found or inactive: ${agentId}`);
+    }
+
+    session.agentId = agent.id;
+    return this.sessionRepo.save(session);
+  }
+
   async getMessages(sessionId: string): Promise<ChatMessage[]> {
     return this.messageRepo.find({
       where: { sessionId },
