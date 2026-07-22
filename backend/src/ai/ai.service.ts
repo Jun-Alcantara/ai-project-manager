@@ -22,6 +22,7 @@ import {
 } from './tools/explore-codebase.tool';
 import { createKanbanManageTool } from './tools/kanban-tools';
 import { createSlackFetchHistoryTool } from './tools/slack-tools';
+import { webFetchTool } from './tools/web-fetch.tool';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
 import { KanbanService } from '../kanban/kanban.service';
@@ -278,9 +279,13 @@ export class AiService {
     const slackHistoryTool = createSlackFetchHistoryTool(
       this.sessionRepo,
       this.slackWorkspaceRepo,
-      this.configService.get<string>('ENCRYPTION_KEY', 'default-key-32chars!!!'),
+      this.configService.get<string>(
+        'ENCRYPTION_KEY',
+        'default-key-32chars!!!',
+      ),
     );
     map.set(slackHistoryTool.name, slackHistoryTool);
+    map.set(webFetchTool.name, webFetchTool);
     this.agentsService.setToolMap(map);
     this.toolMapReady = true;
   }

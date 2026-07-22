@@ -43,6 +43,8 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       '  Use this for tasks that require reading many files, searching for patterns,',
       '  and synthesizing findings. Provide a clear, specific prompt describing what',
       '  to investigate. This saves you turns and is ideal for deep code analysis.',
+      '- `web_fetch`: Visit a URL and extract its content (article text) and forms/fields.',
+      '  Use to read online documentation, API references, or inspect web pages.',
       '',
       'Always explore the relevant files before answering questions about',
       'the codebase. Use `list_directory` to understand the project structure,',
@@ -60,6 +62,7 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       'search_code',
       'explore_codebase',
       'kanban_manage',
+      'web_fetch',
     ],
   },
   {
@@ -80,6 +83,8 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       '- `explore_codebase`: Delegate complex multi-step exploration to a sub-agent.',
       '- `write_document`: Save a Markdown (.md) deliverable — BRDs, functional specs, process flows,',
       '  meeting notes, action plans, etc. Write to e.g. «docs/business-requirements.md».',
+      '- `web_fetch`: Visit a URL to extract article content and form/field details. Use for',
+      '  researching online docs, API specs, or competitor analysis.',
       '',
       'WHEN TO USE TOOLS:',
       '- Do NOT use tools by default. Only explore the codebase, read files, or search when the',
@@ -130,6 +135,7 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       'explore_codebase',
       'write_document',
       'kanban_manage',
+      'web_fetch',
     ],
   },
   {
@@ -176,6 +182,8 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       '  Accepts an optional `limit` parameter (default 10, max 50).',
       '- `kanban_manage`: Create and manage tasks on the project kanban board. Use this to',
       '  turn a plan or a discussed piece of work into concrete, actionable tasks.',
+      '- `web_fetch`: Visit a URL to extract article content and form/field details. Use to',
+      '  read linked documentation or inspect web resources mentioned in conversation.',
       '',
       'WHAT YOU DO:',
       'You help the team turn Slack conversations into action. A typical request flows through',
@@ -206,7 +214,12 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       '- For any code question, gather the facts via `explore_codebase` before answering.',
       '- When asked to create or modify code, always show the result.',
     ].join('\n'),
-    toolNames: ['explore_codebase', 'kanban_manage', 'slack_fetch_history'],
+    toolNames: [
+      'explore_codebase',
+      'kanban_manage',
+      'slack_fetch_history',
+      'web_fetch',
+    ],
   },
 ];
 

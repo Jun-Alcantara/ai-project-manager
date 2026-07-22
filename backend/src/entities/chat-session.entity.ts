@@ -37,6 +37,12 @@ export class ChatSession {
   @Column({ type: 'varchar', nullable: true })
   slackThreadTs: string | null;
 
+  @Column({ default: false })
+  slackSessionEnded: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  slackSessionExpiresAt: Date | null;
+
   @Column({ type: 'varchar' })
   agentId: string;
 

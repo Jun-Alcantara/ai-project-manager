@@ -4,74 +4,73 @@
 
 - **Backend:** NestJS 11, TypeORM, PostgreSQL, JWT auth
 - **AI:** DeepSeek-backed AI engine with agents, streaming chat, tools
-- **Slack today:** Only a `slack-assistant` agent (formats responses in Slack `mrkdwn`). **No actual Slack platform integration exists** — no SDK, no webhooks, no OAuth.
+- **Slack:** Full integration exists — OAuth 2.0, `app_mention` + `message` event handling, `assistant.threads.setStatus` thinking indicator, session persistence, session auto-expiry, chat UI badges, `/aijoe endconversation` slash command, `slack_fetch_history` AI tool.
 
 ---
 
-## Phase 1: Slack App Setup
+## Phase 1: Slack App Setup  ✅ DONE
 
-### 1.1 Create Slack App
-- Create a Slack app at https://api.slack.com/apps
-- Configure:
-  - **Bot Token Scopes:** `app_mentions:read`, `chat:write`, `channels:history`, `channels:read`, `team:read`, `users:read`
-  - **Event Subscriptions:** Enable, subscribe to `app_mention`
-  - **Request URL:** `{BACKEND_URL}/api/slack/events`
-  - **Redirect URL (OAuth):** `{BACKEND_URL}/api/slack/oauth/callback`
-  - **Slash Commands (optional future):** e.g. `/ai-project [query]`
-  - **Interactivity (optional future):** Enable for button/modal interactions
+### 1.1 Slack App Configuration
+- Slack app created at https://api.slack.com/settings
+- **Bot Token Scopes:** `app_mentions:read`, `chat:write`, `channels:history`, `channels:read`, `team:read`, `users:read`
+- **Event Subscriptions:** `app_mention` + `message.channels` subscribed
+- **Request URL:** ngrok tunnel → `{BACKEND_URL}/api/slack/events`
+- **Redirect URL (OAuth):** `{ngrok_url}/api/slack/oauth/callback`
 
 ### 1.2 Environment Variables (`backend/.env`)
 ```env
-SLACK_CLIENT_ID=          # Slack OAuth client ID
-SLACK_CLIENT_SECRET=      # Slack OAuth client secret
-SLACK_SIGNING_SECRET=     # Verifies incoming events are from Slack
-SLACK_REDIRECT_URI=       # OAuth redirect URL (same as configured in Slack App)
+SLACK_CLIENT_ID=          # Set (real value)
+SLACK_CLIENT_SECRET=      # Set (real value)
+SLACK_SIGNING_SECRET=     # Set (real value)
+SLACK_REDIRECT_URI=       # Set (ngrok URL)
 ```
-> For local dev, use [ngrok](https://ngrok.com) to expose `localhost:3001` as a public URL for both the Events API Request URL and OAuth redirect.
 
 ---
 
-## Phase 2: Backend — New `slack/` Module
+## Phase 2: Backend — `slack/` Module  ✅ DONE
 
 ### 2.1 Module Structure
 ```
 backend/src/slack/
-├── slack.module.ts              # Imports TypeORM, AuthModule, AiModule
-├── slack.controller.ts          # POST /api/slack/events, GET /api/slack/oauth, GET /api/slack/oauth/callback
-├── slack.service.ts             # Event processing, request verification, AI dispatch, message posting
-├── slack-signing.guard.ts       # Verifies x-slack-signature + x-slack-request-timestamp headers
-├── dto/
-│   ├── slack-event.dto.ts       # Typed event payloads (url_verification, event_callback)
-│   └── slack-oauth-query.dto.ts
-└── slack-workspace.entity.ts    # DB entity linking a user to a Slack workspace
+├── slack.module.ts                   # Imports TypeORM, AuthModule, AiModule, JwtModule
+├── slack.controller.ts               # POST /api/slack/events (guarded by SlackSigningGuard)
+├── slack-oauth.controller.ts         # GET /api/slack/oauth/callback
+├── slack-project.controller.ts       # GET/DELETE /api/projects/:projectId/slack/...
+├── slack.service.ts                  # Event processing, OAuth, AI dispatch, setStatus indicator, session management
+├── slack-signing.guard.ts            # HMAC-SHA256 signature verification
+└── dto/                              # Empty (no validation DTOs added)
 ```
 
-### 2.2 Entity: `slack-workspace.entity.ts`
+_Actual structure differs from the original plan: controllers are split into 3 (events, OAuth callback, project-scoped endpoints) instead of 1 monolithic controller. Routes are project-scoped (`/api/projects/:projectId/slack/...`) rather than user-scoped._
+
+### 2.2 Entity: `slack-workspace.entity.ts`  ✅ DONE
+
 ```typescript
 @Entity('slack_workspaces')
 export class SlackWorkspace {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @ManyToOne(() => User)
-  user: User;
+  @ManyToOne(() => Project, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'projectId' })
+  project: Project;
   @Column()
-  userId: string;
+  projectId: string;           // Workspace → Project (not User as originally planned)
 
   @Column()
-  teamId: string;          // Slack team/workspace ID
+  teamId: string;              // Slack team/workspace ID
 
   @Column()
-  teamName: string;        // Human-readable workspace name
+  teamName: string;            // Human-readable workspace name
 
   @Column({ type: 'text' })
-  accessToken: string;     // Encrypted (AES-256-GCM, same pattern as github.service.ts)
+  accessTokenEncrypted: string; // AES-256-GCM encrypted
 
   @Column()
-  botUserId: string;       // The bot's user ID in this workspace
+  botUserId: string;           // Bot's user ID in this workspace
 
-  @Column({ type: 'jsonb', default: '{}' })
-  scopes: string[];        // Granted OAuth scopes
+  @Column({ type: 'simple-json', default: '[]' })
+  scopes: string[];            // Granted OAuth scopes
 
   @Column({ default: true })
   isActive: boolean;
@@ -81,187 +80,226 @@ export class SlackWorkspace {
 }
 ```
 
-### 2.3 Entity Changes: `chat-session.entity.ts`
-Add fields to link chat sessions back to Slack conversations (so they appear in the web UI):
+**Changed from plan:** Uses `projectId` (FK to Project) instead of `userId` (FK to User). Column name is `accessTokenEncrypted` (not `accessToken`). `scopes` uses `simple-json` with default `'[]'`.
+
+### 2.3 Entity Changes: `chat-session.entity.ts`  ✅ DONE
+
 ```typescript
-// Add to ChatSession entity:
+// Added to ChatSession:
 @Column({ type: 'varchar', default: 'web' })
-source: 'web' | 'slack';           // How this conversation was started
+source: 'web' | 'slack';
 
 @Column({ type: 'varchar', nullable: true })
-slackChannelId: string | null;     // Slack channel ID
+slackChannelId: string | null;
 
 @Column({ type: 'varchar', nullable: true })
-slackThreadTs: string | null;      // Slack thread_ts (null = top-level message)
+slackThreadTs: string | null;
 ```
 
-### 2.4 Entity Changes: `chat-message.entity.ts`
-Store the Slack user identity on user-role messages:
-```
-// No entity change needed — store in existing `metadata` JSONB field:
+### 2.4 ChatMessage Slack Identity  ✅ DONE
+
+Slack user identity is stored in the existing `metadata` JSONB field on `ChatMessage`:
+```json
 {
-  slackUserId: "U0123ABCD",
-  slackUserName: "John Doe",
-  slackMessageTs: "1234567890.123456"
+  "slackUserId": "U0123ABCD",
+  "slackUserName": "John Doe",
+  "slackMessageTs": "1234567890.123456"
 }
 ```
 
-### 2.5 Core Flow: Receiving `app_mention` Events & Mapping to Chat Sessions
+### 2.5 Core Flow: Receiving Events & Mapping to Chat Sessions  ✅ DONE
 
 ```
 User mentions @bot in Slack channel
   → Slack sends POST to /api/slack/events
-    (with x-slack-signature + x-slack-request-timestamp headers)
-  → SlackSigningGuard verifies request authenticity
+  → SlackSigningGuard verifies HMAC-SHA256 signature
   → SlackController receives event
-  → If type = "url_verification": respond 200 with { challenge } (Slack handshake)
-  → If type = "event_callback" and event.type = "app_mention":
+  → If type = "url_verification": respond 200 with { challenge }
+  → If type = "event_callback":
+      - app_mention: Process immediately (create session, stream AI, post to Slack)
+      - message (with thread_ts, non-subtype): Process as thread reply
+      - Other messages: Ignored
 
-      // 1. Resolve identity & workspace
-      a. Extract: channel, user (Slack user ID), text, thread_ts, team_id from event
-      b. Look up SlackWorkspace by team_id → get bot token, userId (our app user)
-      c. Look up project associated with this SlackWorkspace (or default project)
-
-      // 2. Find or create a ChatSession (thread-awareness)
-      d. If event.thread_ts exists:
-           → Find existing session by slackChannelId + slackThreadTs
-           → If not found, create new session with slackThreadTs populated
-      e. If top-level message (no thread_ts):
-           → Create new session
-
-      // 3. Store the incoming Slack message
-      f. Create ChatMessage: {
-           sessionId, role: "user", content: sanitized text,
-           metadata: { slackUserId, slackUserName, slackMessageTs }
-         }
-      g. Look up Slack user name via users.info API (or use event.user if pre-populated)
-
-      // 4. Run AI — EXACT same call as web chat
-      h. streamChat(sessionId, projectId, cleanedText)
-           → Uses slack-assistant agent (set via session.agentId)
-           → AI explores codebase, replies in Slack mrkdwn format
-
-      // 5. Store AI response + post to Slack
-      i. AI response saved as ChatMessage (role: "assistant") — NOT a separate code path
-      j. Post final response to Slack via chat.postMessage (in thread if applicable)
-      k. Acknowledge HTTP 200 within 3 seconds (async processing after step f)
+  → SlackService.processMessage():
+      1. Look up SlackWorkspace by teamId → get bot token, projectId
+      2. Look up Slack user name via users.info
+      3. Find project from workspace.projectId
+      4. Strip <@BOTID> mention prefix from text
+      5. Find or create ChatSession (by channel+thread_ts for threads, by channel for @mentions)
+         - All Slack sessions use agentId: 'slack-assistant'
+         - Session title = first 100 chars of the question
+      6. Show "is thinking…" indicator via assistant.threads.setStatus (below input box, like typing indicator)
+      7. Stream AI via aiService.streamChat() (same as web)
+      8. Post final response to channel via chat.postMessage()
+      9. Clear thinking indicator via setStatus(status: "")
 ```
 
-### 2.6 Slack Conversations in the Web Chat UI
+### 2.6 Slack Conversations in the Web Chat UI  ✅ DONE
 
-Once a Slack mention is processed, the session and messages are stored in the same `chat_sessions` / `chat_messages` tables. **The existing chat page at `/projects/[id]/chat` displays them automatically** — no new UI needed.
+Slack sessions appear in the existing web chat (`/projects/[id]/chat`) automatically:
+- Sidebar shows `HashtagIcon` next to sessions where `source === "slack"`
+- User messages display `slackUserName` with "from Slack" label
+- Chat input is read-only for Slack sessions
+- Sessions use `slack-assistant` agent
+- **All rendering is inline in the page — no separate Slack components**
 
-What the user sees in the chat sidebar:
-```
-┌─ Sessions ──────────────────┐
-│ [+] New chat                │
-│ ─────────────────────────── │
-│ 💬 How do I add auth?       │  ← web origin
-│ #️⃣ #general — Mon 3:15 PM  │  ← Slack origin (badged)
-│ #️⃣ #backend-dev thread     │  ← Slack thread (badged)
-└─────────────────────────────┘
-```
+### 2.7 Request Verification (SlackSigningGuard)  ✅ DONE
 
-**Details visible in the message area:**
-- User messages show the Slack user's name and avatar (from `metadata.slackUserName`)
-- AI responses use the existing `AIContent` / `ToolCallsBubble` renderers — identical rendering
-- A small badge (e.g. `from Slack · #general`) on user messages distinguishes origin
+- HMAC-SHA256 with `SLACK_SIGNING_SECRET`
+- 5-minute timestamp window validation
+- `main.ts` configured with `{ rawBody: true }` for raw body access
 
-**What DOESN'T need to change:**
-- Chat page layout/sidebar — sessions are just rows in the list
-- Message rendering — same `<AIContent>`, `<CodeBlock>`, `<ToolCallCard>`
-- SSE streaming logic — same `EventSource` on the same endpoint
-- Session CRUD — same `GET/POST /api/chat/sessions`
-
-**What DOES need minor changes:**
-- `ChatSession` entity: add `source`, `slackChannelId`, `slackThreadTs` (Section 2.3)
-- Chat page sidebar: show a Slack icon on sessions where `source === "slack"`
-- User messages in chat: show `metadata.slackUserName` when available
-- **Read-only input:** For Slack-originated sessions, the chat input should be disabled or show a hint ("Reply in Slack"). The user reads the conversation in the web UI but replies via Slack.
-
-### 2.7 Request Verification (SlackSigningGuard)
-- Slack signs every event request with HMAC-SHA256 using the signing secret
-- Must verify within 5 minutes of `x-slack-request-timestamp`
-- Pattern: `v0=${hmacSha256("v0:${timestamp}:${rawBody}", signingSecret)}`
-- **Important:** Need raw body access. In NestJS, use `rawBody: true` in `main.ts` bootstrap options or a middleware that captures the raw body before NestJS parses it.
-
-### 2.8 OAuth Flow (User connects Slack workspace)
+### 2.8 OAuth Flow  ✅ DONE
 
 ```
-User clicks "Add to Slack" in our frontend
-  → Frontend opens popup/tab to {BACKEND_URL}/api/slack/oauth
-    (with ?state={csrf_token}&redirect=/settings/slack)
-  → Backend redirects to Slack OAuth authorize URL:
-    https://slack.com/oauth/v2/authorize?client_id=...&scope=...&state=...
-  → User approves scopes + selects workspace in Slack UI
-  → Slack redirects to {BACKEND_URL}/api/slack/oauth/callback?code=...&state=...
-  → Backend:
-     a. Verify state param (CSRF protection)
-     b. POST to https://slack.com/api/oauth.v2.access with code
-     c. Receive: { access_token, team: { id, name }, bot_user_id, scope }
-     d. Encrypt access_token (AES-256-GCM)
-     e. Upsert SlackWorkspace row (team_id + userId unique)
-     f. Redirect browser back to FRONTEND_URL/settings/slack?connected=true&team={teamName}
-  → Frontend settings page shows "Connected to {teamName}" card
+User clicks "Add to Slack" in frontend settings page
+  → Frontend calls GET /api/projects/:projectId/slack/oauth?token={jwt}
+    (JWT token in query param — needed for redirect from browser address bar)
+  → SlackProjectController verifies JWT, builds state={ projectId, redirect } (base64)
+  → Redirects to Slack OAuth authorize URL with scopes + state
+  → User approves in Slack → Slack redirects to /api/slack/oauth/callback?code=...&state=...
+  → SlackOAuthController:
+     a. Decodes base64 state → { projectId, redirect }
+     b. POSTs to slack.com/api/oauth.v2.access with code
+     c. Encrypts access_token (AES-256-GCM)
+     d. Upserts SlackWorkspace (projectId + teamId unique)
+     e. Redirects to frontend: {FRONTEND_URL}{redirect}?connected=true&team={teamName}
+  → Frontend Slack settings page shows "Connected to {teamName}" card
 ```
 
-### 2.9 Message Posting to Slack (`chat.postMessage`)
-```typescript
-// SlackMessageService — called after AI response is fully generated
-await slackClient.chat.postMessage({
-  channel: channelId,
-  text: aiResponse,       // Already in Slack mrkdwn from slack-assistant agent
-  thread_ts: threadTs,    // Reply in thread if applicable
-  unfurl_links: false,
-});
+**Changed from plan:** OAuth init is project-scoped (`/api/projects/:projectId/slack/oauth`) with JWT token in query param. State is base64 JSON (not opaque token).
 
-// For long responses (pseudo-streaming):
-// 1. Send initial placeholder: chat.postMessage({ text: "Thinking..." })
-// 2. Periodically call chat.update({ ts: messageTs, text: accumulatedResponse })
-// 3. Final update with complete response
-```
+### 2.9 AI Slack Tools  ✅ EXTRA (not in original plan)
+
+**`slack_fetch_history` tool** (`backend/src/ai/tools/slack-tools.ts`):
+- Registered in `AiService.ensureToolMap()` → available to all agents
+- Finds the most recently updated Slack session for the project
+- Decrypts the workspace bot token, calls Slack API to fetch channel/thread history
+- Resolves Slack user IDs to real names, formats messages chronologically
+- The `slack-assistant` agent includes this tool
+
+### 2.10 `slack-assistant` Agent  ✅ DONE
+
+Built-in agent seeded on boot (`AgentsService.onModuleInit()`):
+- **Tools:** `explore_codebase`, `kanban_manage`, `slack_fetch_history`
+- **System prompt:** Instructs the AI to format all responses in Slack `mrkdwn` syntax, be concise, provide actionable responses.
 
 ---
 
-## Phase 3: Frontend Changes
+## Phase 3: Frontend Changes  ✅ DONE
 
-### 3.1 Slack Connection Settings Page
-```
-frontend/src/app/(dashboard)/settings/slack/
-├── page.tsx              # Slack workspace management
-```
+### 3.1 Slack Connection Settings Page  ✅ DONE
 
-### 3.2 Components
-- **SlackWorkspaceCard** — shows connected workspaces (team name, scopes, disconnect button)
-- **SlackConnectButton** — "Add to Slack" button (Slack-branded, opens OAuth popup or redirect)
-- **SlackOriginBadge** — small badge on chat messages showing "from Slack · #channel"
+`frontend/src/app/(dashboard)/projects/[id]/settings/slack/page.tsx`:
+- Lists connected workspaces (team name, avatar initial, badge)
+- "Add to Slack" button (Slack-branded purple)
+- "Disconnect" button per workspace
+- Handles OAuth callback params (`?connected=true&team=...`, `?error=...`)
+- "How it works" info section
 
-### 3.3 Chat Page Adaptations for Slack Sessions
-- **Sidebar:** Show Slack icon (e.g. `HashtagIcon`) next to sessions where `source === "slack"`
-- **Message bubbles:** Show Slack user name on user-role messages from Slack
-- **Input bar:** Disable/replace with "Reply in Slack" hint for Slack-originated sessions
-- **Session title:** Auto-generated from channel name or first message content
+### 3.2 API Client Changes  ✅ DONE
 
-### 3.4 Dashboard Slack Status Widget (optional)
-- Quick glance: "3 Slack conversations active" or notification count
-
-### 3.5 API Client Changes (`frontend/src/lib/api.ts`)
 ```typescript
+// frontend/src/lib/api.ts
 api.slack = {
-  getWorkspaces: () => request<SlackWorkspace[]>('/slack/workspaces'),
-  getAuthUrl: () => request<{ url: string }>('/slack/oauth'),
-  disconnect: (workspaceId: string) => request<void>(`/slack/workspaces/${workspaceId}`, { method: 'DELETE' }),
+  getWorkspaces: (projectId: string) =>
+    request<SlackWorkspace[]>(`/api/projects/${projectId}/slack/workspaces`),
+  getAuthUrl: (projectId: string) =>
+    request<{ url: string }>(`/api/projects/${projectId}/slack/oauth`),
+  disconnect: (projectId: string, workspaceId: string) =>
+    request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`,
+      { method: 'DELETE' }),
+}
+
+// SlackWorkspace interface (note: has `userId` but entity has `projectId`):
+interface SlackWorkspace {
+  id: string;
+  userId: string;        // Misnamed — actually projectId in the entity
+  teamId: string;
+  teamName: string;
+  botUserId: string;
+  scopes: string[];
+  isActive: boolean;
+  createdAt: string;
 }
 ```
 
+### 3.3 Chat Page Slack Adaptations  ✅ DONE
+
+All inline in `chat/page.tsx` (no separate component files):
+- **Sidebar:** `HashtagIcon` on sessions where `source === "slack"`
+- **Header:** Slack icon, agent name, purple "Slack" badge for Slack sessions
+- **Message bubbles:** `slackUserName` shown with "from Slack" label on user messages
+- **Input bar:** Read-only with "Reply in Slack" hint for Slack sessions
+
+**Changed from plan:** No separate `SlackWorkspaceCard`, `SlackOriginBadge`, or `SlackConnectButton` components were created. All Slack UI is embedded directly in the page files.
+
+### 3.5 Sidebar Navigation  ✅ DONE
+
+`(dashboard)/layout.tsx` includes `Slack` nav item linking to `/projects/[id]/settings/slack`.
+
+### 3.6 Project Detail Page  ✅ DONE
+
+`projects/[id]/page.tsx` has an Integration card with Slack logo linking to the Slack settings page.
+
 ---
 
-## Phase 4: Slash Commands & Interactivity (Stretch)
+## Phase 3.5: Slack Session Management  ✅ DONE
+
+### Session Continuation (Same Channel)
+Top-level `@mention`s in the same Slack channel now continue the **same** `ChatSession` instead of creating a new one each time.
+
+- **First @mention:** Creates a new session (source: `slack`, `slackSessionEnded: false`)
+- **Subsequent @mentions:** Finds the active un-ended session in the channel (matching `slackChannelId`, `slackThreadTs IS NULL`, `slackSessionEnded: false`) and continues it
+- **Thread @mentions/replies:** Still map to their own thread-specific sessions (unchanged behavior)
+
+### Session Expiry (Auto-end)
+A session auto-ends after **10 minutes** of inactivity after the AI finishes responding. A **warning message** is posted after **7 minutes** (3 minutes before expiry). The timer does NOT run while the agent is thinking (timer paused during AI processing, starts when response is posted).
+
+Implementation:
+- `ChatSession.slackSessionExpiresAt` — set to `now + 10min` after AI responds (persisted for server-restart recovery)
+- Warning: posted as a **separate new message** in Slack via `setTimeout` after 7 minutes (not edited into the response)
+- Expiry: after 10 minutes of no new @mention, the session is ended and a "_conversation has ended due to inactivity_" message is posted
+- `setTimeout` IDs stored in `Map<sessionId, {warning, expiry, channel, team}>` — cleared when a new @mention arrives or `/aijoe endconversation` is used
+
+### Expiry Warning
+After 7 minutes of inactivity (3 minutes before expiry), the system posts a **separate new message** in the Slack channel (not edited into the AI response):
+```
+💡 This conversation will be cleared after 3 minutes of inactivity.
+Use /aijoe endconversation to end it now.
+```
+No warning appears immediately after the AI response — only when 3 minutes remain.
+
+### Slash Command: `/aijoe endconversation`
+- **Endpoint:** `POST /api/slack/commands` (Slack-signing verified)
+- Finds the active session for the channel and marks it ended
+- Posts confirmation: "_The AI conversation has been ended. The next @mention will start a new conversation._"
+- **Requires Slack app configuration:** Register the `/aijoe` slash command in the Slack App dashboard pointing to `{BACKEND_URL}/api/slack/commands`
+
+### Web UI for Ended Sessions
+- Session sidebar shows an orange "Ended" badge on sessions with `slackSessionEnded: true`
+- Chat header shows an "Ended" badge alongside "Slack"
+- Input area shows a message explaining the conversation has ended
+
+### Entity Fields Added
+```typescript
+// chat-session.entity.ts
+@Column({ default: false })
+slackSessionEnded: boolean;
+
+@Column({ type: 'timestamptz', nullable: true })
+slackSessionExpiresAt: Date | null;
+```
+
+---
+
+## Phase 4: Slash Commands & Interactivity (Stretch)  🔲 PARTIALLY DONE
 
 ### 4.1 Slash Commands
-- `/ai-project ask [question]` — inline query
-- `/ai-project status` — project status summary
-- `/ai-project docs` — request documentation for a file
+- ✅ `/aijoe endconversation` — ends the active AI conversation in the channel
+- 🔲 `/ai-project ask [question]` — inline query
+- 🔲 `/ai-project status` — project status summary
+- 🔲 `/ai-project docs` — request documentation for a file
 
 ### 4.2 Interactive Messages
 - Buttons on AI responses: "Regenerate", "Open in App", "Approve/Reject" for actions
@@ -272,46 +310,43 @@ api.slack = {
 
 ---
 
-## Phase 5: Multi-Workspace & Distribution
+## Phase 5: Multi-Workspace & Distribution  🔲 NOT STARTED
 
 ### 5.1 Slack App Directory
 - Publish to Slack App Directory for installation in any workspace
 - Requires full OAuth 2.0 flow with `state` param for CSRF protection
 
-### 5.2 Workspace/Project Mapping
-- Each SlackWorkspace → 1 project (configured on connection)
-- Or: per-channel project mapping (flexible, later)
+### 5.2 Per-Channel Project Mapping
+- Currently: 1 project per Slack workspace
+- Future: per-channel project mapping for more flexibility
 
 ---
 
-## Implementation Order
+## Implementation Status
 
-| Step | What | Effort | Dependencies |
-|------|------|--------|-------------|
-| 1 | Create Slack app in Slack API console | Small | None |
-| 2 | Add `slack-workspace.entity.ts` | Small | Step 1 |
-| 3 | Add `source`, `slackChannelId`, `slackThreadTs` to `ChatSession` entity | Small | None |
-| 4 | Implement `SlackSigningGuard` (request verification) | Small | Step 1 |
-| 5 | Implement `SlackController` + OAuth endpoints | Medium | Steps 2, 4 |
-| 6 | Implement `SlackService` (event → session → AI → post to Slack) | Large | Steps 3, 5 |
-| 7 | `SlackModule` registration in `app.module.ts` | Tiny | Steps 2-6 |
-| 8 | Environment config + ngrok for local dev | Small | Step 1 |
-| 9 | Frontend Slack settings page (Connect/Disconnect) | Medium | Steps 5 |
-| 10 | Frontend chat page Slack adaptations (badges, disabled input) | Small | Step 3, 6 |
-| 11 | Fetch Slack user names + channel history for context | Medium | Step 6 |
-| 12 | Pseudo-streaming message updates (`chat.update`) | Small | Step 6 |
-| 13 | Slash commands | Medium | Step 6 |
-| 14 | Interactive messages & modals | Large | Step 6 |
-| 15 | Multi-workspace support | Large | Step 5 |
-| 16 | Slack App Directory submission | Small | Step 15 |
-
-### MVP Scope (Steps 1–10)
-- Full OAuth "Add to Slack" flow (user authenticates → bot installs into workspace)
-- Bot responds when @mentioned in any channel
-- Conversations saved as `ChatSession` / `ChatMessage` rows
-- Slack conversations visible in the existing web chat UI (read-only)
-- Uses existing `slack-assistant` agent for Slack mrkdwn formatting
-- Slack settings page in frontend (connect/disconnect workspace)
+| Step | What | Status | Notes |
+|------|------|--------|-------|
+| 1 | Create Slack app in Slack API console | ✅ Done | Real credentials in .env |
+| 2 | Add `slack-workspace.entity.ts` | ✅ Done | Project-scoped (not user-scoped as planned) |
+| 3 | Add Slack fields to `ChatSession` entity | ✅ Done | `source`, `slackChannelId`, `slackThreadTs` |
+| 4 | Implement `SlackSigningGuard` | ✅ Done | HMAC-SHA256, 5-min window |
+| 5 | Implement Slack controllers + OAuth | ✅ Done | 3 controllers, project-scoped routes |
+| 6 | Implement `SlackService` (event → AI → Slack) | ✅ Done | Full message processing pipeline |
+| 7 | `SlackModule` registration in `app.module.ts` | ✅ Done | Imports AuthModule, AiModule, TypeORM |
+| 8 | Environment config + ngrok for local dev | ✅ Done | ngrok URL set as redirect URI |
+| 9 | Frontend Slack settings page | ✅ Done | Connect/Disconnect workspace |
+| 10 | Frontend chat page Slack adaptations | ✅ Done | Inline badges, icons, read-only input |
+| 11 | Slack user names + channel history context | ✅ Done | Via `slack_fetch_history` AI tool |
+| 12 | Thinking indicator via `setStatus` | ✅ Done | `assistant.threads.setStatus`, below input box like typing indicator |
+| — | `slack_fetch_history` AI tool | ✅ Extra | Not in original plan; added for context |
+| 13 | Session continuation (same-channel) | ✅ Done | `slackSessionEnded` + expiry logic |
+| 14 | Session auto-expiry (10min timeout) | ✅ Done | Warning at 7min via `setTimeout`; timer paused during AI processing |
+| 15 | Slash command `/aijoe endconversation` | ✅ Done | Requires Slack dashboard registration |
+| 16 | Web UI session ended badges | ✅ Done | Sidebar + header badges, updated input text |
+| 17 | More slash commands (`/aijoe ask`, etc.) | 🔲 Not started | |
+| 18 | Interactive messages & modals | 🔲 Not started | |
+| 19 | Multi-workspace support | 🔲 Not started | Current: 1 workspace per project |
+| 20 | Slack App Directory submission | 🔲 Not started | |
 
 ---
 
@@ -323,36 +358,54 @@ api.slack = {
 | Event handling | Raw HTTP endpoint (not Socket Mode) | Works behind firewalls, no persistent WebSocket needed |
 | Request verification | Custom NestJS Guard | Fits existing JwtAuthGuard pattern; Slack signatures are stateless |
 | Token storage | AES-256-GCM encrypted (same as GitHub) | Reuse existing `encryption-key` pattern from `github.service.ts` |
-| Streaming → Slack | Buffer then post + `chat.update` | Slack has no streaming API; pseudo-stream with progressive updates |
-| Agent | Existing `slack-assistant` | Already trained on Slack mrkdwn formatting |
+| Streaming → Slack | `assistant.threads.setStatus` indicator then post | Native thinking indicator below input box (like typing); no pseudo-streaming edits needed |
+| Agent | Existing `slack-assistant` (built-in, seeded) | Pre-configured for Slack mrkdwn formatting |
 | URL verification | Challenge-response in controller | Standard Slack Events API handshake |
 | Session storage | Same `ChatSession` / `ChatMessage` tables | Zero duplication; Slack conversations are first-class sessions |
-| Chat UI reuse | Slack sessions appear in existing `/chat` page | No new UI page; only minor badges + read-only input bar |
-| OAuth strategy | Full OAuth 2.0 from MVP (not env-only token) | Required for multi-workspace; simpler than hybrid approach |
+| Chat UI reuse | Slack sessions appear in existing `/chat` page | No new UI page; inline badges + read-only input bar |
+| OAuth strategy | Full OAuth 2.0 (project-scoped) | Required for multi-workspace; JWT token in query param for browser redirect |
+| Workspace scoping | Project-scoped (SlackWorkspace → Project) | Each project connects its own Slack workspace |
+| ChatMessage identity | `metadata` JSONB (not dedicated columns) | Flexible; avoids entity bloat for cross-cutting concern |
+| AI context tool | `slack_fetch_history` tool | AI can fetch Slack conversation history for context |
+| Session continuation | Same-channel top-level @mentions share a session | Prevents ballooning sessions; conversations feel natural |
+| Session expiry | 10-min timeout + `/aijoe endconversation` + warning at 7min via `setTimeout` | Timer paused during AI processing; server restart uses persisted expiresAt for recovery |
+| Thinking indicator | `assistant.threads.setStatus` below input box | Native Slack agent indicator; cleared explicitly after response |
 
 ---
 
 ## Key Technical Notes
 
-1. **Slack's 3-second rule:** Events API requires HTTP 200 within 3 seconds. The controller acknowledges immediately after storing the user message. AI processing + response posting happens asynchronously.
+1. **Slack's 3-second rule:** Events API requires HTTP 200 within 3 seconds. The controller acknowledges immediately. AI processing + response posting happens asynchronously via `void this.processMessage(...)`.
 
-2. **Raw body access for signature verification:** NestJS must be configured with `rawBody: true` in `main.ts`:
+2. **Raw body access for signature verification:** NestJS configured with `rawBody: true` in `main.ts`:
    ```typescript
    const app = await NestFactory.create(AppModule, { rawBody: true });
    ```
 
-3. **Rate limits:** Slack allows ~1 message per second per channel. For rapid AI responses, buffer and send once.
+3. **Thinking indicator:** `assistant.threads.setStatus` shows "is thinking…" below the message input box (like a typing indicator). The indicator `thread_ts` is decoupled from the response — the response is posted directly to the channel, then the indicator is explicitly cleared with `status: ""`.
 
-4. **Message updating:** For streaming-like UX, use `chat.postMessage` initially, then `chat.update` to progressively replace the message with longer content (pseudo-streaming).
+4. **No pseudo-streaming:** Unlike the old placeholder message + `chat.update` approach, the `setStatus` indicator conveys activity natively. The full response is posted once when ready.
 
-5. **No custom headers in SSE:** Unlike the existing SSE patterns in the codebase (chat, clone), Slack events come as standard HTTP POST. No auth token workaround needed — Slack uses its own HMAC signature for authentication.
+5. **No custom headers in SSE:** Slack events come as standard HTTP POST. Slack uses its own HMAC signature for authentication — no JWT auth token needed.
 
-6. **Thread support:** When the user mentions @bot in a thread, the `event.thread_ts` field is populated. The session's `slackThreadTs` is set, and all messages (Slack → DB, AI → Slack) stay in that thread.
+6. **Thread support:** When the user mentions @bot in a thread, `event.thread_ts` links all messages to the same session. Thread replies (without @mention) are also processed if they match an existing session.
 
-7. **CORS note:** `POST /api/slack/events` receives server-to-server requests from Slack (no browser involved). NestJS CORS middleware does not block non-browser requests, so no special configuration needed.
+7. **CORS note:** `POST /api/slack/events` receives server-to-server requests from Slack (no browser involved). NestJS CORS middleware does not block non-browser requests.
 
-8. **Reusing the AI pipeline:** `SlackService` calls `AiService.streamChat()` — the same method the web SSE endpoint uses. No forked AI logic. The only difference is where the output goes: web UI (SSE stream) vs. Slack API (`chat.postMessage`).
+8. **Reusing the AI pipeline:** `SlackService` calls `AiService.streamChat()` — the same method the web SSE endpoint uses. No forked AI logic.
 
-9. **Chat session lifecycle for Slack:** A session is created per Slack thread. If a user @mentions the bot multiple times in the same thread, all messages go into the same session. Top-level mentions each get their own session (unless we decide to group by channel later).
+9. **OAuth JWT pattern:** `GET /api/projects/:projectId/slack/oauth?token={jwt}` — the JWT is passed as a query parameter because the browser will be redirected to a third-party URL (Slack), and query params survive redirects unlike `Authorization` headers.
 
-10. **User identity mapping:** The Slack user who mentions the bot is stored in `ChatMessage.metadata`. The "authenticated user" for the session is the user who owns the `SlackWorkspace` (our app user). This means in the web UI, all Slack messages in a session appear to come from our user's perspective, with the Slack user's name in metadata — a design tradeoff worth reviewing.
+10. **Disconnect = hard delete:** `disconnectWorkspace()` calls `repo.remove()` (hard delete), not `isActive = false` (soft-deactivate). The frontend interface has `userId` field but the entity uses `projectId`.
+
+11. **Empty DTO directory:** `backend/src/slack/dto/` exists but is empty — Slack request validation relies on TypeScript types in `slack.service.ts` rather than NestJS `class-validator` DTOs.
+
+12. **Two AES-256-GCM implementations:** Both `slack.service.ts` and `slack-tools.ts` have their own encrypt/decrypt functions. Consider extracting to a shared `encryption.service.ts`.
+
+13. **Session continuation:** Top-level `@mention`s in the same channel continue the same session. Sessions auto-expire after 10 minutes of inactivity post-response. A warning is posted at 7 minutes (3 min before expiry). Timer is paused while AI processes — `slackSessionExpiresAt` is set post-response and cleared when a new mention arrives. On server restart, persisted `slackSessionExpiresAt` handles recovery; in-flight `setTimeout` timers are lost but the lazy check on the next mention compensates.
+
+14. **Slash command registration:** The `/aijoe endconversation` command is handled by the backend but must be registered manually in the Slack App dashboard at https://api.slack.com/apps (Slash Commands → Create New Command → Request URL: `{BACKEND_URL}/api/slack/commands`).
+
+15. **SlackSessionEnded vs deleted:** Ended sessions are preserved in the database (soft-ended via `slackSessionEnded = true`). They remain visible in the web UI chat history with an "Ended" badge. Workspace disconnect is a hard delete (`repo.remove()`).
+
+16. **setStatus thread_ts:** `assistant.threads.setStatus` requires a `thread_ts` parameter but the response is posted to the channel without threading. The indicator's `thread_ts` is set to `event.thread_ts || event.ts` for the indicator location only — the response goes to the channel directly. The indicator is cleared explicitly after posting.

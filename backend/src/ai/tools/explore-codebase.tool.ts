@@ -170,7 +170,12 @@ function createExploreCodebaseTool(deepseekApiKey: string): AITool {
         }
       });
 
-      return asyncStreamEvents(child, DEFAULT_TIMEOUT_MS, () => spawnError, trace);
+      return asyncStreamEvents(
+        child,
+        DEFAULT_TIMEOUT_MS,
+        () => spawnError,
+        trace,
+      );
     },
   };
 }

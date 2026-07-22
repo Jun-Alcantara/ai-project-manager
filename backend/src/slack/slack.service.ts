@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, IsNull } from 'typeorm';
 import { WebClient } from '@slack/web-api';
 import * as crypto from 'crypto';
 import { SlackWorkspace } from '../entities/slack-workspace.entity';
@@ -10,6 +10,13 @@ import { Project } from '../entities/project.entity';
 import { AiService } from '../ai/ai.service';
 
 const ALGORITHM = 'aes-256-gcm';
+
+const SLACK_SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const SLACK_SESSION_WARNING_AT_MS = 7 * 60 * 1000; // warning at 7 minutes (3 min before expiry)
+
+const WARNING_MESSAGE =
+  '💡 This conversation will be cleared after 3 minutes of inactivity. ' +
+  'Use `/aijoe endconversation` to end it now.';
 
 interface SlackAppMentionEvent {
   type: 'app_mention';
@@ -55,9 +62,31 @@ interface SlackUrlVerificationPayload {
 
 export type SlackRequestBody = SlackEventPayload | SlackUrlVerificationPayload;
 
+export interface SlackSlashCommandPayload {
+  command: string;
+  text: string;
+  channel_id: string;
+  channel_name: string;
+  user_id: string;
+  user_name: string;
+  team_id: string;
+  team_domain: string;
+  trigger_id: string;
+  response_url: string;
+}
+
 @Injectable()
 export class SlackService {
   private readonly logger = new Logger(SlackService.name);
+  private readonly activeTimers = new Map<
+    string,
+    {
+      warningTimer: NodeJS.Timeout;
+      expiryTimer: NodeJS.Timeout;
+      channelId: string;
+      teamId: string;
+    }
+  >();
 
   constructor(
     private readonly configService: ConfigService,
@@ -175,31 +204,86 @@ export class SlackService {
         return;
       }
 
-      const title =
-        cleanedText.slice(0, 100) + (cleanedText.length > 100 ? '…' : '');
+      // Top-level @mention (no thread_ts): find the active session for this channel
+      if (!event.thread_ts) {
+        const activeSession = await this.sessionRepo.findOne({
+          where: {
+            projectId: project.id,
+            slackChannelId: event.channel,
+            source: 'slack',
+            slackThreadTs: IsNull(),
+            slackSessionEnded: false,
+          },
+          order: { updatedAt: 'DESC' },
+        });
 
-      session = this.sessionRepo.create({
-        projectId: project.id,
-        title,
-        agentId: 'slack-assistant',
-        source: 'slack',
-        slackChannelId: event.channel,
-        slackThreadTs: event.thread_ts ?? null,
-      });
-      await this.sessionRepo.save(session);
+        if (activeSession) {
+          // Re-fetch to avoid race conditions (session may have been ended between our query and now)
+          const latest = await this.sessionRepo.findOne({
+            where: { id: activeSession.id },
+          });
+
+          const shouldContinue =
+            latest &&
+            !latest.slackSessionEnded &&
+            latest.slackSessionExpiresAt &&
+            new Date() <= latest.slackSessionExpiresAt;
+
+          if (!shouldContinue) {
+            // Session is already ended, expired, or has no expiry set — end it and start fresh
+            if (latest && !latest.slackSessionEnded) {
+              latest.slackSessionEnded = true;
+              latest.slackSessionExpiresAt = null;
+              await this.sessionRepo.save(latest);
+              this.clearTimers(latest.id);
+            }
+
+            await slackClient.chat.postMessage({
+              channel: event.channel,
+              text: '_Previous conversation has ended. Starting a new one._',
+            });
+          } else {
+            // Active session exists — continue it, clear timers
+            session = latest;
+            session.slackSessionExpiresAt = null;
+            await this.sessionRepo.save(session);
+            this.clearTimers(session.id);
+          }
+        }
+      }
+
+      if (!session) {
+        const title =
+          cleanedText.slice(0, 100) + (cleanedText.length > 100 ? '…' : '');
+
+        session = this.sessionRepo.create({
+          projectId: project.id,
+          title,
+          agentId: 'slack-assistant',
+          source: 'slack',
+          slackChannelId: event.channel,
+          slackThreadTs: event.thread_ts ?? null,
+        });
+        await this.sessionRepo.save(session);
+      }
     }
 
-    // Post loading indicator
-    const loadingMsg = await slackClient.chat.postMessage({
-      channel: event.channel,
-      thread_ts: event.thread_ts,
-      text: '_Thinking…_',
-    });
-    const loadingTs = loadingMsg.ts;
+    // Show thinking indicator below the message input box
+    const indicatorThreadTs = event.thread_ts || event.ts;
+    try {
+      await slackClient.assistant.threads.setStatus({
+        channel_id: event.channel,
+        thread_ts: indicatorThreadTs,
+        status: 'is thinking…',
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to set thinking status: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     // Stream AI response
     let fullResponse = '';
-    let lastUpdateTs: string | undefined;
 
     try {
       for await (const streamEvent of this.aiService.streamChat(
@@ -214,26 +298,6 @@ export class SlackService {
       )) {
         if (streamEvent.type === 'text') {
           fullResponse += streamEvent.content;
-
-          // Pseudo-streaming: update the Slack message periodically
-          if (loadingTs) {
-            const now = Date.now();
-            if (
-              !lastUpdateTs ||
-              now - new Date(lastUpdateTs).getTime() > 1500
-            ) {
-              try {
-                await slackClient.chat.update({
-                  channel: event.channel,
-                  ts: loadingTs,
-                  text: fullResponse + '\n\n_..._',
-                });
-                lastUpdateTs = new Date().toISOString();
-              } catch {
-                // Update may fail if message was deleted; ignore
-              }
-            }
-          }
         }
       }
     } catch (err) {
@@ -244,30 +308,126 @@ export class SlackService {
         'Sorry, I encountered an error while processing your request. Please try again.';
     }
 
-    // Post final response
+    // Post final response directly to the channel (not as a thread reply)
     if (fullResponse) {
-      if (loadingTs) {
-        try {
-          await slackClient.chat.update({
-            channel: event.channel,
-            ts: loadingTs,
-            text: fullResponse,
-          });
-        } catch {
-          // If update fails, post a new message
-          await slackClient.chat.postMessage({
-            channel: event.channel,
-            thread_ts: event.thread_ts,
-            text: fullResponse,
-          });
-        }
-      } else {
-        await slackClient.chat.postMessage({
-          channel: event.channel,
-          thread_ts: event.thread_ts,
-          text: fullResponse,
-        });
-      }
+      await slackClient.chat.postMessage({
+        channel: event.channel,
+        thread_ts: event.thread_ts,
+        text: fullResponse,
+      });
+    }
+
+    // Clear the thinking indicator
+    try {
+      await slackClient.assistant.threads.setStatus({
+        channel_id: event.channel,
+        thread_ts: indicatorThreadTs,
+        status: '',
+      });
+    } catch {
+      // Indicator will auto-clear after 2 minutes anyway
+    }
+
+    // Schedule warning + expiry timers for top-level sessions
+    if (!event.thread_ts) {
+      this.scheduleTimers(session.id, event.channel, teamId);
+    }
+  }
+
+  private scheduleTimers(
+    sessionId: string,
+    channelId: string,
+    teamId: string,
+  ): void {
+    this.clearTimers(sessionId);
+
+    const warningTimer = setTimeout(() => {
+      void this.postWarningMessage(sessionId, channelId, teamId);
+    }, SLACK_SESSION_WARNING_AT_MS);
+
+    const expiryTimer = setTimeout(() => {
+      void this.handleSessionExpiry(sessionId, channelId, teamId);
+    }, SLACK_SESSION_TIMEOUT_MS);
+
+    this.activeTimers.set(sessionId, {
+      warningTimer,
+      expiryTimer,
+      channelId,
+      teamId,
+    });
+
+    // Also persist the expiry time for recovery after server restart
+    void this.sessionRepo.update(sessionId, {
+      slackSessionExpiresAt: new Date(Date.now() + SLACK_SESSION_TIMEOUT_MS),
+    });
+  }
+
+  private clearTimers(sessionId: string): void {
+    const timers = this.activeTimers.get(sessionId);
+    if (timers) {
+      clearTimeout(timers.warningTimer);
+      clearTimeout(timers.expiryTimer);
+      this.activeTimers.delete(sessionId);
+    }
+  }
+
+  private async postWarningMessage(
+    sessionId: string,
+    channelId: string,
+    teamId: string,
+  ): Promise<void> {
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId },
+    });
+    if (!session || session.slackSessionEnded) return;
+
+    const workspace = await this.slackWorkspaceRepo.findOne({
+      where: { teamId, isActive: true },
+    });
+    if (!workspace) return;
+
+    try {
+      const botToken = this.decryptToken(workspace.accessTokenEncrypted);
+      const slackClient = new WebClient(botToken);
+      await slackClient.chat.postMessage({
+        channel: channelId,
+        text: `_${WARNING_MESSAGE}_`,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to post warning message: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async handleSessionExpiry(
+    sessionId: string,
+    channelId: string,
+    teamId: string,
+  ): Promise<void> {
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId },
+    });
+    if (!session || session.slackSessionEnded) return;
+
+    await this.endSlackSession(sessionId);
+
+    const workspace = await this.slackWorkspaceRepo.findOne({
+      where: { teamId, isActive: true },
+    });
+    if (!workspace) return;
+
+    try {
+      const botToken = this.decryptToken(workspace.accessTokenEncrypted);
+      const slackClient = new WebClient(botToken);
+      await slackClient.chat.postMessage({
+        channel: channelId,
+        text: '_The AI conversation has ended due to inactivity. The next @mention will start a new conversation._',
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to post expiry message: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -382,6 +542,66 @@ export class SlackService {
     if (workspace) {
       await this.slackWorkspaceRepo.remove(workspace);
     }
+  }
+
+  async handleSlashCommand(
+    payload: SlackSlashCommandPayload,
+  ): Promise<{ text: string }> {
+    if (payload.command !== '/aijoe') {
+      return { text: `Unknown command \`${payload.command}\`.` };
+    }
+
+    const subcommand = payload.text.trim().toLowerCase();
+
+    if (subcommand !== 'endconversation') {
+      return {
+        text:
+          `Unknown command: \`/aijoe ${payload.text}\`.\n` +
+          'Available subcommand: `endconversation` — ends the current AI conversation in this channel.',
+      };
+    }
+
+    const workspace = await this.slackWorkspaceRepo.findOne({
+      where: { teamId: payload.team_id, isActive: true },
+    });
+
+    if (!workspace) {
+      return {
+        text: 'No active Slack workspace connected. Please connect a workspace first.',
+      };
+    }
+
+    // Find the active session for this channel
+    const activeSession = await this.sessionRepo.findOne({
+      where: {
+        projectId: workspace.projectId,
+        slackChannelId: payload.channel_id,
+        source: 'slack',
+        slackThreadTs: IsNull(),
+        slackSessionEnded: false,
+      },
+      order: { updatedAt: 'DESC' },
+    });
+
+    if (!activeSession) {
+      return {
+        text: 'There is no active AI conversation in this channel to end.',
+      };
+    }
+
+    await this.endSlackSession(activeSession.id);
+
+    return {
+      text: 'The AI conversation has been ended. The next `@mention` will start a new conversation.',
+    };
+  }
+
+  async endSlackSession(sessionId: string): Promise<void> {
+    this.clearTimers(sessionId);
+    await this.sessionRepo.update(sessionId, {
+      slackSessionEnded: true,
+      slackSessionExpiresAt: null,
+    });
   }
 
   private encryptToken(token: string): string {

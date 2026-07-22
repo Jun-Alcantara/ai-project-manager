@@ -163,6 +163,8 @@ export interface ChatSession {
   source?: "web" | "slack";
   slackChannelId?: string | null;
   slackThreadTs?: string | null;
+  slackSessionEnded?: boolean;
+  slackSessionExpiresAt?: string | null;
   agentId?: string;
   createdAt: string;
   updatedAt: string;
