@@ -15,11 +15,7 @@ import { SlackSigningGuard } from './slack-signing.guard';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([
-      SlackWorkspace,
-      ChatSession,
-      Project,
-    ]),
+    TypeOrmModule.forFeature([SlackWorkspace, ChatSession, Project]),
     AuthModule,
     AiModule,
     JwtModule.registerAsync({

@@ -163,6 +163,8 @@ export interface ChatSession {
   source?: "web" | "slack";
   slackChannelId?: string | null;
   slackThreadTs?: string | null;
+  slackSessionEnded?: boolean;
+  slackSessionExpiresAt?: string | null;
   agentId?: string;
   createdAt: string;
   updatedAt: string;
@@ -451,6 +453,17 @@ export const api = {
       return request<ChatSession>(
         `/api/projects/${projectId}/chat/sessions`,
         { method: "POST", body: JSON.stringify({ title, agentId }) },
+      );
+    },
+
+    updateChatSessionAgent(
+      projectId: string,
+      sessionId: string,
+      agentId: string,
+    ) {
+      return request<ChatSession>(
+        `/api/projects/${projectId}/chat/sessions/${sessionId}`,
+        { method: "PATCH", body: JSON.stringify({ agentId }) },
       );
     },
 

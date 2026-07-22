@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Put,
+  Patch,
   Delete,
   Param,
   Body,
@@ -21,6 +22,7 @@ import { AiService } from './ai.service';
 import { AgentsService } from './agents/agents.service';
 import {
   CreateSessionDto,
+  UpdateSessionDto,
   CreateAgentDto,
   UpdateAgentDto,
   SaveFileDto,
@@ -91,6 +93,16 @@ export class ChatController {
   @UseGuards(JwtAuthGuard)
   async listSessions(@Param('projectId') projectId: string) {
     return this.aiService.getSessions(projectId);
+  }
+
+  @Patch('chat/sessions/:sessionId')
+  @UseGuards(JwtAuthGuard)
+  async updateSession(
+    @Param('projectId') projectId: string,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: UpdateSessionDto,
+  ) {
+    return this.aiService.updateSessionAgent(sessionId, projectId, dto.agentId);
   }
 
   @Get('chat/sessions/:sessionId')

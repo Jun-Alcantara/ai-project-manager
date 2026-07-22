@@ -24,7 +24,8 @@ Default limit is 10 messages, max is 50.`,
       properties: {
         limit: {
           type: 'number',
-          description: 'Number of recent messages to fetch (default 10, max 50)',
+          description:
+            'Number of recent messages to fetch (default 10, max 50)',
           minimum: 1,
           maximum: 50,
         },
@@ -35,10 +36,7 @@ Default limit is 10 messages, max is 50.`,
       input: Record<string, unknown>,
       context: ToolExecutionContext,
     ): Promise<string> {
-      const limit = Math.min(
-        Math.max(1, (input.limit as number) ?? 10),
-        50,
-      );
+      const limit = Math.min(Math.max(1, (input.limit as number) ?? 10), 50);
 
       if (!context.projectId) {
         return 'Error: Missing project context.';
@@ -70,7 +68,10 @@ Default limit is 10 messages, max is 50.`,
         return 'Error: No active Slack workspace connected to this project.';
       }
 
-      const botToken = decryptToken(workspace.accessTokenEncrypted, encryptionKey);
+      const botToken = decryptToken(
+        workspace.accessTokenEncrypted,
+        encryptionKey,
+      );
       const slackClient = new WebClient(botToken);
 
       try {
@@ -115,7 +116,7 @@ Default limit is 10 messages, max is 50.`,
         const lines = messages
           .filter((m) => m.text && !m.subtype)
           .map((m) => {
-            const name = userNames.get(m.user!) ?? 'unknown';
+            const name = userNames.get(m.user) ?? 'unknown';
             const ts = m.ts
               ? new Date(parseFloat(m.ts) * 1000).toLocaleString()
               : 'unknown time';
@@ -141,7 +142,8 @@ function decryptToken(encrypted: string, encryptionKey: string): string {
   const decipher = crypto.createDecipheriv(ALGORITHM, key.slice(0, 32), iv);
   decipher.setAuthTag(authTag);
 
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString(
-    'utf8',
-  );
+  return Buffer.concat([
+    decipher.update(ciphertext),
+    decipher.final(),
+  ]).toString('utf8');
 }

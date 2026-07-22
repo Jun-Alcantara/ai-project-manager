@@ -22,6 +22,7 @@ import {
 } from './tools/explore-codebase.tool';
 import { createKanbanManageTool } from './tools/kanban-tools';
 import { createSlackFetchHistoryTool } from './tools/slack-tools';
+import { webFetchTool } from './tools/web-fetch.tool';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
 import { KanbanService } from '../kanban/kanban.service';
@@ -278,9 +279,13 @@ export class AiService {
     const slackHistoryTool = createSlackFetchHistoryTool(
       this.sessionRepo,
       this.slackWorkspaceRepo,
-      this.configService.get<string>('ENCRYPTION_KEY', 'default-key-32chars!!!'),
+      this.configService.get<string>(
+        'ENCRYPTION_KEY',
+        'default-key-32chars!!!',
+      ),
     );
     map.set(slackHistoryTool.name, slackHistoryTool);
+    map.set(webFetchTool.name, webFetchTool);
     this.agentsService.setToolMap(map);
     this.toolMapReady = true;
   }
@@ -388,6 +393,27 @@ export class AiService {
     return this.sessionRepo.findOne({
       where: { id: sessionId, projectId },
     });
+  }
+
+  async updateSessionAgent(
+    sessionId: string,
+    projectId: string,
+    agentId: string,
+  ): Promise<ChatSession> {
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId, projectId },
+    });
+    if (!session) {
+      throw new Error('Session not found');
+    }
+
+    const agent = await this.agentsService.findOneActive(agentId, projectId);
+    if (!agent) {
+      throw new Error(`Agent not found or inactive: ${agentId}`);
+    }
+
+    session.agentId = agent.id;
+    return this.sessionRepo.save(session);
   }
 
   async getMessages(sessionId: string): Promise<ChatMessage[]> {

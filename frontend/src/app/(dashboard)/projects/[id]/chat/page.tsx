@@ -329,6 +329,7 @@ export default function ProjectChatPage() {
   const activeAgent =
     agents.find((a) => a.id === activeSession?.agentId) ?? null;
   const isSlackSession = activeSession?.source === "slack";
+  const isSlackEnded = activeSession?.slackSessionEnded === true;
 
   useEffect(() => {
     api.projects.listChatSessions(projectId).then(setSessions).finally(() => {
@@ -376,6 +377,31 @@ export default function ProjectChatPage() {
     }
   }, [projectId, selectedAgentId]);
 
+  const changeAgent = useCallback(
+    async (agentId: string) => {
+      setSelectedAgentId(agentId);
+      setAgentDropdownOpen(false);
+      if (!activeSessionId) return;
+      // Persist the agent switch for the active conversation, otherwise the
+      // backend keeps using the agent the session was created with.
+      try {
+        await api.projects.updateChatSessionAgent(
+          projectId,
+          activeSessionId,
+          agentId,
+        );
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSessionId ? { ...s, agentId } : s,
+          ),
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [projectId, activeSessionId],
+  );
+
   const selectSession = useCallback(
     async (sessionId: string) => {
       setActiveSessionId(sessionId);
@@ -384,6 +410,9 @@ export default function ProjectChatPage() {
           projectId,
           sessionId,
         );
+        if (session?.agentId) {
+          setSelectedAgentId(session.agentId);
+        }
         setMessages(
           session.messages.map((m: ChatMessage) => ({
             id: m.id,
@@ -574,6 +603,11 @@ export default function ProjectChatPage() {
                 <HashtagIcon className="size-3.5 shrink-0 text-accent" />
               )}
               <span className="truncate">{session.title}</span>
+              {session.slackSessionEnded && (
+                <span className="ml-auto shrink-0 rounded bg-warning/15 px-1 py-0.5 text-[10px] font-medium text-warning">
+                  Ended
+                </span>
+              )}
             </button>
           ))}
 
@@ -600,6 +634,11 @@ export default function ProjectChatPage() {
             {isSlackSession && (
               <span className="rounded bg-[#4A154B]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#4A154B]">
                 Slack
+              </span>
+            )}
+            {isSlackEnded && (
+              <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                Ended
               </span>
             )}
           </div>
@@ -652,7 +691,9 @@ export default function ProjectChatPage() {
             <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-surface-secondary/50 px-4 py-3">
               <HashtagIcon className="size-4 text-muted" />
               <span className="text-sm text-muted">
-                This conversation is from Slack. Reply in the Slack channel to continue.
+                {isSlackEnded
+                  ? "This Slack conversation has ended. A new @mention in Slack will start a fresh conversation."
+                  : "This conversation is from Slack. Reply in the Slack channel to continue."}
               </span>
             </div>
           ) : (
@@ -709,8 +750,7 @@ export default function ProjectChatPage() {
                       <button
                         key={agent.id}
                         onClick={() => {
-                          setSelectedAgentId(agent.id);
-                          setAgentDropdownOpen(false);
+                          void changeAgent(agent.id);
                         }}
                         className={`block w-full px-3 py-1.5 text-left text-xs transition-colors ${
                           agent.id === selectedAgentId
