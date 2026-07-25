@@ -1,10 +1,8 @@
 "use client";
 
-import { useRef, useState, useCallback, useEffect } from "react";
+import { useRef, useCallback, useEffect } from "react";
 import { Button } from "@heroui/react";
 import { PaperAirplaneIcon } from "@heroicons/react/24/outline";
-
-const MIN_HEIGHT = 40;
 
 export function KanbanCommentInput({
   onSubmit,
@@ -13,97 +11,60 @@ export function KanbanCommentInput({
   onSubmit: (content: string) => void;
   submitting: boolean;
 }) {
-  const [content, setContent] = useState("");
-  const editorRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const autoResize = useCallback(() => {
-    const el = editorRef.current;
+    const el = textareaRef.current;
     if (!el) return;
-    el.style.paddingTop = "";
-    el.style.paddingBottom = "";
     el.style.height = "auto";
-    const scrollH = el.scrollHeight;
-    if (scrollH < MIN_HEIGHT) {
-      const pad = (MIN_HEIGHT - scrollH) / 2;
-      el.style.paddingTop = pad + "px";
-      el.style.paddingBottom = pad + "px";
-      el.style.height = MIN_HEIGHT + "px";
-    } else {
-      el.style.height = scrollH + "px";
-    }
+    el.style.height = el.scrollHeight + "px";
   }, []);
 
   useEffect(() => {
     autoResize();
   }, [autoResize]);
 
-  const handleFocus = useCallback(() => {
-    const el = editorRef.current;
-    if (!el) return;
-    if (!el.innerText?.trim()) {
-      el.innerHTML = "<br>";
-      autoResize();
-    }
-  }, [autoResize]);
-
-  const handleInput = useCallback(() => {
-    const el = editorRef.current;
-    if (!el) return;
-    const text = el.innerText ?? "";
-    setContent(text);
-    if (!text) {
-      el.innerHTML = "<br>";
-    }
+  const handleChange = useCallback(() => {
     autoResize();
   }, [autoResize]);
 
   const handleSubmit = () => {
-    if (!content.trim()) return;
-    onSubmit(content.trim());
-    setContent("");
-    if (editorRef.current) {
-      editorRef.current.innerText = "";
-      editorRef.current.style.height = "auto";
-      editorRef.current.style.paddingTop = "";
-      editorRef.current.style.paddingBottom = "";
-    }
+    const el = textareaRef.current;
+    if (!el) return;
+    const value = el.value.trim();
+    if (!value) return;
+    onSubmit(value);
+    el.value = "";
+    autoResize();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
   };
 
   return (
-    <div className="relative">
-      <div
-        ref={editorRef}
-        contentEditable
-        suppressContentEditableWarning
-        role="textbox"
-        aria-multiline="true"
-        onInput={handleInput}
-        onFocus={handleFocus}
+    <div className="relative flex items-end rounded-md border border-border bg-background focus-within:border-primary">
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        placeholder="Write a comment..."
+        onChange={handleChange}
         onKeyDown={handleKeyDown}
-        className="min-h-[2.5rem] w-full resize-none overflow-hidden rounded-md border border-border bg-background px-3 pr-10 font-mono text-sm text-foreground outline-none focus:border-primary"
+        className="min-h-[2.25rem] max-h-32 w-full resize-none bg-transparent py-2 pl-3 pr-10 text-sm text-foreground outline-none placeholder:text-muted"
       />
-      {!content && (
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted select-none">
-          Write a comment... (Ctrl+Enter to submit)
-        </span>
-      )}
-      <div className="absolute right-2 top-1/2 -translate-y-1/2">
+      <div className="absolute bottom-1 right-1">
         <Button
-          variant="primary"
+          variant="ghost"
           size="sm"
           isIconOnly
           isPending={submitting}
           onPress={handleSubmit}
-          isDisabled={!content.trim()}
+          className="!size-7 !min-w-0 text-primary"
         >
-          <PaperAirplaneIcon aria-hidden="true" className="size-4" />
+          <PaperAirplaneIcon aria-hidden="true" className="size-3" />
         </Button>
       </div>
     </div>

@@ -17,7 +17,6 @@ import {
   Label,
   Modal,
   Spinner,
-  TextArea,
   TextField,
 } from "@heroui/react";
 import {
@@ -38,7 +37,7 @@ import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import { KanbanCommentInput } from "@/components/kanban/comment-input";
-import { MarkdownContent } from "@/components/markdown-content";
+import { BlockNoteDescription } from "@/components/kanban/blocknote-description";
 import { useAuth } from "@/contexts/auth-context";
 
 const POSITION_STEP = 1024;
@@ -76,10 +75,8 @@ export default function KanbanBoardPage() {
 
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
   const [openTask, setOpenTask] = useState<KanbanTask | null>(null);
-  const [isEditingTask, setIsEditingTask] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
-  const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
 
   const openTaskWithUrl = useCallback(
     (task: KanbanTask | null) => {
@@ -101,6 +98,11 @@ export default function KanbanBoardPage() {
 
   const { user } = useAuth();
   const [comments, setComments] = useState<KanbanComment[]>([]);
+  const commentsEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    commentsEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [comments]);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
   const loadComments = useCallback(
@@ -398,47 +400,6 @@ export default function KanbanBoardPage() {
     }
   };
 
-  const handleUpdateTask = async () => {
-    if (!openTask) return;
-    if (!taskTitle.trim()) {
-      setFormError("Please enter a task title.");
-      return;
-    }
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      await api.projects.updateKanbanTask(projectId, boardId, openTask.id, {
-        title: taskTitle.trim(),
-        description: taskDescription.trim() || undefined,
-      });
-      await loadBoard();
-      openTaskWithUrl(null);
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to update task",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDeleteTask = async () => {
-    if (!openTask) return;
-    setSubmitting(true);
-    try {
-      await api.projects.removeKanbanTask(projectId, boardId, openTask.id);
-      await loadBoard();
-      openTaskWithUrl(null);
-      setConfirmDeleteTask(false);
-    } catch (err) {
-      setGlobalError(
-        err instanceof Error ? err.message : "Failed to delete task",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -607,12 +568,9 @@ export default function KanbanBoardPage() {
                                         hasDescription={!!task.description}
                                         isDragging={dragSnapshot.isDragging}
                                         onClick={() => {
-                                          setTaskTitle(task.title);
                                           setTaskDescription(
                                             task.description ?? "",
                                           );
-                                           setIsEditingTask(false);
-                                           setConfirmDeleteTask(false);
                                            setFormError(null);
                                            setComments([]);
                                             openTaskWithUrl(task);
@@ -741,45 +699,47 @@ export default function KanbanBoardPage() {
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="sm:max-w-lg">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <Modal.Heading>New task in {taskColumn?.name}</Modal.Heading>
+          <Modal.Dialog className="!w-[60vw] !max-w-[60vw] !p-0">
+            <Modal.CloseTrigger className="!top-3" />
+            <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
+              <nav className="flex items-center gap-1.5 text-xs text-muted">
+                <span>{projectName || "Project"}</span>
+                <span className="text-[10px]">&rsaquo;</span>
+                <span>{board?.name ?? "Board"}</span>
+                <span className="text-[10px]">&rsaquo;</span>
+                <span className="text-foreground">{taskColumn?.name}</span>
+              </nav>
+              <Modal.Heading className="sr-only">
+                New task in {taskColumn?.name}
+              </Modal.Heading>
             </Modal.Header>
-            <Modal.Body className="flex flex-col gap-4">
-              <TextField
-                fullWidth
-                name="taskTitle"
-                value={taskTitle}
-                onChange={(value) => {
-                  setTaskTitle(value);
-                  if (formError) setFormError(null);
-                }}
-                isInvalid={!!formError}
-              >
-                <Label>Title</Label>
-                <Input
-                  placeholder="What needs to be done?"
-                  className="border border-border"
-                  autoComplete="off"
+            <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
+              <div className="flex flex-col gap-4 p-6">
+                <TextField
+                  fullWidth
+                  name="taskTitle"
+                  value={taskTitle}
+                  onChange={(value) => {
+                    setTaskTitle(value);
+                    if (formError) setFormError(null);
+                  }}
+                  isInvalid={!!formError}
+                >
+                  <Label>Title</Label>
+                  <Input
+                    placeholder="What needs to be done?"
+                    className="border border-border"
+                    autoComplete="off"
+                  />
+                  {formError && <FieldError>{formError}</FieldError>}
+                </TextField>
+                <BlockNoteDescription
+                  initialMarkdown={null}
+                  onChange={setTaskDescription}
                 />
-                {formError && <FieldError>{formError}</FieldError>}
-              </TextField>
-              <TextField
-                fullWidth
-                name="taskDescription"
-                value={taskDescription}
-                onChange={setTaskDescription}
-              >
-                <Label>Description</Label>
-                <TextArea
-                  placeholder="Add details... (markdown supported)"
-                  rows={6}
-                  className="border border-border font-mono text-sm"
-                />
-              </TextField>
+              </div>
             </Modal.Body>
-            <Modal.Footer>
+            <Modal.Footer className="px-6 pb-6 pt-4">
               <Button slot="close" variant="secondary" isDisabled={submitting}>
                 Cancel
               </Button>
@@ -799,9 +759,18 @@ export default function KanbanBoardPage() {
         isOpen={!!openTask}
         onOpenChange={(open) => {
           if (!open) {
+            if (
+              openTask &&
+              taskDescription !== (openTask.description ?? "")
+            ) {
+              api.projects
+                .updateKanbanTask(projectId, boardId, openTask.id, {
+                  description: taskDescription.trim() || undefined,
+                })
+                .then(() => loadBoard())
+                .catch(() => {});
+            }
             openTaskWithUrl(null);
-            setIsEditingTask(false);
-            setConfirmDeleteTask(false);
             setFormError(null);
             setComments([]);
           }
@@ -810,186 +779,41 @@ export default function KanbanBoardPage() {
         <Modal.Container placement="center">
           <Modal.Dialog className="!w-[80vw] !h-[80vh] !max-w-[80vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
-            {isEditingTask ? (
-              <>
-                <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-                  <nav className="flex items-center gap-1.5 text-xs text-muted">
-                    <span>{projectName || "Project"}</span>
-                    <span className="text-[10px]">&rsaquo;</span>
-                    <span>{board?.name ?? "Board"}</span>
-                    <span className="text-[10px]">&rsaquo;</span>
-                    <span className="text-foreground">{openTask?.title}</span>
-                  </nav>
-                  <Modal.Heading>Edit task</Modal.Heading>
-                </Modal.Header>
-                <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
-                  <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                    <div className="flex flex-col gap-4 overflow-y-auto md:col-span-7 p-6">
-                      <TextField
-                        fullWidth
-                        name="taskTitle"
-                        value={taskTitle}
-                        onChange={(value) => {
-                          setTaskTitle(value);
-                          if (formError) setFormError(null);
-                        }}
-                        isInvalid={!!formError}
-                      >
-                        <Label>Title</Label>
-                        <Input
-                          className="border border-border"
-                          autoComplete="off"
-                        />
-                        {formError && <FieldError>{formError}</FieldError>}
-                      </TextField>
-                      <TextField
-                        fullWidth
-                        name="taskDescription"
-                        value={taskDescription}
-                        onChange={setTaskDescription}
-                      >
-                        <Label>Description</Label>
-                        <TextArea
-                          placeholder="Add details... (markdown supported)"
-                          rows={12}
-                          className="border border-border font-mono text-sm"
-                        />
-                      </TextField>
-                    </div>
-                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
-                      <h3 className="mb-3 shrink-0 text-sm font-semibold text-foreground">
-                        Comments
-                      </h3>
-                      <div className="min-h-0 flex-1 overflow-y-auto">
-                        <KanbanCommentList
-                          comments={comments}
-                          currentUserId={user?.id ?? ""}
-                          onDelete={handleDeleteComment}
-                        />
-                      </div>
-                      <div className="mt-4 shrink-0">
-                        <KanbanCommentInput
-                          onSubmit={handleAddComment}
-                          submitting={isSubmittingComment}
-                        />
-                      </div>
-                    </div>
+            <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
+              <nav className="flex items-center gap-1.5 text-xs text-muted">
+                <span>{projectName || "Project"}</span>
+                <span className="text-[10px]">&rsaquo;</span>
+                <span>{board?.name ?? "Board"}</span>
+                <span className="text-[10px]">&rsaquo;</span>
+                <span className="text-foreground">{openTask?.title}</span>
+              </nav>
+            </Modal.Header>
+            <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
+              <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
+                <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
+                  <BlockNoteDescription
+                    initialMarkdown={openTask?.description ?? null}
+                    onChange={setTaskDescription}
+                  />
+                </div>
+                <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    <KanbanCommentList
+                      comments={comments}
+                      currentUserId={user?.id ?? ""}
+                      onDelete={handleDeleteComment}
+                    />
+                    <div ref={commentsEndRef} />
                   </div>
-                </Modal.Body>
-                <Modal.Footer className="px-6 pb-6 pt-4">
-                  <Button
-                    variant="secondary"
-                    isDisabled={submitting}
-                    onPress={() => {
-                      setTaskTitle(openTask?.title ?? "");
-                      setTaskDescription(openTask?.description ?? "");
-                      setIsEditingTask(false);
-                      setFormError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="primary"
-                    isPending={submitting}
-                    onPress={handleUpdateTask}
-                  >
-                    {submitting ? "Saving..." : "Save"}
-                  </Button>
-                </Modal.Footer>
-              </>
-            ) : (
-              <>
-                <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-                  <nav className="flex items-center gap-1.5 text-xs text-muted">
-                    <span>{projectName || "Project"}</span>
-                    <span className="text-[10px]">&rsaquo;</span>
-                    <span>{board?.name ?? "Board"}</span>
-                    <span className="text-[10px]">&rsaquo;</span>
-                    <span className="font-medium text-foreground">{openTask?.title}</span>
-                  </nav>
-                  <Modal.Heading className="sr-only">{openTask?.title}</Modal.Heading>
-                </Modal.Header>
-                <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
-                  <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                    <div className="overflow-y-auto md:col-span-7 p-6">
-                      {openTask?.description ? (
-                        <MarkdownContent content={openTask.description} />
-                      ) : (
-                        <p className="text-sm text-muted">No description.</p>
-                      )}
-                      {confirmDeleteTask && (
-                        <Alert status="danger" className="mt-4">
-                          <Alert.Indicator />
-                          <Alert.Content>
-                            <Alert.Description>
-                              Delete this task permanently?
-                            </Alert.Description>
-                          </Alert.Content>
-                        </Alert>
-                      )}
-                      <div className="mt-6 flex items-center gap-2">
-                        {confirmDeleteTask ? (
-                          <>
-                            <Button
-                              variant="secondary"
-                              isDisabled={submitting}
-                              onPress={() => setConfirmDeleteTask(false)}
-                            >
-                              Cancel
-                            </Button>
-                            <Button
-                              variant="danger"
-                              isPending={submitting}
-                              onPress={handleDeleteTask}
-                            >
-                              Delete Task
-                            </Button>
-                          </>
-                        ) : (
-                          <>
-                            <Button
-                              variant="danger-soft"
-                              className="gap-1.5"
-                              onPress={() => setConfirmDeleteTask(true)}
-                            >
-                              <TrashIcon aria-hidden="true" className="size-4" />
-                              Delete
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              className="gap-1.5"
-                              onPress={() => setIsEditingTask(true)}
-                            >
-                              <PencilIcon aria-hidden="true" className="size-4" />
-                              Edit
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
-                      <h3 className="mb-3 shrink-0 text-sm font-semibold text-foreground">
-                        Comments
-                      </h3>
-                      <div className="min-h-0 flex-1 overflow-y-auto">
-                        <KanbanCommentList
-                          comments={comments}
-                          currentUserId={user?.id ?? ""}
-                          onDelete={handleDeleteComment}
-                        />
-                      </div>
-                      <div className="mt-4 shrink-0">
-                        <KanbanCommentInput
-                          onSubmit={handleAddComment}
-                          submitting={isSubmittingComment}
-                        />
-                      </div>
-                    </div>
+                  <div className="shrink-0 pt-4">
+                    <KanbanCommentInput
+                      onSubmit={handleAddComment}
+                      submitting={isSubmittingComment}
+                    />
                   </div>
-                </Modal.Body>
-              </>
-            )}
+                </div>
+              </div>
+            </Modal.Body>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

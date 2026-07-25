@@ -7,7 +7,7 @@ export function createKanbanManageTool(
 ): AITool {
   return {
     name: 'kanban_manage',
-    description: `Manage kanban boards for the current project. Call this tool FIRST to understand the board state before making changes.
+      description: `Manage kanban boards for the current project. Call this tool FIRST to understand the board state before making changes.
 
 Actions:
 - list_boards: get all boards (id, name, description)
@@ -18,12 +18,56 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column — description supports markdown (requires boardId, columnId, title, optional description, optional position). Returns a _link to the task.
-- update_task: update a task's title or description (requires boardId, taskId, optional title/description)
+- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional position. Returns a _link to the task.
+- update_task: update a task's title or description — same formatting support as create_task (requires boardId, taskId, optional title/description)
 - move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (requires boardId, taskId, columnId, position)
 - delete_task: delete a task (requires boardId, taskId)
 - get_task: get task with all its comments (requires boardId, taskId)
-- create_comment: add a markdown comment to a task (requires boardId, taskId, content)`,
+- create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (requires boardId, taskId, content)
+
+DESCRIPTION & COMMENT FORMATTING:
+Task descriptions and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
+
+HEADINGS:
+# H1 (top-level)    ## H2 (section)    ### H3 (subsection)
+#### H4    ##### H5    ###### H6
+
+TEXT STYLES:
+**bold**   _italic_   ~~strikethrough~~   \`inline code\`
+
+CODE BLOCKS (with language hint):
+\`\`\`typescript
+const x = 1;
+\`\`\`
+
+LISTS:
+- bullet item
+- another bullet
+
+1. numbered item
+2. second item
+
+- [ ] unchecked task
+- [x] completed task
+
+TABLES:
+| Col A | Col B |
+|-------|-------|
+| val1  | val2  |
+
+BLOCKQUOTES:
+> quoted text
+
+DIVIDER:
+---
+
+BEST PRACTICES:
+- Structure tasks with a clear overview paragraph followed by organized sections.
+- Use headings to separate sections (e.g. ## Overview, ## Acceptance Criteria, ## Notes).
+- Use tables for structured data (APIs, endpoints, config values).
+- Use checklists for action items or subtasks.
+- Use code blocks (with language) for code snippets, commands, or terminal output.
+- For short/trivial tasks a few lines of plain text is fine — no need to over-format.`,
 
     inputSchema: {
       type: 'object',
