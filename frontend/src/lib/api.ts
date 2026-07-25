@@ -35,12 +35,23 @@ async function request<T>(
   }
 
   if (res.status === 401) {
-    if (typeof window !== "undefined") {
+    let message = "Invalid email or password";
+    try {
+      const body = await res.json();
+      if (body.message) {
+        message = body.message;
+      }
+    } catch {
+      // ignore parse errors
+    }
+
+    // Only redirect if user had a token (session expired), not on fresh login/register
+    if (typeof window !== "undefined" && token) {
       localStorage.removeItem("auth_token");
       localStorage.removeItem("auth_user");
       window.location.href = "/login";
     }
-    throw new Error("Unauthorized");
+    throw new Error(message);
   }
 
   if (!res.ok) {

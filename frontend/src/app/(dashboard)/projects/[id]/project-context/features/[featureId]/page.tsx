@@ -17,6 +17,86 @@ type SubDoc = {
   docPath: string;
 };
 
+function SubModuleEntryTraces({
+  projectId,
+  featureId,
+  subModules,
+}: {
+  projectId: string;
+  featureId: string;
+  subModules: { id: string; name: string }[];
+}) {
+  const [traces, setTraces] = useState<Record<string, string | null>>({});
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true);
+      const results: Record<string, string | null> = {};
+      await Promise.all(
+        subModules.map(async (sub) => {
+          try {
+            const relPath = `.aiprojectmanager/features/${featureId}/${sub.id}.md`;
+            const data = await api.projects.getFeatureDoc(projectId, relPath);
+            results[sub.id] = data?.content ?? null;
+          } catch {
+            results[sub.id] = null;
+          }
+        }),
+      );
+      if (!active) return;
+      setTraces(results);
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [projectId, featureId, subModules]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-8">
+        <Spinner size="sm" />
+      </div>
+    );
+  }
+
+  return (
+    <ul className="space-y-2">
+      {subModules.map((sub) => {
+        const trace = traces[sub.id];
+        return (
+          <li key={sub.id}>
+            <details className="group overflow-hidden rounded-lg border border-border bg-surface">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 transition-colors hover:bg-surface-secondary">
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted transition-transform group-open:rotate-90"
+                />
+                <span className="flex-1 text-sm font-medium text-foreground">
+                  {sub.name}
+                </span>
+                {trace === null && (
+                  <span className="text-xs text-muted">No trace yet</span>
+                )}
+              </summary>
+              <div className="border-t border-border px-4 py-3">
+                {trace ? (
+                  <MarkdownContent content={trace} />
+                ) : (
+                  <p className="text-sm text-muted">
+                    Run &ldquo;Discover Features&rdquo; to generate the entry
+                    point trace for this sub-module.
+                  </p>
+                )}
+              </div>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function FeaturePage() {
   const params = useParams<{ id: string; featureId: string }>();
   const projectId = params.id;
@@ -130,23 +210,18 @@ export default function FeaturePage() {
 
       <Separator />
 
-      {/* No documentation run yet — show plain sub-module names */}
+      {/* No documentation run yet — show entry traces if available */}
       {subModuleDocs.length === 0 ? (
         feature.subModules.length === 0 ? (
           <p className="text-sm text-muted">
             No sub-modules were identified for this feature.
           </p>
         ) : (
-          <ul className="space-y-2">
-            {feature.subModules.map((sub) => (
-              <li
-                key={sub.id}
-                className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-foreground"
-              >
-                {sub.name}
-              </li>
-            ))}
-          </ul>
+          <SubModuleEntryTraces
+            projectId={projectId}
+            featureId={feature.id}
+            subModules={feature.subModules}
+          />
         )
       ) : (
         <div className="space-y-3">

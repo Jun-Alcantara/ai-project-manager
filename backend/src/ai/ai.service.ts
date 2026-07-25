@@ -15,11 +15,8 @@ import {
   listDirectoryTool,
   searchCodeTool,
   writeDocumentTool,
+  readFeatureTool,
 } from './tools/file-tools';
-import {
-  exploreCodebaseTool,
-  initExploreCodebaseTool,
-} from './tools/explore-codebase.tool';
 import { createKanbanManageTool } from './tools/kanban-tools';
 import { createSlackFetchHistoryTool } from './tools/slack-tools';
 import { webFetchTool } from './tools/web-fetch.tool';
@@ -60,48 +57,48 @@ interface RawFeature {
 }
 
 const FEATURES_DISCOVERY_PROMPT = [
-  'Your task is to DISCOVER the FEATURES and SUB-MODULES of this project.',
-  'Explore the workspace with your tools (list_directory, read_file, search_code,',
-  'explore_codebase) before answering. Inspect real code — routes, pages,',
-  'controllers, services, modules, and UI navigation — never guess.',
+  'Discover the major features and sub-modules of this project. Explore the',
+  'workspace with your tools — inspect routes, pages, controllers, middleware,',
+  'DTOs, services — never guess.',
   '',
-  'Identify the major user-facing FEATURES (functional areas / domains) of the',
-  'application, and for each feature the SUB-MODULES (specific capabilities or',
-  'actions) it contains.',
+  'For EACH sub-module, you must WRITE an entry point trace file using',
+  'write_document. The path: .aiprojectmanager/features/<feature-name>/<submodule-name>.md',
+  '(slugify names: lowercase, hyphens, e.g. "authentication/login.md").',
   '',
-  'Example shape (illustrative only, do not copy):',
-  '- Student Masterlist',
-  '  - Listing students',
-  '  - Edit student profile',
-  '  - Link parent account',
+  'Each file must trace the FULL execution path with real file paths:',
   '',
-  'At THIS stage do NOT describe specifics or write explanations — only produce the',
-  'LIST of features and their sub-modules.',
+  'For BACKEND (API endpoints):',
+  '  POST /api/example',
+  '    → routes/api.php:42',
+  '    → app/Http/Middleware/AuthMiddleware.php',
+  '    → app/Http/Requests/ExampleRequest.php (fields: name, email)',
+  '    → app/Http/Controllers/ExampleController.php:18 (store method)',
+  '    → returns app/Http/Resources/ExampleResource.php (JSON: id, name)',
   '',
-  'Output ONLY a single JSON object, with NO surrounding prose and NO code fence,',
-  'in exactly this shape:',
+  'For FRONTEND (pages):',
+  '  app/(auth)/login/page.tsx (Login page)',
+  '    ├─ POST /api/auth/login',
+  '    │    → api/auth/login/route.ts:8',
+  '    │    → auth.controller.ts:25 (login)',
+  '    │    → returns { access_token, user }',
+  '    └─ GET /api/auth/me',
+  '         → auth.controller.ts:40 (me)',
+  '         → returns UserDto { id, name }',
+  '',
+  'AFTER writing all trace files, output the feature list as JSON:',
   '{',
   '  "features": [',
-  '    {',
-  '      "name": "<feature name>",',
-  '      "subModules": [',
-  '        {',
-  '          "name": "<sub-module name>",',
-  '          "fileHints": ["<relative/path/to/most/relevant/file>", "..."]',
-  '        }',
-  '      ]',
-  '    }',
+  '    { "name": "Feature", "subModules": [',
+  '      { "name": "SubModule", "fileHints": ["path/to/file"] }',
+  '    ]}',
   '  ]',
   '}',
   '',
-  'STRICT RULES:',
-  '- Base everything on real code you inspected.',
-  '- Keep names short (a few words), human-readable; use Title Case for feature names.',
-  '- Include every significant feature; each feature should have one or more sub-modules.',
-  '- For each sub-module, include 1-5 fileHints: RELATIVE paths (from the workspace',
-  '  root) to the files MOST relevant to that sub-module. These help later',
-  '  documentation steps start in the right place. Only list files you actually saw.',
-  '- Output valid JSON only. No markdown, no comments, no trailing text.',
+  'RULES:',
+  '- Use write_document for EVERY sub-module. Do not skip any.',
+  '- File paths must be relative, real, observed.',
+  '- Feature/sub-module names: short, Title Case.',
+  '- JSON must be valid. No code fence, no prose around it.',
 ].join('\n');
 
 interface ContextDocDefinition {
@@ -116,43 +113,51 @@ const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
     fileName: 'file-structure.md',
     label: 'File Structure',
     description:
-      "The project's file and folder structure — whether it is a single repository or contains multiple sub-repositories, the folder organization and naming conventions, where different kinds of files belong, and what each significant directory contains.",
+      "The project's file and folder structure — whether it is a monorepo or polyrepo, the folder organization and naming conventions, where different kinds of files belong, and what each significant directory contains.",
     prompt: [
       'Your task is to LEARN and DOCUMENT the high-level file structure of this project.',
-      'Explore the workspace with your tools (list_directory, read_file, search_code,',
-      'explore_codebase) before writing. Inspect real paths — never guess.',
+      'Explore the workspace with your tools (list_directory, read_file, search_code)',
+      'before writing. Inspect real paths — never guess.',
       '',
-      'Produce a CONCISE Markdown document with EXACTLY these sections, in this order:',
+      'The repository mode has been detected for you and provided below.',
+      'Verify it by inspecting the workspace. If the backend directory is missing where',
+      'expected or the structure contradicts the detected mode, note that in your answer.',
+      '',
+      'Produce a CONCISE Markdown document with EXACTLY these 3 sections, in this order:',
       '',
       '# File Structure',
       '',
-      '## Overview',
-      'A short paragraph summarizing what the project is and how it is organized.',
-      '',
-      '## Is this a Single Repository?',
-      'State clearly whether this is a single repository or contains multiple',
-      'sub-repositories (e.g. separate `frontend/` and `backend/` folders / monorepo),',
-      'and briefly justify from what you observed.',
+      '## Monorepo or Polyrepo?',
+      'State what the detected mode is, verify it against the actual filesystem, and',
+      'give a one-line justification. A monorepo means a single repository contains both',
+      'frontend and backend code. A polyrepo means the frontend repo was cloned first',
+      'into the workspace root, and the backend repo was cloned into a `backend/`',
+      'subdirectory of the frontend repo.',
       '',
       '## Top-Level Directory Map',
-      'A directory tree of the TOP-LEVEL directories (you may go at most one level deep',
-      'for important sub-apps). Give ONE short line describing the purpose of each',
-      'DIRECTORY only.',
+      'A directory tree of the TOP-LEVEL directories only. Give ONE short line describing',
+      'the purpose of each DIRECTORY only.',
+      '',
+      'For a POLYREPO: go one level deep into the `backend/` directory as well — list',
+      'the backend\'s top-level directories (e.g. `backend/src/`, `backend/test/`)',
+      'alongside the workspace-root directories, at the same level of detail.',
       '',
       '## Top-Level Files',
-      'Briefly describe the files that live at the repository ROOT only (e.g. config,',
-      'manifests, README). One line each.',
+      'Describe the files at the repository ROOT. One line each.',
       '',
-      '## Key Architectural Observations',
-      'Bullet points on folder conventions, naming patterns, and where each kind of file',
-      'generally belongs.',
+      'For a POLYREPO: also describe the top-level files inside `backend/`',
+      '(e.g. `backend/package.json`, `backend/tsconfig.json`) at the same level of detail.',
       '',
       'STRICT RULES:',
+      '- Only the 3 sections above. No overview, no key observations, no preamble,',
+      '  no closing remarks.',
       '- Do NOT describe or enumerate individual files nested inside directories — only',
       '  directories in the map, and only root-level files in "Top-Level Files".',
-      '- Keep it high-level and concise. No extra sections, no preamble, no closing',
-      '  remarks, and do NOT wrap the whole document in a code fence.',
+      '- Exception: for a polyrepo, also describe `backend/` top-level directories',
+      '  and files as specified above.',
+      '- Do NOT wrap the whole document in a code fence.',
       '- Use only real paths you observed, relative to the workspace root.',
+      '- Keep every line concise — one line per directory, one line per file.',
     ].join('\n'),
   },
   'tech-stack': {
@@ -162,8 +167,8 @@ const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
       'The technologies powering the project — programming languages and their versions, frameworks and their versions, databases, ORMs, server/runtime requirements, and the third-party libraries used along with their purpose.',
     prompt: [
       'Your task is to DISCOVER and DOCUMENT the technology stack of this project.',
-      'Explore the workspace with your tools (list_directory, read_file, search_code,',
-      'explore_codebase) before writing. Inspect real manifest and config files —',
+      'Explore the workspace with your tools (list_directory, read_file, search_code',
+      ') before writing. Inspect real manifest and config files —',
       'e.g. package.json, requirements.txt, pyproject.toml, go.mod, composer.json,',
       'Gemfile, pom.xml, build.gradle, *.csproj, Dockerfile, lock files, .nvmrc,',
       'tsconfig, ORM/database config — never guess versions or dependencies.',
@@ -259,10 +264,6 @@ export class AiService {
   private toolMapReady = false;
 
   private ensureToolMap(): void {
-    const apiKey = this.getApiKey();
-    if (!exploreCodebaseTool) {
-      initExploreCodebaseTool(apiKey);
-    }
     if (this.toolMapReady) return;
 
     const map = new Map<string, AITool>();
@@ -270,7 +271,7 @@ export class AiService {
     map.set(listDirectoryTool.name, listDirectoryTool);
     map.set(searchCodeTool.name, searchCodeTool);
     map.set(writeDocumentTool.name, writeDocumentTool);
-    map.set(exploreCodebaseTool.name, exploreCodebaseTool);
+    map.set(readFeatureTool.name, readFeatureTool);
     const kanbanTool = createKanbanManageTool(
       this.kanbanService,
       this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
@@ -340,10 +341,12 @@ export class AiService {
     }
 
     const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    const systemPrompt = this.agentsService.resolveSystemPrompt(agentEntity, {
+    let systemPrompt = this.agentsService.resolveSystemPrompt(agentEntity, {
       projectName,
       workspaceRoot,
     });
+
+    systemPrompt = this.injectProjectContext(workspaceRoot, systemPrompt);
 
     const engine = this.getOrCreateEngine(
       projectId,
@@ -359,6 +362,37 @@ export class AiService {
     });
     this.agents.set(key, agent);
     return agent;
+  }
+
+  private injectProjectContext(
+    workspaceRoot: string,
+    systemPrompt: string,
+  ): string {
+    const contextDir = path.join(workspaceRoot, CONTEXT_DIR);
+    const fileStructurePath = path.join(contextDir, 'file-structure.md');
+    const techStackPath = path.join(contextDir, 'tech-stack.md');
+
+    const fileStructure = fs.existsSync(fileStructurePath)
+      ? fs.readFileSync(fileStructurePath, 'utf-8')
+      : null;
+    const techStack = fs.existsSync(techStackPath)
+      ? fs.readFileSync(techStackPath, 'utf-8')
+      : null;
+
+    if (!fileStructure && !techStack) {
+      return systemPrompt;
+    }
+
+    const parts: string[] = ['\n\n---\n## PROJECT CONTEXT\n'];
+
+    if (fileStructure) {
+      parts.push('### File Structure\n\n' + fileStructure);
+    }
+    if (techStack) {
+      parts.push('### Tech Stack\n\n' + techStack);
+    }
+
+    return systemPrompt + parts.join('\n\n');
   }
 
   async listAgents(projectId?: string): Promise<AgentMetadata[]> {
@@ -650,6 +684,47 @@ export class AiService {
     return { path: cleanPath };
   }
 
+  private buildContextPrompt(
+    def: ContextDocDefinition,
+    project: Project,
+    workspaceRoot: string,
+  ): string {
+    if (def.fileName !== 'file-structure.md') {
+      return def.prompt;
+    }
+
+    const backendDir = path.join(workspaceRoot, 'backend');
+    const backendExists = fs.existsSync(backendDir);
+
+    let repoMode: string;
+    if (project.repositoryMode === 'dual') {
+      repoMode = 'polyrepo';
+    } else {
+      repoMode = 'monorepo';
+    }
+
+    const repoContext = [
+      `DETECTED REPOSITORY MODE: ${repoMode}`,
+      project.repositoryMode === 'dual'
+        ? `- Frontend repository is cloned into the workspace root.`
+        : '',
+      project.repositoryMode === 'dual'
+        ? `- Backend repository is expected to be cloned into a \`backend/\` subdirectory.`
+        : '',
+      project.repositoryMode === 'dual'
+        ? `- Verify the \`backend/\` directory ${backendExists ? 'exists at `backend/`' : 'is MISSING — it should be at `backend/`'}.`
+        : '',
+      project.repositoryMode === 'single'
+        ? `- A single repository contains all code (frontend and backend together).`
+        : '',
+      '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return repoContext + '\n' + def.prompt;
+  }
+
   getContextDoc(
     projectId: string,
     docKey: string,
@@ -703,8 +778,10 @@ export class AiService {
       'project-assistant',
     );
 
+    const prompt = this.buildContextPrompt(def, project, workspaceRoot);
+
     let fullText = '';
-    for await (const event of agent.generateStream(def.prompt, [], {
+    for await (const event of agent.generateStream(prompt, [], {
       temperature: 0.3,
       maxTokens: 8192,
     })) {

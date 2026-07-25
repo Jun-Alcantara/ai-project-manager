@@ -1,0 +1,132 @@
+- generic [ref=e1]:
+  - generic [ref=e6] [cursor=pointer]:
+    - button "Open Next.js Dev Tools" [ref=e7]
+    - generic [ref=e11]:
+      - button "Open issues overlay" [ref=e12]:
+        - generic [ref=e13]:
+          - generic [ref=e14]: "1"
+          - generic [ref=e15]: "2"
+        - generic [ref=e16]:
+          - text: Issue
+          - generic [ref=e17]: s
+      - button "Collapse issues badge" [ref=e18]
+  - generic [ref=e21]:
+    - complementary [ref=e22]:
+      - link [ref=e23] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e25]:
+          - paragraph [ref=e26]: Project Manager
+          - paragraph [ref=e27]: AI-Powered
+      - separator [ref=e28]
+      - navigation [ref=e29]:
+        - link "General Settings" [ref=e30] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780
+        - link "Project Context" [ref=e34] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/project-context
+        - link "Chat" [ref=e37] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/chat
+        - link "Slack" [ref=e40] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/settings/slack
+        - link "Kanban" [ref=e44] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/kanban
+        - link "Open Code" [ref=e47] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/opencode
+        - link "Claude Code" [ref=e50] [cursor=pointer]:
+          - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/claude-code
+      - separator [ref=e53]
+      - generic [ref=e54]:
+        - generic [ref=e55]:
+          - generic [ref=e56]: Theme
+          - button "Toggle color theme" [ref=e57] [cursor=pointer]: Light
+        - button "Sign out" [ref=e58] [cursor=pointer]
+    - main [ref=e59]:
+      - generic [ref=e61]:
+        - generic [ref=e63]:
+          - generic [ref=e64]:
+            - link "All boards" [ref=e65] [cursor=pointer]:
+              - /url: /projects/1f13f75f-ea25-4e00-8fc9-7f1b6aa74780/kanban
+            - heading "Two-Factor Authentication (2FA)" [level=1] [ref=e68]
+            - paragraph [ref=e69]: Implementation of two-factor authentication for the Unity Console, supporting both email and SMS delivery channels.
+          - button "Add Column" [ref=e70] [cursor=pointer]
+        - generic [ref=e71]:
+          - generic [ref=e73]:
+            - button "To Do 0 Rename To Do Delete To Do" [ref=e74]:
+              - paragraph [ref=e75]: To Do
+              - generic [ref=e76]: "0"
+              - generic [ref=e78]:
+                - button "Rename To Do" [ref=e79] [cursor=pointer]
+                - button "Delete To Do" [ref=e80] [cursor=pointer]
+            - button "Add task" [ref=e84] [cursor=pointer]
+          - generic [ref=e86]:
+            - button "In Progress 3 Rename In Progress Delete In Progress" [ref=e87]:
+              - paragraph [ref=e88]: In Progress
+              - generic [ref=e89]: "3"
+              - generic [ref=e91]:
+                - button "Rename In Progress" [ref=e92] [cursor=pointer]
+                - button "Delete In Progress" [ref=e93] [cursor=pointer]
+            - generic [ref=e95]:
+              - button [ref=e96]:
+                - paragraph [ref=e98] [cursor=pointer]: Eating breakfast
+              - button [ref=e99]:
+                - paragraph [ref=e101] [cursor=pointer]: Task with subtask
+              - button [ref=e104]:
+                - paragraph [ref=e106] [cursor=pointer]: Showering
+            - button "Add task" [ref=e108] [cursor=pointer]
+          - generic [ref=e110]:
+            - button "Done 10 Rename Done Delete Done" [ref=e111]:
+              - paragraph [ref=e112]: Done
+              - generic [ref=e113]: "10"
+              - generic [ref=e115]:
+                - button "Rename Done" [ref=e116] [cursor=pointer]
+                - button "Delete Done" [ref=e117] [cursor=pointer]
+            - generic [ref=e119]:
+              - button [ref=e120]:
+                - paragraph [ref=e122] [cursor=pointer]: Wakeup
+              - button [ref=e123]:
+                - paragraph [ref=e125] [cursor=pointer]: "2424"
+              - button [ref=e126]:
+                - paragraph [ref=e128] [cursor=pointer]: "234234235"
+              - button [ref=e129]:
+                - paragraph [ref=e131] [cursor=pointer]: "234234234234"
+              - button [ref=e132]:
+                - paragraph [ref=e134] [cursor=pointer]: dfgdfgdfg
+              - button [ref=e135]:
+                - paragraph [ref=e137] [cursor=pointer]: ddddd
+              - button [ref=e138]:
+                - paragraph [ref=e140] [cursor=pointer]: bbbb
+              - button [ref=e141]:
+                - paragraph [ref=e143] [cursor=pointer]: fdfdfdf
+              - button [ref=e144]:
+                - paragraph [ref=e146] [cursor=pointer]: 343vasd
+              - button [ref=e147]:
+                - paragraph [ref=e149] [cursor=pointer]: gggg
+            - button "Add task" [ref=e151] [cursor=pointer]
+  - alert [ref=e62]
+  - generic [ref=e153]:
+    - generic:
+      - generic:
+        - button "Dismiss"
+      - dialog [active] [ref=e154]:
+        - button "Close" [ref=e155] [cursor=pointer]
+        - generic [ref=e156]:
+          - navigation [ref=e157]:
+            - generic [ref=e158]: Unity Console
+            - generic [ref=e159]: ›
+            - generic [ref=e160]: Two-Factor Authentication (2FA)
+            - generic [ref=e161]: ›
+            - generic [ref=e162]: Task with subtask
+          - heading "Task with subtask" [level=2] [ref=e163]
+        - generic [ref=e165]:
+          - generic [ref=e166]:
+            - paragraph [ref=e168]: This ticket should able to have multiple sub-tasks
+            - generic [ref=e169]:
+              - button "Delete" [ref=e170] [cursor=pointer]
+              - button "Edit" [ref=e171] [cursor=pointer]
+          - generic [ref=e172]:
+            - heading "Comments" [level=3] [ref=e173]
+            - paragraph [ref=e175]: No comments yet.
+            - generic [ref=e177]:
+              - textbox [ref=e178]
+              - generic: Write a comment... (Ctrl+Enter to submit)
+              - generic [ref=e179]:
+                - button [disabled]

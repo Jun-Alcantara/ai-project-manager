@@ -8,8 +8,9 @@ const MAX_FILE_SIZE = 100_000;
 
 export const readFileTool: AITool = {
   name: 'read_file',
-  description:
-    'Read the contents of a file. Use start_line and end_line to read a specific range of lines.',
+  description: `Read the contents of a file. Prefer using start_line and end_line to read only the
+relevant portion of a file, rather than reading the entire file. If you know which lines you need
+(e.g. from a read_feature trace or search_code result), pass start_line/end_line to be efficient.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -284,8 +285,99 @@ export const writeDocumentTool: AITool = {
   },
 };
 
+export const readFeatureTool: AITool = {
+  name: 'read_feature',
+  description:
+    'List all features and submodules discovered for this project, or read the ' +
+    'entry point trace documentation for a specific submodule. Use "list" to see ' +
+    'what features exist, then "read" to load the trace for the submodule you need.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        description:
+          '"list" to list all features/submodules, "read" to load a submodule trace',
+        enum: ['list', 'read'],
+      },
+      featureId: {
+        type: 'string',
+        description: 'Feature ID (required for "read" action)',
+      },
+      subModuleId: {
+        type: 'string',
+        description: 'Submodule ID (required for "read" action)',
+      },
+    },
+    required: ['action'],
+  },
+  execute(input, context) {
+    const action = input.action as string;
+    const contextDir = '.aiprojectmanager';
+    const featuresPath = path.join(context.workspaceRoot, contextDir, 'features.json');
+
+    if (!fs.existsSync(featuresPath)) {
+      return Promise.resolve(
+        'No features discovered yet. Run "Discover Features" first.',
+      );
+    }
+
+    if (action === 'list') {
+      try {
+        const raw = JSON.parse(fs.readFileSync(featuresPath, 'utf-8')) as {
+          features?: { id: string; name: string; subModules: { id: string; name: string }[] }[];
+        };
+        const features = raw.features ?? [];
+        if (features.length === 0) {
+          return Promise.resolve('No features found.');
+        }
+
+        const lines: string[] = [];
+        for (const f of features) {
+          lines.push(`## ${f.name} (id: ${f.id})`);
+          for (const s of f.subModules) {
+            lines.push(`  - ${s.name} (id: ${s.id})`);
+          }
+        }
+        return Promise.resolve(lines.join('\n'));
+      } catch {
+        return Promise.resolve('Failed to read features list.');
+      }
+    }
+
+    if (action === 'read') {
+      const featureId = input.featureId as string | undefined;
+      const subModuleId = input.subModuleId as string | undefined;
+      if (!featureId || !subModuleId) {
+        return Promise.resolve(
+          'Both featureId and subModuleId are required for "read" action.',
+        );
+      }
+
+      const tracePath = path.join(
+        context.workspaceRoot,
+        contextDir,
+        'features',
+        featureId,
+        `${subModuleId}.md`,
+      );
+
+      if (!fs.existsSync(tracePath)) {
+        return Promise.resolve(
+          `No trace found for submodule "${subModuleId}" in feature "${featureId}".`,
+        );
+      }
+
+      return Promise.resolve(fs.readFileSync(tracePath, 'utf-8'));
+    }
+
+    return Promise.resolve('Invalid action. Use "list" or "read".');
+  },
+};
+
 export const fileExplorationTools: AITool[] = [
   readFileTool,
   listDirectoryTool,
   searchCodeTool,
+  readFeatureTool,
 ];

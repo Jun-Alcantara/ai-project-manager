@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   DragDropContext,
   Droppable,
@@ -56,6 +56,9 @@ export default function KanbanBoardPage() {
   const params = useParams<{ id: string; boardId: string }>();
   const projectId = params.id;
   const boardId = params.boardId;
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   const [board, setBoard] = useState<KanbanBoardDetail | null>(null);
   const [projectName, setProjectName] = useState<string>("");
@@ -77,6 +80,21 @@ export default function KanbanBoardPage() {
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
   const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
+
+  const openTaskWithUrl = useCallback(
+    (task: KanbanTask | null) => {
+      setOpenTask(task);
+      const params = new URLSearchParams(searchParams.toString());
+      if (task) {
+        params.set("taskId", task.id);
+      } else {
+        params.delete("taskId");
+      }
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [router, pathname, searchParams],
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -172,6 +190,25 @@ export default function KanbanBoardPage() {
       cancelled = true;
     };
   }, [projectId, boardId]);
+
+  // Auto-open task from URL param on initial load
+  const didOpenFromUrl = useRef(false);
+  useEffect(() => {
+    if (didOpenFromUrl.current) return;
+    const taskId = searchParams.get("taskId");
+    if (!taskId || !board) return;
+    for (const col of board.columns) {
+      const task = col.tasks.find((t) => t.id === taskId);
+      if (task) {
+        didOpenFromUrl.current = true;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setOpenTask(task);
+        loadComments(task.id);
+        return;
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board]);
 
   const revertOnError = useCallback(
     async (err: unknown) => {
@@ -375,7 +412,7 @@ export default function KanbanBoardPage() {
         description: taskDescription.trim() || undefined,
       });
       await loadBoard();
-      setOpenTask(null);
+      openTaskWithUrl(null);
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : "Failed to update task",
@@ -391,7 +428,7 @@ export default function KanbanBoardPage() {
     try {
       await api.projects.removeKanbanTask(projectId, boardId, openTask.id);
       await loadBoard();
-      setOpenTask(null);
+      openTaskWithUrl(null);
       setConfirmDeleteTask(false);
     } catch (err) {
       setGlobalError(
@@ -574,12 +611,12 @@ export default function KanbanBoardPage() {
                                           setTaskDescription(
                                             task.description ?? "",
                                           );
-                                          setIsEditingTask(false);
-                                          setConfirmDeleteTask(false);
-                                          setFormError(null);
-                                          setComments([]);
-                                          setOpenTask(task);
-                                          loadComments(task.id);
+                                           setIsEditingTask(false);
+                                           setConfirmDeleteTask(false);
+                                           setFormError(null);
+                                           setComments([]);
+                                            openTaskWithUrl(task);
+                                            loadComments(task.id);
                                         }}
                                       />
                                     </div>
@@ -762,7 +799,7 @@ export default function KanbanBoardPage() {
         isOpen={!!openTask}
         onOpenChange={(open) => {
           if (!open) {
-            setOpenTask(null);
+            openTaskWithUrl(null);
             setIsEditingTask(false);
             setConfirmDeleteTask(false);
             setFormError(null);
@@ -771,12 +808,12 @@ export default function KanbanBoardPage() {
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="!w-[80vw] !h-[80vh] !max-w-[80vw]">
-            <Modal.CloseTrigger />
+          <Modal.Dialog className="!w-[80vw] !h-[80vh] !max-w-[80vw] !p-0">
+            <Modal.CloseTrigger className="!top-3" />
             {isEditingTask ? (
               <>
-                <Modal.Header className="border-b border-border">
-                  <nav className="mb-1 flex items-center gap-1.5 text-xs text-muted">
+                <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
+                  <nav className="flex items-center gap-1.5 text-xs text-muted">
                     <span>{projectName || "Project"}</span>
                     <span className="text-[10px]">&rsaquo;</span>
                     <span>{board?.name ?? "Board"}</span>
@@ -785,9 +822,9 @@ export default function KanbanBoardPage() {
                   </nav>
                   <Modal.Heading>Edit task</Modal.Heading>
                 </Modal.Header>
-                <Modal.Body className="flex-1 overflow-hidden">
+                <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                    <div className="flex flex-col gap-4 overflow-y-auto md:col-span-7">
+                    <div className="flex flex-col gap-4 overflow-y-auto md:col-span-7 p-6">
                       <TextField
                         fullWidth
                         name="taskTitle"
@@ -819,7 +856,7 @@ export default function KanbanBoardPage() {
                         />
                       </TextField>
                     </div>
-                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6">
+                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <h3 className="mb-3 shrink-0 text-sm font-semibold text-foreground">
                         Comments
                       </h3>
@@ -839,7 +876,7 @@ export default function KanbanBoardPage() {
                     </div>
                   </div>
                 </Modal.Body>
-                <Modal.Footer>
+                <Modal.Footer className="px-6 pb-6 pt-4">
                   <Button
                     variant="secondary"
                     isDisabled={submitting}
@@ -863,8 +900,8 @@ export default function KanbanBoardPage() {
               </>
             ) : (
               <>
-                <Modal.Header className="border-b border-border">
-                  <nav className="mb-1 flex items-center gap-1.5 text-xs text-muted">
+                <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
+                  <nav className="flex items-center gap-1.5 text-xs text-muted">
                     <span>{projectName || "Project"}</span>
                     <span className="text-[10px]">&rsaquo;</span>
                     <span>{board?.name ?? "Board"}</span>
@@ -873,9 +910,9 @@ export default function KanbanBoardPage() {
                   </nav>
                   <Modal.Heading className="sr-only">{openTask?.title}</Modal.Heading>
                 </Modal.Header>
-                <Modal.Body className="flex-1 overflow-hidden">
+                <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                    <div className="overflow-y-auto md:col-span-7">
+                    <div className="overflow-y-auto md:col-span-7 p-6">
                       {openTask?.description ? (
                         <MarkdownContent content={openTask.description} />
                       ) : (
@@ -931,7 +968,7 @@ export default function KanbanBoardPage() {
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6">
+                    <div className="flex flex-col md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <h3 className="mb-3 shrink-0 text-sm font-semibold text-foreground">
                         Comments
                       </h3>

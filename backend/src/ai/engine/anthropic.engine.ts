@@ -87,7 +87,7 @@ export class AnthropicEngine implements AIEngine {
       { role: 'user', content: prompt },
     ];
 
-    const maxTurns = 50;
+    const maxTurns = 100;
     let turn = 0;
 
     while (turn < maxTurns) {

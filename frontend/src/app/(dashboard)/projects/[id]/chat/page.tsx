@@ -24,6 +24,7 @@ type ToolCall = {
   name: string;
   input: Record<string, unknown>;
   output: string;
+  status?: "running" | "success" | "error";
 };
 
 type Message = {
@@ -82,18 +83,10 @@ function getToolLabel(name: string, input: Record<string, unknown>): string {
 }
 
 function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
-  const isExplore = toolCall.name === "explore_codebase";
   const [expanded, setExpanded] = useState(false);
-  const [outputExpanded, setOutputExpanded] = useState(isExplore);
+  const [outputExpanded, setOutputExpanded] = useState(false);
   const label = getToolLabel(toolCall.name, toolCall.input);
   const hasOutput = toolCall.output.length > 0;
-  const outputRef = useRef<HTMLPreElement>(null);
-
-  useEffect(() => {
-    if (isExplore && outputExpanded && outputRef.current) {
-      outputRef.current.scrollTop = outputRef.current.scrollHeight;
-    }
-  }, [toolCall.output, isExplore, outputExpanded]);
 
   return (
     <div className="my-1 rounded-md border border-border bg-surface text-xs">
@@ -132,15 +125,10 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
               aria-hidden="true"
               className={`size-3 shrink-0 text-muted transition-transform ${outputExpanded ? "rotate-90" : ""}`}
             />
-            <span className="text-muted">
-              {toolCall.name === "explore_codebase"
-                ? "Streaming output..."
-                : "Tool output"}
-            </span>
+            <span className="text-muted">Tool output</span>
           </button>
           {outputExpanded && (
             <pre
-              ref={outputRef}
               className="max-h-80 overflow-y-auto border-t border-border px-2.5 py-1.5 text-[11px] text-muted whitespace-pre-wrap break-words font-mono"
             >
               {toolCall.output}
@@ -247,7 +235,7 @@ function extractCodeText(children: React.ReactNode): string {
 }
 
 function ToolCallsBubble({ toolCalls }: { toolCalls: ToolCall[] }) {
-  const isStreaming = toolCalls.length > 0 && toolCalls[toolCalls.length - 1].name === "explore_codebase";
+  const isStreaming = toolCalls.some((tc) => tc.status === "running");
 
   return (
     <div className="flex justify-start">
@@ -255,7 +243,7 @@ function ToolCallsBubble({ toolCalls }: { toolCalls: ToolCall[] }) {
         <div className="mb-1.5 flex items-center gap-1.5">
           <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 text-muted" />
           <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
-            {isStreaming ? "Exploring codebase..." : "Tool activity"}
+            {isStreaming ? "Running tools..." : "Tool activity"}
           </span>
           {isStreaming && (
             <span className="flex items-center gap-0.5 ml-0.5">
