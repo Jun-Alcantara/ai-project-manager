@@ -1,7 +1,7 @@
 .playwright-mcp
 /projects/
-backend/.env
-backend/node_modules
+./backend/.env
+./backend/node_modules
 backend/dist
-frontend/.env
-backend/node_modules
+./frontend/.env
+./backend/node_modules
