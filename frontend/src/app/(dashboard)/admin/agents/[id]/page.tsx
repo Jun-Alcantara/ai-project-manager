@@ -179,6 +179,10 @@ export default function AgentDetailPage() {
             <span className="text-foreground">
               {agent.isDebugLogging ? "On" : "Off"}
             </span>
+            <span className="text-muted">Model</span>
+            <span className="text-foreground">
+              {agent.model ?? "Default"}
+            </span>
           </div>
         </Card.Content>
       </Card>

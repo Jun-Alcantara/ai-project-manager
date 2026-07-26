@@ -777,7 +777,7 @@ export default function KanbanBoardPage() {
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="!w-[80vw] !h-[80vh] !max-w-[80vw] !p-0">
+          <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
               <nav className="flex items-center gap-1.5 text-xs text-muted">

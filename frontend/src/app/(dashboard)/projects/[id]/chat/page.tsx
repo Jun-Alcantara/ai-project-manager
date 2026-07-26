@@ -13,12 +13,14 @@ import {
   MagnifyingGlassIcon,
   DocumentTextIcon,
   FolderIcon,
-  ChevronRightIcon,
   ClipboardIcon,
   ChevronDownIcon,
   HashtagIcon,
+  ArrowsRightLeftIcon,
+  GlobeAltIcon,
 } from "@heroicons/react/24/outline";
 import { api, type ChatSession, type ChatMessage, type Agent } from "@/lib/api";
+import { uuid } from "@/lib/uuid";
 
 type ToolCall = {
   name: string;
@@ -61,9 +63,14 @@ function ToolIcon({ name }: { name: string }) {
     case "search_code":
       return <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
     case "read_file":
+    case "read_files":
       return <DocumentTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
     case "list_directory":
       return <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+    case "list_imports":
+      return <ArrowsRightLeftIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
+    case "web_fetch":
+      return <GlobeAltIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
     default:
       return <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted" />;
   }
@@ -75,6 +82,17 @@ function getToolLabel(name: string, input: Record<string, unknown>): string {
       return `pattern="${input.pattern}"${input.path ? ` in ${input.path}` : ""}${input.file_types ? ` (${input.file_types})` : ""}`;
     case "read_file":
       return `${input.path}`;
+    case "read_files": {
+      const files = input.files as Array<{ path: string }> | undefined;
+      if (Array.isArray(files) && files.length > 0) {
+        return `${files.length} files: ${files.map((f) => f.path).join(", ")}`;
+      }
+      return `${files?.length ?? 0} files`;
+    }
+    case "list_imports":
+      return `${input.path}`;
+    case "web_fetch":
+      return `${input.url}`;
     case "list_directory":
       return `${input.path || "/"}`;
     default:
@@ -82,59 +100,21 @@ function getToolLabel(name: string, input: Record<string, unknown>): string {
   }
 }
 
-function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
-  const [expanded, setExpanded] = useState(false);
-  const [outputExpanded, setOutputExpanded] = useState(false);
+function ToolCallLine({ toolCall }: { toolCall: ToolCall }) {
+  const isRunning = toolCall.status === "running";
   const label = getToolLabel(toolCall.name, toolCall.input);
-  const hasOutput = toolCall.output.length > 0;
 
   return (
-    <div className="my-1 rounded-md border border-border bg-surface text-xs">
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-secondary/50 transition-colors"
-      >
-        <ChevronRightIcon
-          aria-hidden="true"
-          className={`size-3 shrink-0 text-muted transition-transform ${expanded ? "rotate-90" : ""}`}
-        />
-        <ToolIcon name={toolCall.name} />
-        <code className="rounded bg-surface-secondary px-1 py-0.5 text-[11px] font-medium text-foreground">
-          {toolCall.name}
-        </code>
-        <span className="truncate text-muted">{label}</span>
-      </button>
-      {expanded && (
-        <div className="border-t border-border px-2.5 py-1.5 font-mono text-[11px] text-muted">
-          {Object.entries(toolCall.input).map(([key, value]) => (
-            <div key={key}>
-              <span className="text-foreground">{key}</span>
-              {" = "}
-              {JSON.stringify(value)}
-            </div>
-          ))}
-        </div>
-      )}
-      {hasOutput && (
-        <div className="border-t border-border">
-          <button
-            onClick={() => setOutputExpanded(!outputExpanded)}
-            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-secondary/50 transition-colors"
-          >
-            <ChevronRightIcon
-              aria-hidden="true"
-              className={`size-3 shrink-0 text-muted transition-transform ${outputExpanded ? "rotate-90" : ""}`}
-            />
-            <span className="text-muted">Tool output</span>
-          </button>
-          {outputExpanded && (
-            <pre
-              className="max-h-80 overflow-y-auto border-t border-border px-2.5 py-1.5 text-[11px] text-muted whitespace-pre-wrap break-words font-mono"
-            >
-              {toolCall.output}
-            </pre>
-          )}
-        </div>
+    <div className="flex items-center gap-2 py-1 text-xs text-muted">
+      <ToolIcon name={toolCall.name} />
+      <code className="text-[11px] font-medium">{toolCall.name}</code>
+      <span className="truncate">{label}</span>
+      {isRunning && (
+        <span className="flex items-center gap-0.5 ml-0.5">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.2s]" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.4s]" />
+        </span>
       )}
     </div>
   );
@@ -232,33 +212,6 @@ function extractCodeText(children: React.ReactNode): string {
       .map((c) => (typeof c === "string" ? c : ""))
       .join("");
   return "";
-}
-
-function ToolCallsBubble({ toolCalls }: { toolCalls: ToolCall[] }) {
-  const isStreaming = toolCalls.some((tc) => tc.status === "running");
-
-  return (
-    <div className="flex justify-start">
-      <div className="max-w-[85%] rounded-lg border border-dashed border-border bg-surface-secondary/50 px-4 py-2.5">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <MagnifyingGlassIcon aria-hidden="true" className="size-3.5 text-muted" />
-          <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
-            {isStreaming ? "Running tools..." : "Tool activity"}
-          </span>
-          {isStreaming && (
-            <span className="flex items-center gap-0.5 ml-0.5">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.2s]" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted [animation-delay:0.4s]" />
-            </span>
-          )}
-        </div>
-        {toolCalls.map((tc, i) => (
-          <ToolCallCard key={`${tc.name}-${i}`} toolCall={tc} />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function MessageBubble({ message, isSlack }: { message: Message; isSlack?: boolean }) {
@@ -434,7 +387,7 @@ export default function ProjectChatPage() {
     if (!sessionId) return;
 
     const userMsg: Message = {
-      id: crypto.randomUUID(),
+      id: uuid(),
       role: "user",
       content: trimmed,
     };
@@ -443,14 +396,54 @@ export default function ProjectChatPage() {
     setInput("");
     setIsSending(true);
 
+    let currentTextMsgId: string | null = null;
     let fullContent = "";
-    const toolCalls: ToolCall[] = [];
-    const assistantMsgId = crypto.randomUUID();
+    const createdMsgIds: string[] = [];
+    const toolMsgQueue: string[] = [];
+    let lastProgressToolName: string | null = null;
 
-    setMessages((prev) => [
-      ...prev,
-      { id: assistantMsgId, role: "assistant", content: "", toolCalls: [] },
-    ]);
+    const startTextSegment = () => {
+      const id = uuid();
+      currentTextMsgId = id;
+      fullContent = "";
+      createdMsgIds.push(id);
+      setMessages((prev) => [
+        ...prev,
+        { id, role: "assistant", content: "", toolCalls: [] },
+      ]);
+    };
+
+    const flushToolQueue = () => {
+      while (toolMsgQueue.length > 0) {
+        const doneId = toolMsgQueue.shift()!;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === doneId && m.toolCalls?.[0]?.status === "running"
+              ? { ...m, toolCalls: [{ ...m.toolCalls[0], status: "success" }] }
+              : m,
+          ),
+        );
+      }
+    };
+
+    const addErrorToLastMsg = (errorText: string) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          const lastId = createdMsgIds[createdMsgIds.length - 1];
+          if (m.id === lastId) {
+            return {
+              ...m,
+              content: m.content
+                ? m.content + "\n\n" + errorText
+                : errorText,
+            };
+          }
+          return m;
+        }),
+      );
+    };
+
+    startTextSegment();
 
     const url = api.projects.getChatStreamUrl(projectId, sessionId, trimmed);
     const eventSource = new EventSource(url);
@@ -459,30 +452,72 @@ export default function ProjectChatPage() {
       try {
         const data = JSON.parse(event.data);
         if (data.tool_call) {
-          toolCalls.push({
-            name: data.tool_call.name,
-            input: data.tool_call.input,
-            output: "",
-          });
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId
-                ? { ...m, toolCalls: [...toolCalls] }
-                : m,
-            ),
-          );
+          currentTextMsgId = null;
+          fullContent = "";
+
+          const toolMsgId = uuid();
+          createdMsgIds.push(toolMsgId);
+          toolMsgQueue.push(toolMsgId);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: toolMsgId,
+              role: "assistant",
+              content: "",
+              toolCalls: [
+                {
+                  name: data.tool_call.name,
+                  input: data.tool_call.input,
+                  output: "",
+                  status: "running" as const,
+                },
+              ],
+            },
+          ]);
         } else if (data.tool_progress) {
-          const last = toolCalls[toolCalls.length - 1];
-          if (last) {
-            last.output += data.tool_progress.content;
+          const { toolName, content } = data.tool_progress as {
+            toolName: string;
+            content: string;
+          };
+
+          if (
+            lastProgressToolName &&
+            lastProgressToolName !== toolName &&
+            toolMsgQueue.length > 0
+          ) {
+            const doneId = toolMsgQueue.shift()!;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === doneId &&
+                m.toolCalls?.[0]?.status === "running"
+                  ? {
+                      ...m,
+                      toolCalls: [{ ...m.toolCalls[0], status: "success" }],
+                    }
+                  : m,
+              ),
+            );
           }
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId
-                ? { ...m, toolCalls: [...toolCalls] }
-                : m,
-            ),
-          );
+          lastProgressToolName = toolName;
+
+          const current = toolMsgQueue[0];
+          if (current) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === current && m.toolCalls?.[0]
+                  ? {
+                      ...m,
+                      toolCalls: [
+                        {
+                          ...m.toolCalls[0],
+                          output: m.toolCalls[0].output + content,
+                        },
+                      ],
+                    }
+                  : m,
+              ),
+            );
+          }
         } else if (data.title) {
           setSessions((prev) =>
             prev.map((s) =>
@@ -490,10 +525,14 @@ export default function ProjectChatPage() {
             ),
           );
         } else if (data.content) {
+          if (!currentTextMsgId) {
+            flushToolQueue();
+            startTextSegment();
+          }
           fullContent += data.content;
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantMsgId
+              currentTextMsgId && m.id === currentTextMsgId
                 ? { ...m, content: fullContent }
                 : m,
             ),
@@ -506,6 +545,7 @@ export default function ProjectChatPage() {
 
     eventSource.addEventListener("done", () => {
       eventSource.close();
+      flushToolQueue();
       setIsSending(false);
 
       setSessions((prev) =>
@@ -519,29 +559,19 @@ export default function ProjectChatPage() {
 
     eventSource.addEventListener("error", (event) => {
       eventSource.close();
+      flushToolQueue();
       setIsSending(false);
       try {
         const data = JSON.parse((event as MessageEvent).data);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? { ...m, content: `Error: ${data.message || "Stream failed"}` }
-              : m,
-          ),
-        );
+        addErrorToLastMsg(`Error: ${data.message || "Stream failed"}`);
       } catch {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? { ...m, content: "Error: Failed to get response" }
-              : m,
-          ),
-        );
+        addErrorToLastMsg("Error: Failed to get response");
       }
     });
 
     eventSource.onerror = () => {
       eventSource.close();
+      flushToolQueue();
       setIsSending(false);
     };
   }, [input, isSending, activeSessionId, projectId]);
@@ -646,12 +676,14 @@ export default function ProjectChatPage() {
                   msg.toolCalls &&
                   msg.toolCalls.length > 0
                 ) {
-                  bubbles.push(
-                    <ToolCallsBubble
-                      key={`tools-${msg.id}`}
-                      toolCalls={msg.toolCalls}
-                    />,
-                  );
+                  for (const tc of msg.toolCalls) {
+                    bubbles.push(
+                      <ToolCallLine
+                        key={`tool-${msg.id}-${tc.name}`}
+                        toolCall={tc}
+                      />,
+                    );
+                  }
                 }
                 bubbles.push(<MessageBubble key={msg.id} message={msg} isSlack={isSlackSession} />);
               }
@@ -661,6 +693,7 @@ export default function ProjectChatPage() {
           {isSending &&
             messages.length > 0 &&
             messages[messages.length - 1]?.role === "assistant" &&
+            !messages[messages.length - 1]?.toolCalls?.length &&
             messages[messages.length - 1]?.content === "" && (
               <div className="flex justify-start">
                 <div className="rounded-lg bg-surface-secondary px-4 py-3">
@@ -685,35 +718,37 @@ export default function ProjectChatPage() {
               </span>
             </div>
           ) : (
-            <div className="flex items-end gap-2">
-            <TextField
-              value={input}
-              onChange={setInput}
-              className="flex-1"
-              isDisabled={isSending}
-            >
-              <TextArea
-                placeholder={
-                  activeSessionId
-                    ? "Type a message... (Enter to send, Ctrl+Enter for new line)"
-                    : "Create a new conversation to start chatting"
-                }
-                onKeyDown={handleKeyDown}
-                className="resize-none border border-border"
-                disabled={!activeSessionId}
-                rows={2}
-              />
-            </TextField>
-            <Button
-              variant="primary"
-              isIconOnly
-              onPress={handleSend}
-              isDisabled={!input.trim() || isSending || !activeSessionId}
-              aria-label="Send message"
-            >
-              <PaperAirplaneIcon aria-hidden="true" className="size-4" />
-            </Button>
-          </div>
+            <div className={`rounded-lg ${isSending ? "p-[2px] gradient-border-active" : ""}`}>
+              <div className={`flex items-end gap-2 ${isSending ? "rounded-[6px] bg-background" : ""}`}>
+                <TextField
+                  value={input}
+                  onChange={setInput}
+                  className="flex-1"
+                  isDisabled={isSending}
+                >
+                  <TextArea
+                    placeholder={
+                      activeSessionId
+                        ? "Type a message... (Enter to send, Ctrl+Enter for new line)"
+                        : "Create a new conversation to start chatting"
+                    }
+                    onKeyDown={handleKeyDown}
+                    className="resize-none border border-border"
+                    disabled={!activeSessionId || isSending}
+                    rows={2}
+                  />
+                </TextField>
+                <Button
+                  variant="primary"
+                  isIconOnly
+                  onPress={handleSend}
+                  isDisabled={!input.trim() || isSending || !activeSessionId}
+                  aria-label="Send message"
+                >
+                  <PaperAirplaneIcon aria-hidden="true" className="size-4" />
+                </Button>
+              </div>
+            </div>
           )}
           {agents.length > 0 && (
             <div className="relative mt-2">

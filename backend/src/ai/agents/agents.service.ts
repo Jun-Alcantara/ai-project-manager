@@ -62,7 +62,17 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
       "- If you need to see a file, read it — don't guess its contents.",
       '- You have up to 100 tool-calling turns. Use them efficiently.',
     ].join('\n'),
-    toolNames: ['read_file', 'list_directory', 'search_code', 'write_document', 'kanban_manage', 'read_feature'],
+    toolNames: [
+      'read_file',
+      'read_files',
+      'list_directory',
+      'search_code',
+      'write_document',
+      'kanban_manage',
+      'read_feature',
+      'list_imports',
+      'web_fetch',
+    ],
   },
   {
     id: 'business-analyst',
@@ -128,11 +138,14 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
     ].join('\n'),
     toolNames: [
       'read_file',
+      'read_files',
       'list_directory',
       'search_code',
       'write_document',
       'kanban_manage',
       'read_feature',
+      'list_imports',
+      'web_fetch',
     ],
   },
   {
@@ -218,11 +231,14 @@ const BUILT_IN_AGENTS: AgentSeedDefinition[] = [
     ].join('\n'),
     toolNames: [
       'read_file',
+      'read_files',
       'list_directory',
       'search_code',
       'kanban_manage',
       'slack_fetch_history',
       'read_feature',
+      'list_imports',
+      'web_fetch',
     ],
   },
 ];
@@ -366,7 +382,7 @@ export class AgentsService implements OnModuleInit {
     partial: Pick<
       Agent,
       'name' | 'description' | 'systemPromptTemplate' | 'toolNames'
-    >,
+    > & { model?: string | null },
     projectId?: string,
   ): Promise<Agent> {
     const id = crypto.randomUUID();
@@ -376,6 +392,7 @@ export class AgentsService implements OnModuleInit {
       description: partial.description,
       systemPromptTemplate: partial.systemPromptTemplate,
       toolNames: partial.toolNames,
+      model: partial.model ?? null,
       isBuiltIn: false,
       projectId: projectId ?? null,
     });
@@ -386,7 +403,7 @@ export class AgentsService implements OnModuleInit {
     id: string,
     partial: Partial<
       Pick<Agent, 'name' | 'description' | 'systemPromptTemplate' | 'toolNames'>
-    >,
+    > & { model?: string | null },
   ): Promise<Agent> {
     const agent = await this.agentRepo.findOneOrFail({ where: { id } });
     const updated = this.agentRepo.merge(agent, partial);

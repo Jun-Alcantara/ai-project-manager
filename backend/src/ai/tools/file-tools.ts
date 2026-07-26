@@ -6,6 +6,52 @@ import type { AITool } from './tool.interface';
 
 const MAX_FILE_SIZE = 100_000;
 
+function readOneFile(
+  workspaceRoot: string,
+  filePath: string,
+  startLine?: number,
+  endLine?: number,
+): string {
+  const safePath = resolveSafePath(workspaceRoot, filePath);
+
+  const stat = fs.statSync(safePath);
+  if (stat.isDirectory()) {
+    throw new Error(`"${filePath}" is a directory, not a file`);
+  }
+  if (stat.size > MAX_FILE_SIZE) {
+    throw new Error(
+      `File too large (${(stat.size / 1024).toFixed(0)}KB, max ${MAX_FILE_SIZE / 1024}KB)`,
+    );
+  }
+
+  const content = fs.readFileSync(safePath, 'utf-8');
+  const lines = content.split('\n');
+
+  if (startLine !== undefined || endLine !== undefined) {
+    const start = Math.max(1, startLine ?? 1);
+    const end = Math.min(lines.length, endLine ?? lines.length);
+
+    if (start > lines.length) {
+      throw new Error(
+        `start_line ${start} exceeds file length (${lines.length} lines)`,
+      );
+    }
+
+    const selected = lines.slice(start - 1, end);
+    const result = selected
+      .map((line, i) => `${String(start + i).padStart(4, ' ')}| ${line}`)
+      .join('\n');
+
+    return `File: ${filePath} (lines ${start}-${end} of ${lines.length})\n\n${result}`;
+  }
+
+  const numbered = lines
+    .map((line, i) => `${String(i + 1).padStart(4, ' ')}| ${line}`)
+    .join('\n');
+
+  return `File: ${filePath} (${lines.length} lines)\n\n${numbered}`;
+}
+
 export const readFileTool: AITool = {
   name: 'read_file',
   description: `Read the contents of a file. Prefer using start_line and end_line to read only the
@@ -34,44 +80,96 @@ relevant portion of a file, rather than reading the entire file. If you know whi
     const startLine = (input.start_line as number) ?? undefined;
     const endLine = (input.end_line as number) ?? undefined;
 
-    const safePath = resolveSafePath(context.workspaceRoot, filePath);
+    return readOneFile(context.workspaceRoot, filePath, startLine, endLine);
+  },
+};
 
-    const stat = fs.statSync(safePath);
-    if (stat.isDirectory()) {
-      throw new Error(`"${filePath}" is a directory, not a file`);
+export const readFilesTool: AITool = {
+  name: 'read_files',
+  description: `Read several files in a single call. Pass an array of file specs, each with a
+relative path and optional start_line/end_line. Use this instead of multiple individual read_file
+calls when you need to inspect several files at once — it reduces round-trips significantly.`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      files: {
+        type: 'array',
+        description:
+          'Array of file specs to read. Each spec must have a "path" (relative to workspace root) and optional "start_line" and "end_line" (1-based, inclusive).',
+        items: {
+          type: 'object',
+          properties: {
+            path: {
+              type: 'string',
+              description: 'Path to the file relative to the workspace root',
+            },
+            start_line: {
+              type: 'number',
+              description: 'First line to read (1-based, optional)',
+            },
+            end_line: {
+              type: 'number',
+              description: 'Last line to read (1-based, inclusive, optional)',
+            },
+          },
+          required: ['path'],
+        },
+      },
+    },
+    required: ['files'],
+  },
+  async execute(input, context) {
+    const files = input.files as Array<{
+      path: string;
+      start_line?: number;
+      end_line?: number;
+    }>;
+
+    if (!Array.isArray(files) || files.length === 0) {
+      return 'Error: "files" must be a non-empty array.';
     }
-    if (stat.size > MAX_FILE_SIZE) {
-      throw new Error(
-        `File too large (${(stat.size / 1024).toFixed(0)}KB, max ${MAX_FILE_SIZE / 1024}KB)`,
+
+    const MAX_FILES = 10;
+    const results: string[] = [];
+    const errors: string[] = [];
+
+    for (let i = 0; i < Math.min(files.length, MAX_FILES); i++) {
+      const spec = files[i];
+      if (!spec.path || typeof spec.path !== 'string') {
+        errors.push(`Entry ${i}: missing or invalid "path"`);
+        continue;
+      }
+      try {
+        results.push(
+          readOneFile(
+            context.workspaceRoot,
+            spec.path,
+            spec.start_line,
+            spec.end_line,
+          ),
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        errors.push(`${spec.path}: ${message}`);
+      }
+    }
+
+    if (files.length > MAX_FILES) {
+      results.push(
+        '',
+        `(Read only first ${MAX_FILES} of ${files.length} files)`,
       );
     }
 
-    const content = fs.readFileSync(safePath, 'utf-8');
-    const lines = content.split('\n');
-
-    if (startLine !== undefined || endLine !== undefined) {
-      const start = Math.max(1, startLine ?? 1);
-      const end = Math.min(lines.length, endLine ?? lines.length);
-
-      if (start > lines.length) {
-        throw new Error(
-          `start_line ${start} exceeds file length (${lines.length} lines)`,
-        );
-      }
-
-      const selected = lines.slice(start - 1, end);
-      const result = selected
-        .map((line, i) => `${String(start + i).padStart(4, ' ')}| ${line}`)
-        .join('\n');
-
-      return `File: ${filePath} (lines ${start}-${end} of ${lines.length})\n\n${result}`;
+    const parts: string[] = [];
+    if (results.length > 0) {
+      parts.push(results.join('\n\n'));
+    }
+    if (errors.length > 0) {
+      parts.push(`\n## Errors:\n${errors.map((e) => `- ${e}`).join('\n')}`);
     }
 
-    const numbered = lines
-      .map((line, i) => `${String(i + 1).padStart(4, ' ')}| ${line}`)
-      .join('\n');
-
-    return `File: ${filePath} (${lines.length} lines)\n\n${numbered}`;
+    return parts.join('\n') || 'No files could be read.';
   },
 };
 
@@ -109,6 +207,158 @@ export const listDirectoryTool: AITool = {
   },
 };
 
+const MAX_SEARCH_RESULTS = 50;
+const MAX_MATCHES_PER_FILE = 20;
+const BINARY_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.ico',
+  '.svg',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.eot',
+  '.otf',
+  '.mp4',
+  '.mp3',
+  '.webm',
+  '.zip',
+  '.gz',
+  '.tar',
+  '.pdf',
+  '.exe',
+  '.dll',
+  '.so',
+  '.o',
+  '.class',
+  '.pyc',
+]);
+const NODE_MODULES_SEGMENT = 'node_modules';
+const MAX_FALLBACK_FILE_SIZE_BYTES = 500_000;
+
+function buildExtFilter(
+  fileTypes: string | undefined,
+): ((name: string) => boolean) | null {
+  if (!fileTypes) return null;
+  const exts = new Set(
+    fileTypes.split(',').map((t) => {
+      const trimmed = t.trim();
+      return trimmed.startsWith('.') ? trimmed : `.${trimmed}`;
+    }),
+  );
+  return (name: string) => {
+    const ext = path.extname(name).toLowerCase();
+    return exts.has(ext);
+  };
+}
+
+function shouldSkipPath(entryPath: string): boolean {
+  const segments = entryPath.split(path.sep);
+  return segments.includes(NODE_MODULES_SEGMENT);
+}
+
+function searchFallback(
+  safePath: string,
+  pattern: string,
+  workspaceRoot: string,
+  extFilter: ((name: string) => boolean) | null,
+): string {
+  let regex: RegExp;
+  try {
+    regex = new RegExp(pattern, 'gi');
+  } catch {
+    regex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  }
+
+  const results: string[] = [];
+  const isSingleFile =
+    fs.existsSync(safePath) && fs.statSync(safePath).isFile();
+
+  const searchFiles = isSingleFile
+    ? [safePath]
+    : collectFiles(safePath, extFilter);
+
+  for (const filePath of searchFiles) {
+    if (results.length >= MAX_SEARCH_RESULTS) break;
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    if (stat.size > MAX_FALLBACK_FILE_SIZE_BYTES) continue;
+
+    const ext = path.extname(filePath).toLowerCase();
+    if (BINARY_EXTENSIONS.has(ext)) continue;
+
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      continue;
+    }
+
+    const lines = content.split('\n');
+    let fileMatchCount = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      if (fileMatchCount >= MAX_MATCHES_PER_FILE) break;
+
+      regex.lastIndex = 0;
+      if (regex.test(lines[i])) {
+        const relativePath = filePath
+          .replace(workspaceRoot, '')
+          .replace(/^[/\\]/, '');
+        results.push(`${relativePath}:${i + 1}: ${lines[i].trim()}`);
+        fileMatchCount++;
+      }
+    }
+  }
+
+  if (results.length === 0) {
+    return `No matches found for "${pattern}"`;
+  }
+
+  const header = `Search results for "${pattern}" (${results.length} matches) [Node.js fallback]:`;
+  return [header, ...results.slice(0, MAX_SEARCH_RESULTS)].join('\n');
+}
+
+function collectFiles(
+  dir: string,
+  extFilter: ((name: string) => boolean) | null,
+): string[] {
+  const files: string[] = [];
+  const stack = [dir];
+
+  while (stack.length > 0 && files.length < 500) {
+    const current = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (shouldSkipPath(fullPath)) continue;
+
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile()) {
+        if (extFilter && !extFilter(entry.name)) continue;
+        files.push(fullPath);
+      }
+    }
+  }
+
+  return files;
+}
+
 export const searchCodeTool: AITool = {
   name: 'search_code',
   description:
@@ -140,84 +390,95 @@ export const searchCodeTool: AITool = {
 
     const safePath = resolveSafePath(context.workspaceRoot, searchPath);
 
-    const args = ['--json', '--max-count=20', '--no-heading', '-n'];
-
-    if (fileTypes) {
-      const types = fileTypes.split(',').map((t) => t.trim());
-      for (const type of types) {
-        const ext = type.startsWith('.') ? type.slice(1) : type;
-        args.push('--type-add', `custom:*.${ext}`, '--type', 'custom');
-      }
-    }
-
-    args.push('--', pattern, safePath);
-
-    return new Promise<string>((resolve, reject) => {
-      const child = spawn('rg', args, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-
-      let stdout = '';
-      let stderr = '';
-
-      child.on('error', (err) => {
-        reject(new Error(`Search failed: ${err.message}`));
-      });
-
-      child.stdout?.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
-
-      child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-
-      child.on('close', (code) => {
-        if (code === 1) {
-          resolve(`No matches found for "${pattern}"`);
-          return;
-        }
-
-        if (code !== 0 && code !== null) {
-          resolve(`Search failed: ${stderr || `exit code ${code}`}`);
-          return;
-        }
-
-        if (!stdout.trim()) {
-          resolve(`No matches found for "${pattern}"`);
-          return;
-        }
-
-        const results: string[] = [];
-        const lines = stdout.trim().split('\n');
-
-        for (const line of lines) {
-          try {
-            const entry = JSON.parse(line);
-            if (entry.type === 'match') {
-              const file = entry.data.path.text
-                .replace(safePath, '')
-                .replace(/^\//, '');
-              const lineNum = entry.data.line_number;
-              const matchText = entry.data.lines.text.trim();
-              results.push(`${file}:${lineNum}: ${matchText}`);
-            }
-          } catch {
-            results.push(line);
-          }
-        }
-
-        if (results.length === 0) {
-          resolve(`No matches found for "${pattern}"`);
-          return;
-        }
-
-        const header = `Search results for "${pattern}" (${results.length} matches):`;
-        resolve([header, ...results.slice(0, 50)].join('\n'));
-      });
-    });
+    return runRgSearch(safePath, pattern, fileTypes, context.workspaceRoot);
   },
 };
+
+function runRgSearch(
+  safePath: string,
+  pattern: string,
+  fileTypes: string | undefined,
+  workspaceRoot: string,
+): Promise<string> {
+  const args = ['--json', '--max-count=20', '--no-heading', '-n'];
+
+  if (fileTypes) {
+    const types = fileTypes.split(',').map((t) => {
+      const trimmed = t.trim();
+      return trimmed.startsWith('.') ? trimmed.slice(1) : trimmed;
+    });
+    args.unshift('--type-add', `custom:*.{${types.join(',')}}`, '--type', 'custom');
+  }
+
+  args.push('--', pattern, safePath);
+
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn('rg', args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+
+    child.on('error', (err) => {
+      // rg not found — fall back to Node.js
+      const extFilter = buildExtFilter(fileTypes);
+      resolve(searchFallback(safePath, pattern, workspaceRoot, extFilter));
+    });
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('close', (code) => {
+      if (code === 1) {
+        resolve(`No matches found for "${pattern}"`);
+        return;
+      }
+
+      if (code !== 0 && code !== null) {
+        resolve(`Search failed: ${stderr || `exit code ${code}`}`);
+        return;
+      }
+
+      if (!stdout.trim()) {
+        resolve(`No matches found for "${pattern}"`);
+        return;
+      }
+
+      const results: string[] = [];
+      const lines = stdout.trim().split('\n');
+
+      for (const line of lines) {
+        try {
+          const entry = JSON.parse(line);
+          if (entry.type === 'match') {
+            const file = entry.data.path.text
+              .replace(safePath, '')
+              .replace(/^\//, '');
+            const lineNum = entry.data.line_number;
+            const matchText = entry.data.lines.text.trim();
+            results.push(`${file}:${lineNum}: ${matchText}`);
+          }
+        } catch {
+          results.push(line);
+        }
+      }
+
+      if (results.length === 0) {
+        resolve(`No matches found for "${pattern}"`);
+        return;
+      }
+
+      const header = `Search results for "${pattern}" (${results.length} matches):`;
+      resolve([header, ...results.slice(0, MAX_SEARCH_RESULTS)].join('\n'));
+    });
+  });
+}
 
 export const writeDocumentTool: AITool = {
   name: 'write_document',
@@ -314,7 +575,11 @@ export const readFeatureTool: AITool = {
   execute(input, context) {
     const action = input.action as string;
     const contextDir = '.aiprojectmanager';
-    const featuresPath = path.join(context.workspaceRoot, contextDir, 'features.json');
+    const featuresPath = path.join(
+      context.workspaceRoot,
+      contextDir,
+      'features.json',
+    );
 
     if (!fs.existsSync(featuresPath)) {
       return Promise.resolve(
@@ -325,7 +590,11 @@ export const readFeatureTool: AITool = {
     if (action === 'list') {
       try {
         const raw = JSON.parse(fs.readFileSync(featuresPath, 'utf-8')) as {
-          features?: { id: string; name: string; subModules: { id: string; name: string }[] }[];
+          features?: {
+            id: string;
+            name: string;
+            subModules: { id: string; name: string }[];
+          }[];
         };
         const features = raw.features ?? [];
         if (features.length === 0) {
@@ -377,6 +646,7 @@ export const readFeatureTool: AITool = {
 
 export const fileExplorationTools: AITool[] = [
   readFileTool,
+  readFilesTool,
   listDirectoryTool,
   searchCodeTool,
   readFeatureTool,

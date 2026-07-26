@@ -7,7 +7,7 @@ export function createKanbanManageTool(
 ): AITool {
   return {
     name: 'kanban_manage',
-      description: `Manage kanban boards for the current project. Call this tool FIRST to understand the board state before making changes.
+    description: `Manage kanban boards for the current project. Call this tool FIRST to understand the board state before making changes.
 
 Actions:
 - list_boards: get all boards (id, name, description)

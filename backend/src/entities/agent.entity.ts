@@ -36,6 +36,9 @@ export class Agent {
   isDebugLogging: boolean;
 
   @Column({ type: 'varchar', nullable: true })
+  model: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
   projectId: string | null;
 
   @ManyToOne(() => Project, {

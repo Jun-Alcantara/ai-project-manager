@@ -59,6 +59,12 @@ function createExploreCodebaseTool(deepseekApiKey: string): AITool {
       const prompt = input.prompt as string;
       const { workspaceRoot } = context;
       const apiKey = context.deepseekApiKey ?? deepseekApiKey;
+      const model =
+        context.deepseekModel && !context.deepseekModel.startsWith('deepseek/')
+          ? `deepseek/${context.deepseekModel}`
+          : (context.deepseekModel ??
+            process.env.EXPLORE_CODEBASE_MODEL ??
+            'deepseek/deepseek-v4-pro');
 
       logger.log(
         `explore_codebase invoked (workspaceRoot=${workspaceRoot}, hasApiKey=${Boolean(
@@ -92,8 +98,6 @@ function createExploreCodebaseTool(deepseekApiKey: string): AITool {
       const dataDir = fs.mkdtempSync(
         path.join(os.tmpdir(), 'opencode-explore-'),
       );
-
-      const model = 'deepseek/deepseek-v4-pro';
 
       // Per-invocation trace file so we can analyze WHY a run was slow:
       // exact prompt/argv/env, every opencode event with elapsed + inter-event

@@ -48,6 +48,11 @@ export class CreateAgentDto {
   @MaxLength(10000)
   systemPromptTemplate: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  model?: string;
+
   @IsNotEmpty()
   @IsArray()
   @IsString({ each: true })
@@ -74,6 +79,11 @@ export class UpdateAgentDto {
   @IsArray()
   @IsString({ each: true })
   toolNames?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  model?: string | null;
 }
 
 export class SaveFileDto {

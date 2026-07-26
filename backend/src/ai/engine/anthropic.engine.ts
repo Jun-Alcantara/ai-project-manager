@@ -159,6 +159,7 @@ export class AnthropicEngine implements AIEngine {
             workspaceRoot: this.workspaceRoot,
             projectId: this.projectId,
             deepseekApiKey: this.deepseekApiKey,
+            deepseekModel: this.model,
           });
 
           let result: string;

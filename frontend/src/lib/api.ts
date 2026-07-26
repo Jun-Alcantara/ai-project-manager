@@ -190,6 +190,7 @@ export interface Agent {
   toolNames: string[];
   systemPromptTemplate: string;
   isDebugLogging: boolean;
+  model: string | null;
 }
 
 export interface ChatMessage {

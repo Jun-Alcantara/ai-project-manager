@@ -108,6 +108,11 @@ function AgentCard({ agent }: { agent: Agent }) {
               Project
             </Chip>
           )}
+          {agent.model && (
+            <Chip size="sm" variant="secondary">
+              {agent.model}
+            </Chip>
+          )}
         </div>
       </Card.Header>
       <Card.Content className="flex flex-col gap-3">

@@ -12,6 +12,7 @@ import { ConfigurableAgent } from './agents/configurable-agent';
 import { AgentsService, type AgentMetadata } from './agents/agents.service';
 import {
   readFileTool,
+  readFilesTool,
   listDirectoryTool,
   searchCodeTool,
   writeDocumentTool,
@@ -20,6 +21,7 @@ import {
 import { createKanbanManageTool } from './tools/kanban-tools';
 import { createSlackFetchHistoryTool } from './tools/slack-tools';
 import { webFetchTool } from './tools/web-fetch.tool';
+import { listImportsTool } from './tools/list-imports.tool';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
 import { KanbanService } from '../kanban/kanban.service';
@@ -139,7 +141,7 @@ const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
       'the purpose of each DIRECTORY only.',
       '',
       'For a POLYREPO: go one level deep into the `backend/` directory as well — list',
-      'the backend\'s top-level directories (e.g. `backend/src/`, `backend/test/`)',
+      "the backend's top-level directories (e.g. `backend/src/`, `backend/test/`)",
       'alongside the workspace-root directories, at the same level of detail.',
       '',
       '## Top-Level Files',
@@ -149,6 +151,8 @@ const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
       '(e.g. `backend/package.json`, `backend/tsconfig.json`) at the same level of detail.',
       '',
       'STRICT RULES:',
+      '- Do NOT use write_document or any file-writing tool. Output the Markdown',
+      '  directly in your response.',
       '- Only the 3 sections above. No overview, no key observations, no preamble,',
       '  no closing remarks.',
       '- Do NOT describe or enumerate individual files nested inside directories — only',
@@ -208,6 +212,8 @@ const CONTEXT_DOCS: Record<string, ContextDocDefinition> = {
       'project has multiple (use a short sub-heading per app).',
       '',
       'STRICT RULES:',
+      '- Do NOT use write_document or any file-writing tool. Output the Markdown',
+      '  directly in your response.',
       '- Base every version and dependency on real files you read; cite the file in the',
       '  Source column where a column exists.',
       '- Keep it high-level and concise. No extra sections, no preamble, no closing',
@@ -268,6 +274,7 @@ export class AiService {
 
     const map = new Map<string, AITool>();
     map.set(readFileTool.name, readFileTool);
+    map.set(readFilesTool.name, readFilesTool);
     map.set(listDirectoryTool.name, listDirectoryTool);
     map.set(searchCodeTool.name, searchCodeTool);
     map.set(writeDocumentTool.name, writeDocumentTool);
@@ -287,6 +294,7 @@ export class AiService {
     );
     map.set(slackHistoryTool.name, slackHistoryTool);
     map.set(webFetchTool.name, webFetchTool);
+    map.set(listImportsTool.name, listImportsTool);
     this.agentsService.setToolMap(map);
     this.toolMapReady = true;
   }
@@ -295,6 +303,7 @@ export class AiService {
     projectId: string,
     agentId: string,
     toolNames: string[],
+    agentModel?: string | null,
   ): AIEngine {
     const key = `${projectId}:${agentId}`;
     const existing = this.engines.get(key);
@@ -307,7 +316,9 @@ export class AiService {
       'ANTHROPIC_BASE_URL',
       'https://api.deepseek.com/anthropic',
     );
-    const model = this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro');
+    const model =
+      agentModel ||
+      this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro');
     const workspaceRoot = this.resolveWorkspaceRoot(projectId);
 
     const engine = new AnthropicEngine({
@@ -352,6 +363,7 @@ export class AiService {
       projectId,
       agentId,
       agentEntity.toolNames,
+      agentEntity.model,
     );
 
     const agent = new ConfigurableAgent(engine, {
@@ -775,7 +787,7 @@ export class AiService {
     const agent = await this.getOrCreateAgent(
       projectId,
       project.name,
-      'project-assistant',
+      this.configService.get<string>('LEARN_AGENT_ID', 'project-assistant'),
     );
 
     const prompt = this.buildContextPrompt(def, project, workspaceRoot);
@@ -836,7 +848,7 @@ export class AiService {
     const agent = await this.getOrCreateAgent(
       projectId,
       project.name,
-      'project-assistant',
+      this.configService.get<string>('LEARN_AGENT_ID', 'project-assistant'),
     );
 
     let fullText = '';

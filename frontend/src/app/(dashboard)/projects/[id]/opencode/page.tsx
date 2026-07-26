@@ -13,6 +13,7 @@ import {
   ExclamationTriangleIcon,
 } from "@heroicons/react/24/outline";
 import { api } from "@/lib/api";
+import { uuid } from "@/lib/uuid";
 
 type RunEventKind = "meta" | "event" | "stderr" | "error" | "done";
 
@@ -272,12 +273,12 @@ export default function ProjectOpenCodePage() {
     if (!trimmed || isSending) return;
 
     const userTurn: Turn = {
-      id: crypto.randomUUID(),
+      id: uuid(),
       role: "user",
       content: trimmed,
       events: [],
     };
-    const assistantId = crypto.randomUUID();
+    const assistantId = uuid();
 
     setTurns((prev) => [
       ...prev,

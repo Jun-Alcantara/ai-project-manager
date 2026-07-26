@@ -60,3 +60,14 @@ body {
   opacity: 1;
   animation: gradient-border-spin 3s linear infinite;
 }
+
+.gradient-border-active {
+  background: conic-gradient(
+    from var(--gradient-angle),
+    var(--color-accent, #7c3aed),
+    var(--color-success, #10b981),
+    var(--color-warning, #f59e0b),
+    var(--color-accent, #7c3aed)
+  );
+  animation: gradient-border-spin 3s linear infinite;
+}
