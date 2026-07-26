@@ -743,6 +743,36 @@ export const api = {
         { method: "DELETE" },
       );
     },
+
+    // MCP
+    mcp: {
+      getTokens(projectId: string) {
+        return request<Array<{
+          id: string;
+          name: string;
+          tokenPrefix: string;
+          lastUsedAt: string | null;
+          createdAt: string;
+        }>>(`/api/projects/${projectId}/mcp/tokens`);
+      },
+      createToken(projectId: string, name: string) {
+        return request<{
+          id: string;
+          name: string;
+          token: string;
+          createdAt: string;
+        }>(`/api/projects/${projectId}/mcp/tokens`, {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+      },
+      revokeToken(projectId: string, tokenId: string) {
+        return request<void>(
+          `/api/projects/${projectId}/mcp/tokens/${tokenId}`,
+          { method: "DELETE" },
+        );
+      },
+    },
   },
 
   slack: {

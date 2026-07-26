@@ -15,6 +15,14 @@
       "type": "local",
       "command": ["npx", "-y", "@playwright/mcp"],
       "enabled": true
+    },
+    "ai-project-manager": {
+      "type": "remote",
+      "url": "http://localhost:3001/api/projects/818cafc9-2ee1-4000-9865-b93582bf7749/mcp/sse",
+      "headers": {
+        "Authorization": "Bearer ppt_a5f87a10f5cd9a314f9444a72c7feabd6164"
+      },
+      "enabled": true
     }
   }
 }

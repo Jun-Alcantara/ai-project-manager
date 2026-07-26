@@ -427,6 +427,7 @@ export class KanbanService {
     projectId: string,
     action: string,
     params: Record<string, unknown>,
+    userId?: string,
   ): Promise<string> {
     const sanitize = (v: unknown) => (v === '' ? undefined : v);
 
@@ -622,7 +623,7 @@ export class KanbanService {
         const comment = await this.commentRepo.save(
           this.commentRepo.create({
             taskId,
-            userId: null,
+            userId: userId ?? null,
             content: params.content as string,
           }),
         );

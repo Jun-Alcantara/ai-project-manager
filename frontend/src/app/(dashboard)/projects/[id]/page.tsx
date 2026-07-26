@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Card, Spinner } from "@heroui/react";
 import {
   ArrowLeftIcon,
+  CommandLineIcon,
   HashtagIcon,
   RectangleStackIcon,
   TrashIcon,
@@ -157,6 +158,22 @@ export default function ProjectDetailPage() {
                   </p>
                   <p className="text-xs text-muted">
                     Connect a Slack workspace to this project
+                  </p>
+                </div>
+              </Link>
+              <Link
+                href={`/projects/${project.id}/settings/mcp`}
+                className="flex items-center gap-3 rounded-lg border border-border bg-surface-secondary/50 p-4 transition-colors hover:bg-surface-secondary"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <CommandLineIcon className="size-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    MCP
+                  </p>
+                  <p className="text-xs text-muted">
+                    Connect local coding agents (Claude Code, OpenCode, Codex)
                   </p>
                 </div>
               </Link>
