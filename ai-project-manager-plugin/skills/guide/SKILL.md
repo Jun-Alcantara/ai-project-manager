@@ -1,5 +1,5 @@
 ---
-name: ai-project-manager
+name: guide
 description: Manage tasks and context in AI Project Manager. Use when the user asks about project tasks, kanban boards, or project management.
 disable-model-invocation: false
 ---
