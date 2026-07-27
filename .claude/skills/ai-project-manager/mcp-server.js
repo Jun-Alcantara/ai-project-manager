@@ -44,19 +44,22 @@ function writeConfig(projectId) {
 }
 
 // ── API client ────────────────────────────────────────────────────────────
-async function apiRequest(method, endpoint) {
+async function apiRequest(method, endpoint, body) {
   const url = `${API_URL}${endpoint}`;
   logStderr(`API ${method} ${url}`);
 
   try {
-    const res = await fetch(url, {
+    const options = {
       method,
       headers: {
         Authorization: `Bearer ${API_TOKEN}`,
         "Content-Type": "application/json",
       },
       signal: AbortSignal.timeout(10000),
-    });
+    };
+    if (body !== undefined) options.body = JSON.stringify(body);
+
+    const res = await fetch(url, options);
 
     if (res.status === 204) return null;
 
@@ -146,22 +149,54 @@ function getTools() {
         {
           name: "kanban",
           description: `Manage kanban boards for the linked project. Actions:
-- list_boards: get all boards (id, name, description)
-- get_board: get a single board with all columns and tasks (requires boardId)
 
-More actions (create, update, delete, move) will be available in future versions.`,
+Boards: list_boards, get_board, create_board (requires name), update_board (requires boardId), delete_board (requires boardId)
+Columns: create_column (requires boardId, name), update_column (requires boardId, columnId, name), delete_column (requires boardId, columnId)
+Tasks: create_task (requires boardId, columnId, title), update_task (requires boardId, taskId), move_task (requires boardId, taskId, columnId, position), delete_task (requires boardId, taskId), get_task (requires boardId, taskId)
+Comments: create_comment (requires boardId, taskId, content), list_comments (requires boardId, taskId), delete_comment (requires boardId, taskId, commentId)`,
           inputSchema: {
             type: "object",
             properties: {
               action: {
                 type: "string",
                 description: "The action to perform",
-                enum: ["list_boards", "get_board"],
+                enum: [
+                  "list_boards",
+                  "get_board",
+                  "create_board",
+                  "update_board",
+                  "delete_board",
+                  "create_column",
+                  "update_column",
+                  "delete_column",
+                  "create_task",
+                  "update_task",
+                  "move_task",
+                  "delete_task",
+                  "get_task",
+                  "create_comment",
+                  "list_comments",
+                  "delete_comment",
+                ],
               },
-              boardId: {
+              boardId: { type: "string", description: "Board ID" },
+              columnId: { type: "string", description: "Column ID" },
+              taskId: { type: "string", description: "Task ID" },
+              commentId: { type: "string", description: "Comment ID" },
+              name: {
                 type: "string",
-                description: "Board ID (required for get_board)",
+                description: "Name (for board or column)",
               },
+              title: { type: "string", description: "Task title" },
+              description: {
+                type: "string",
+                description: "Description in markdown",
+              },
+              content: {
+                type: "string",
+                description: "Comment content in markdown",
+              },
+              position: { type: "number", description: "Position for ordering" },
             },
             required: ["action"],
           },
@@ -238,35 +273,73 @@ async function handleToolCall(name, args) {
       if (!config?.projectId)
         return { error: "No project linked. Run setup_project first." };
 
-      const projectId = config.projectId;
+      const { projectId } = config;
+      const { action, boardId, columnId, taskId, commentId, name, title, description, content, position } = args;
+      const base = `/api/projects/${projectId}/kanban`;
 
-      switch (args.action) {
-        case "list_boards": {
-          const boards = await apiRequest(
-            "GET",
-            `/api/projects/${projectId}/kanban/boards`
-          );
-          return {
-            boards: (boards || []).map((b) => ({
-              id: b.id,
-              name: b.name,
-              description: b.description,
-            })),
-          };
-        }
-        case "get_board": {
-          if (!args.boardId)
-            return { error: "boardId is required for get_board" };
-          const board = await apiRequest(
-            "GET",
-            `/api/projects/${projectId}/kanban/boards/${args.boardId}`
-          );
-          return board;
-        }
+      switch (action) {
+        // Boards
+        case "list_boards":
+          return { boards: (await apiRequest("GET", `${base}/boards`) || []).map((b) => ({ id: b.id, name: b.name, description: b.description })) };
+        case "get_board":
+          if (!boardId) return { error: "boardId is required" };
+          return await apiRequest("GET", `${base}/boards/${boardId}`);
+        case "create_board":
+          if (!name) return { error: "name is required" };
+          return await apiRequest("POST", `${base}/boards`, { name, description });
+        case "update_board":
+          if (!boardId) return { error: "boardId is required" };
+          return await apiRequest("PATCH", `${base}/boards/${boardId}`, { name, description });
+        case "delete_board":
+          if (!boardId) return { error: "boardId is required" };
+          await apiRequest("DELETE", `${base}/boards/${boardId}`);
+          return { success: true, message: "Board deleted" };
+
+        // Columns
+        case "create_column":
+          if (!boardId || !name) return { error: "boardId and name are required" };
+          return await apiRequest("POST", `${base}/boards/${boardId}/columns`, { name, position });
+        case "update_column":
+          if (!boardId || !columnId) return { error: "boardId and columnId are required" };
+          return await apiRequest("PATCH", `${base}/boards/${boardId}/columns/${columnId}`, { name, position });
+        case "delete_column":
+          if (!boardId || !columnId) return { error: "boardId and columnId are required" };
+          await apiRequest("DELETE", `${base}/boards/${boardId}/columns/${columnId}`);
+          return { success: true, message: "Column deleted" };
+
+        // Tasks
+        case "create_task":
+          if (!boardId || !columnId || !title) return { error: "boardId, columnId, and title are required" };
+          return await apiRequest("POST", `${base}/boards/${boardId}/tasks`, { columnId, title, description, position });
+        case "update_task":
+          if (!boardId || !taskId) return { error: "boardId and taskId are required" };
+          return await apiRequest("PATCH", `${base}/boards/${boardId}/tasks/${taskId}`, { title, description });
+        case "move_task":
+          if (!boardId || !taskId || !columnId || position === undefined)
+            return { error: "boardId, taskId, columnId, and position are required" };
+          return await apiRequest("PATCH", `${base}/boards/${boardId}/tasks/${taskId}/move`, { columnId, position });
+        case "delete_task":
+          if (!boardId || !taskId) return { error: "boardId and taskId are required" };
+          await apiRequest("DELETE", `${base}/boards/${boardId}/tasks/${taskId}`);
+          return { success: true, message: "Task deleted" };
+        case "get_task":
+          if (!boardId || !taskId) return { error: "boardId and taskId are required" };
+          return await apiRequest("GET", `${base}/boards/${boardId}/tasks/${taskId}`);
+
+        // Comments
+        case "create_comment":
+          if (!boardId || !taskId || !content) return { error: "boardId, taskId, and content are required" };
+          return await apiRequest("POST", `${base}/boards/${boardId}/tasks/${taskId}/comments`, { content });
+        case "list_comments":
+          if (!boardId || !taskId) return { error: "boardId and taskId are required" };
+          return await apiRequest("GET", `${base}/boards/${boardId}/tasks/${taskId}/comments`);
+        case "delete_comment":
+          if (!boardId || !taskId || !commentId) return { error: "boardId, taskId, and commentId are required" };
+          await apiRequest("DELETE", `${base}/boards/${boardId}/tasks/${taskId}/comments/${commentId}`);
+          return { success: true, message: "Comment deleted" };
+
         default:
-          return {
-            error: `Unknown kanban action: ${args.action}. Supported: list_boards, get_board`,
-          };
+          return { error: `Unknown kanban action: ${action}. Supported: ${"list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment, list_comments, delete_comment"}` };
       }
     }
 

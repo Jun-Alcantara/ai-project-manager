@@ -42,7 +42,7 @@ Links this directory to a project in the web app. Requires the project UUID from
 Returns the project's name, description, and kanban board count.
 
 ### kanban (configured directories)
-Manage kanban boards — currently supports `list_boards` and `get_board`. Use the `kanban` skill for detailed guidance on kanban workflows.
+Full kanban board management — boards, columns, tasks, and comments. Use the `kanban` skill for detailed workflow guidance.
 
 ## Troubleshooting
 
