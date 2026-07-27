@@ -1,0 +1,10 @@
+{
+  "name": "junalcantara",
+  "owner": { "name": "junalcantara" },
+  "plugins": [
+    {
+      "name": "thedevelofurr",
+      "source": "./ai-project-manager-plugin"
+    }
+  ]
+}
