@@ -42,7 +42,7 @@ Links this directory to a project in the web app. Requires the project UUID from
 Returns the project's name, description, and kanban board count.
 
 ### kanban (configured directories)
-Manage kanban boards — currently supports `list_boards` and `get_board`. More actions coming.
+Manage kanban boards — currently supports `list_boards` and `get_board`. Use the `kanban` skill for detailed guidance on kanban workflows.
 
 ## Troubleshooting
 
@@ -68,12 +68,3 @@ Run `diagnostics` to see the current state. If the config file exists but tools 
 ```
 
 This file lives at the root of your project directory (next to `.git`). You can commit it to share the project link with your team.
-
-## Supported kanban actions
-
-| Action      | Description                          |
-| ----------- | ------------------------------------ |
-| `list_boards` | Get all boards (id, name, description) |
-| `get_board`   | Get a single board with columns and tasks |
-
-More actions (create, update, delete tasks, move tasks between columns) are planned for future versions.
