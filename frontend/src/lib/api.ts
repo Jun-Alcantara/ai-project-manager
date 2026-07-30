@@ -285,11 +285,30 @@ export interface KanbanTask {
   id: string;
   boardId: string;
   columnId: string;
+  parentTaskId: string | null;
   title: string;
+  /** Lossy markdown rendering — what the AI and MCP tools read. */
   description: string | null;
+  /**
+   * The editor's block document. Preferred over `description` when present;
+   * null when a markdown-only writer last touched the task.
+   */
+  descriptionJson: unknown[] | null;
+  assigneeUserId: string | null;
+  /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
+  dueDate: string | null;
+  /** Resolved from assigneeUserId by the server; null when unassigned. */
+  assignee: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+  } | null;
   position: number;
   createdAt: string;
   updatedAt: string;
+  /** Number of direct subtasks. Present on board and subtask listings. */
+  subtaskCount?: number;
 }
 
 export interface KanbanBoardDetail extends KanbanBoard {
@@ -309,6 +328,60 @@ export interface KanbanComment {
 export interface KanbanTaskDetail {
   task: KanbanTask;
   comments: KanbanComment[];
+  subtasks: KanbanTask[];
+  /** Parent chain, root-first, for the modal breadcrumb. */
+  ancestors: { id: string; title: string }[];
+}
+
+export type ProjectMemberRole = "owner" | "member";
+
+export interface ProjectMember {
+  id: string;
+  userId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: ProjectMemberRole;
+  joinedAt: string;
+}
+
+export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
+
+export interface ProjectInvite {
+  id: string;
+  token: string;
+  /** Full shareable link, built by the backend from FRONTEND_URL. */
+  url: string;
+  role: ProjectMemberRole;
+  note: string | null;
+  email: string | null;
+  maxUses: number | null;
+  useCount: number;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  status: ProjectInviteStatus;
+}
+
+export interface CreateInviteInput {
+  role?: ProjectMemberRole;
+  note?: string;
+  email?: string;
+  maxUses?: number;
+  expiresInDays?: number;
+}
+
+export interface PublicInvite {
+  token: string;
+  role: ProjectMemberRole;
+  email: string | null;
+  project: { id: string; name: string; avatarUrl: string | null };
+  invitedBy: { firstName: string; lastName: string } | null;
+  expiresAt: string | null;
+}
+
+export interface AcceptInviteResponse extends AuthResponse {
+  projectId: string;
 }
 
 export interface SlackWorkspace {
@@ -325,6 +398,16 @@ export interface SlackWorkspace {
 export const api = {
   getApiBase() {
     return API_BASE;
+  },
+
+  /** Stores an editor attachment and returns the URL to embed. */
+  uploadFile(file: File) {
+    const body = new FormData();
+    body.append("file", file);
+    return request<{ url: string; name: string }>("/api/uploads", {
+      method: "POST",
+      body,
+    });
   },
 
   auth: {
@@ -662,8 +745,10 @@ export const api = {
       boardId: string,
       data: {
         columnId: string;
+        parentTaskId?: string;
         title: string;
         description?: string;
+        descriptionJson?: unknown[];
         position?: number;
       },
     ) {
@@ -677,7 +762,15 @@ export const api = {
       projectId: string,
       boardId: string,
       taskId: string,
-      data: { title?: string; description?: string },
+      data: {
+        title?: string;
+        description?: string;
+        descriptionJson?: unknown[];
+        /** null unassigns. */
+        assigneeUserId?: string | null;
+        /** YYYY-MM-DD; null clears the deadline. */
+        dueDate?: string | null;
+      },
     ) {
       return request<KanbanTask>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
@@ -772,6 +865,67 @@ export const api = {
           { method: "DELETE" },
         );
       },
+    },
+
+    members: {
+      list(projectId: string) {
+        return request<ProjectMember[]>(`/api/projects/${projectId}/members`);
+      },
+      updateRole(projectId: string, userId: string, role: ProjectMemberRole) {
+        return request<ProjectMember>(
+          `/api/projects/${projectId}/members/${userId}`,
+          { method: "PATCH", body: JSON.stringify({ role }) },
+        );
+      },
+      remove(projectId: string, userId: string) {
+        return request<void>(`/api/projects/${projectId}/members/${userId}`, {
+          method: "DELETE",
+        });
+      },
+    },
+
+    invites: {
+      list(projectId: string) {
+        return request<ProjectInvite[]>(`/api/projects/${projectId}/invites`);
+      },
+      create(projectId: string, data: CreateInviteInput = {}) {
+        return request<ProjectInvite>(`/api/projects/${projectId}/invites`, {
+          method: "POST",
+          body: JSON.stringify(data),
+        });
+      },
+      revoke(projectId: string, inviteId: string) {
+        return request<void>(
+          `/api/projects/${projectId}/invites/${inviteId}`,
+          { method: "DELETE" },
+        );
+      },
+    },
+  },
+
+  invites: {
+    get(token: string) {
+      return request<PublicInvite>(`/api/invites/${token}`);
+    },
+    accept(
+      token: string,
+      data: {
+        firstName: string;
+        lastName: string;
+        email: string;
+        password: string;
+      },
+    ) {
+      return request<AcceptInviteResponse>(`/api/invites/${token}/accept`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+    join(token: string) {
+      return request<{ projectId: string; alreadyMember: boolean }>(
+        `/api/invites/${token}/join`,
+        { method: "POST" },
+      );
     },
   },
 

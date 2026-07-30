@@ -18,6 +18,8 @@ type AuthState = {
     email: string;
     password: string;
   }) => Promise<void>;
+  /** Adopt a session created outside login/register (e.g. accepting an invite). */
+  setSession: (token: string, user: User) => void;
   logout: () => void;
 };
 
@@ -86,6 +88,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const setSession = useCallback((token: string, nextUser: User) => {
+    saveAuth(token, nextUser);
+    setUser(nextUser);
+  }, []);
+
   const logout = useCallback(() => {
     clearAuth();
     setUser(null);
@@ -93,7 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, isLoading: false, login, register, logout }}
+      value={{ user, isLoading: false, login, register, setSession, logout }}
     >
       {children}
     </AuthContext.Provider>

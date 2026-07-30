@@ -52,7 +52,9 @@ export default function LoginPage() {
     setIsPending(true);
     try {
       await login(email, password);
-      router.push("/");
+      // `?next=` lets flows like invite links send the user back where they were.
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(next && next.startsWith("/") ? next : "/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {

@@ -11,7 +11,7 @@ import {
   CpuChipIcon,
   DocumentTextIcon,
   FolderIcon,
-  RectangleStackIcon,
+  UserGroupIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
 import { useAuth } from "@/contexts/auth-context";
@@ -56,7 +56,6 @@ function SignOutIcon({ className }: { className?: string }) {
 
 const defaultNavItems = [
   { href: "/", label: "Home", icon: HomeIcon },
-  { href: "/projects", label: "Projects", icon: RectangleStackIcon },
   { href: "/repositories", label: "Repositories", icon: FolderIcon },
   { href: "/admin/agents", label: "Agents", icon: CpuChipIcon },
 ];
@@ -72,9 +71,12 @@ export default function DashboardLayout({
 
   useEffect(() => {
     if (!user) {
-      router.push("/login");
+      // Keep the destination so deep links (e.g. /connect from the plugin)
+      // survive the login round-trip.
+      const next = pathname && pathname !== "/" ? `?next=${encodeURIComponent(pathname)}` : "";
+      router.push(`/login${next}`);
     }
-  }, [user, router]);
+  }, [user, router, pathname]);
 
   if (!user) return null;
 
@@ -95,6 +97,11 @@ export default function DashboardLayout({
           href: `/projects/${projectMatch[1]}/chat`,
           label: "Chat",
           icon: ChatBubbleLeftRightIcon,
+        },
+        {
+          href: `/projects/${projectMatch[1]}/settings/members`,
+          label: "Users",
+          icon: UserGroupIcon,
         },
         {
           href: `/projects/${projectMatch[1]}/settings/slack`,

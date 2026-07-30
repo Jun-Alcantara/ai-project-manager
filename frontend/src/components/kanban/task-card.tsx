@@ -1,15 +1,20 @@
 "use client";
 
-import { Bars3BottomLeftIcon } from "@heroicons/react/24/outline";
+import {
+  Bars3BottomLeftIcon,
+  Squares2X2Icon,
+} from "@heroicons/react/24/outline";
 
 export function KanbanTaskCard({
   title,
   hasDescription = false,
+  subtaskCount = 0,
   isDragging = false,
   onClick,
 }: {
   title: string;
   hasDescription?: boolean;
+  subtaskCount?: number;
   isDragging?: boolean;
   onClick?: () => void;
 }) {
@@ -25,11 +30,18 @@ export function KanbanTaskCard({
       <p className="text-sm font-medium leading-snug text-foreground">
         {title}
       </p>
-      {hasDescription && (
-        <Bars3BottomLeftIcon
-          aria-hidden="true"
-          className="mt-2 size-3.5 text-muted"
-        />
+      {(hasDescription || subtaskCount > 0) && (
+        <div className="mt-2 flex items-center gap-2 text-muted">
+          {hasDescription && (
+            <Bars3BottomLeftIcon aria-hidden="true" className="size-3.5" />
+          )}
+          {subtaskCount > 0 && (
+            <span className="flex items-center gap-1 text-[11px]">
+              <Squares2X2Icon aria-hidden="true" className="size-3.5" />
+              {subtaskCount}
+            </span>
+          )}
+        </div>
       )}
     </div>
   );

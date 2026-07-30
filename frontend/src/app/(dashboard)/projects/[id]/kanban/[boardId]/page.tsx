@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -21,6 +21,8 @@ import {
 } from "@heroui/react";
 import {
   ArrowLeftIcon,
+  Bars3BottomLeftIcon,
+  ChevronLeftIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
@@ -31,13 +33,16 @@ import {
   type KanbanBoardDetail,
   type KanbanColumn,
   type KanbanTask,
-  type KanbanComment,
+  type KanbanTaskDetail,
+  type ProjectMember,
 } from "@/lib/api";
 import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
+import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import { KanbanCommentInput } from "@/components/kanban/comment-input";
 import { BlockNoteDescription } from "@/components/kanban/blocknote-description";
+import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { useAuth } from "@/contexts/auth-context";
 
 const POSITION_STEP = 1024;
@@ -74,30 +79,29 @@ export default function KanbanBoardPage() {
   const [columnName, setColumnName] = useState("");
 
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
-  const [openTask, setOpenTask] = useState<KanbanTask | null>(null);
   const [taskTitle, setTaskTitle] = useState("");
-  const [taskDescription, setTaskDescription] = useState("");
 
-  const openTaskWithUrl = useCallback(
-    (task: KanbanTask | null) => {
-      setOpenTask(task);
-      const params = new URLSearchParams(searchParams.toString());
-      if (task) {
-        params.set("taskId", task.id);
-      } else {
-        params.delete("taskId");
-      }
-      const qs = params.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-    },
-    [router, pathname, searchParams],
+  // Detail modal: openTaskId drives it open, taskDetail carries the loaded
+  // content (task, comments, subtasks, ancestor chain for the breadcrumb).
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [taskDetail, setTaskDetail] = useState<KanbanTaskDetail | null>(null);
+  const [isTaskLoading, setIsTaskLoading] = useState(false);
+  const openTask = taskDetail?.task ?? null;
+  const comments = useMemo(
+    () => taskDetail?.comments ?? [],
+    [taskDetail?.comments],
   );
+  // Guards against an earlier fetch resolving after a faster later one.
+  const taskRequestRef = useRef(0);
+
+  // Assignable people. Loaded once for the board rather than per task modal.
+  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [isSavingAttribute, setIsSavingAttribute] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const { user } = useAuth();
-  const [comments, setComments] = useState<KanbanComment[]>([]);
   const commentsEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -105,34 +109,258 @@ export default function KanbanBoardPage() {
   }, [comments]);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
-  const loadComments = useCallback(
-    async (taskId: string) => {
+  const loadBoard = useCallback(async () => {
+    const data = await api.projects.getKanbanBoard(projectId, boardId);
+    setBoard(data);
+  }, [projectId, boardId]);
+
+  // Unsaved description edit, flushed when the modal closes or navigates away.
+  const pendingDescription = useRef<{
+    taskId: string;
+    markdown: string;
+    json: unknown[];
+  } | null>(null);
+
+  const flushDescription = useCallback(async () => {
+    const pending = pendingDescription.current;
+    pendingDescription.current = null;
+    if (!pending) return;
+    try {
+      await api.projects.updateKanbanTask(projectId, boardId, pending.taskId, {
+        // Sent even when empty: a description cleared in the editor has to
+        // clear on the server too, and the markdown must not drift from the
+        // block document it is derived from.
+        description: pending.markdown.trim(),
+        descriptionJson: pending.json,
+      });
+      await loadBoard();
+    } catch {
+      // description autosave stays non-blocking
+    }
+  }, [projectId, boardId, loadBoard]);
+
+  /** Saves one or more task attributes (assignee, deadline, …) immediately. */
+  const saveTaskFields = useCallback(
+    async (fields: { assigneeUserId?: string | null; dueDate?: string | null }) => {
+      const task = taskDetail?.task;
+      if (!task) return;
+      // Land any unsaved body edit first, so reloading the task below can't
+      // show a description older than what is on screen.
+      await flushDescription();
+      setIsSavingAttribute(true);
       try {
-        const data = await api.projects.listKanbanComments(
+        const updated = await api.projects.updateKanbanTask(
+          projectId,
+          boardId,
+          task.id,
+          fields,
+        );
+        setTaskDetail((current) =>
+          current && current.task.id === updated.id
+            ? { ...current, task: updated }
+            : current,
+        );
+        await loadBoard();
+      } catch (err) {
+        setGlobalError(
+          err instanceof Error ? err.message : "Failed to update the task",
+        );
+      } finally {
+        setIsSavingAttribute(false);
+      }
+    },
+    [taskDetail, projectId, boardId, loadBoard, flushDescription],
+  );
+
+  const setTaskIdInUrl = useCallback(
+    (taskId: string | null, mode: "push" | "replace") => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (taskId) {
+        params.set("taskId", taskId);
+      } else {
+        params.delete("taskId");
+      }
+      const qs = params.toString();
+      const href = qs ? `${pathname}?${qs}` : pathname;
+      if (mode === "push") {
+        router.push(href, { scroll: false });
+      } else {
+        router.replace(href, { scroll: false });
+      }
+    },
+    [router, pathname, searchParams],
+  );
+
+  /** State only — the URL drives this, so it must never write back to it. */
+  const loadTask = useCallback(
+    async (taskId: string) => {
+      const requestId = ++taskRequestRef.current;
+      setOpenTaskId(taskId);
+      setTaskDetail(null);
+      setIsTaskLoading(true);
+      setFormError(null);
+      try {
+        const detail = await api.projects.getKanbanTask(
           projectId,
           boardId,
           taskId,
         );
-        setComments(data);
-      } catch {
-        // silently fail
+        if (taskRequestRef.current === requestId) setTaskDetail(detail);
+      } catch (err) {
+        if (taskRequestRef.current === requestId) {
+          setGlobalError(
+            err instanceof Error ? err.message : "Failed to load task",
+          );
+          // Drops the unloadable id from the URL, which closes the modal
+          // through the sync effect below.
+          setTaskIdInUrl(null, "replace");
+        }
+      } finally {
+        if (taskRequestRef.current === requestId) setIsTaskLoading(false);
       }
     },
+    [projectId, boardId, setTaskIdInUrl],
+  );
+
+  // Pushed, not replaced: each task the user opens gets its own history entry,
+  // so Back walks from a subtask up to the parent it was opened from.
+  const openTaskById = useCallback(
+    (taskId: string) => {
+      void flushDescription();
+      setTaskIdInUrl(taskId, "push");
+    },
+    [flushDescription, setTaskIdInUrl],
+  );
+
+  // Replaced: closing shouldn't leave an entry that Back would reopen.
+  const closeTask = useCallback(() => {
+    void flushDescription();
+    setTaskIdInUrl(null, "replace");
+  }, [flushDescription, setTaskIdInUrl]);
+
+  // The URL is the single source of truth for which task is open, so Back and
+  // Forward move between tasks instead of only in and out of the board.
+  const urlTaskId = searchParams.get("taskId");
+  useEffect(() => {
+    if (urlTaskId === openTaskId) return;
+    if (urlTaskId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void loadTask(urlTaskId);
+    } else {
+      taskRequestRef.current += 1;
+      setOpenTaskId(null);
+      setTaskDetail(null);
+      setIsTaskLoading(false);
+      setFormError(null);
+    }
+  }, [urlTaskId, openTaskId, loadTask]);
+
+  const refreshTaskDetail = useCallback(
+    async (taskId: string) => {
+      const detail = await api.projects.getKanbanTask(
+        projectId,
+        boardId,
+        taskId,
+      );
+      setTaskDetail((prev) => (prev?.task.id === taskId ? detail : prev));
+    },
     [projectId, boardId],
+  );
+
+  const handleCreateSubtask = useCallback(
+    async (title: string) => {
+      if (!openTask) return;
+      try {
+        await api.projects.createKanbanTask(projectId, boardId, {
+          columnId: openTask.columnId,
+          parentTaskId: openTask.id,
+          title,
+        });
+        await Promise.all([refreshTaskDetail(openTask.id), loadBoard()]);
+      } catch (err) {
+        setGlobalError(
+          err instanceof Error ? err.message : "Failed to add subtask",
+        );
+      }
+    },
+    [projectId, boardId, openTask, refreshTaskDetail, loadBoard],
+  );
+
+  const handleDeleteSubtask = useCallback(
+    async (subtaskId: string) => {
+      if (!openTask) return;
+      try {
+        await api.projects.removeKanbanTask(projectId, boardId, subtaskId);
+        await Promise.all([refreshTaskDetail(openTask.id), loadBoard()]);
+      } catch (err) {
+        setGlobalError(
+          err instanceof Error ? err.message : "Failed to delete subtask",
+        );
+      }
+    },
+    [projectId, boardId, openTask, refreshTaskDetail, loadBoard],
+  );
+
+  const handleReorderSubtask = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      const parentId = openTask?.id;
+      const current = taskDetail?.subtasks;
+      if (!parentId || !current || fromIndex === toIndex) return;
+      const moved = current[fromIndex];
+      if (!moved) return;
+
+      const reordered = current.filter((_, i) => i !== fromIndex);
+      reordered.splice(toIndex, 0, moved);
+      const position = positionBetween(
+        reordered[toIndex - 1]?.position,
+        reordered[toIndex + 1]?.position,
+      );
+
+      // Painted before the round trip, or the row snaps back under the cursor.
+      setTaskDetail((prev) =>
+        prev?.task.id === parentId
+          ? {
+              ...prev,
+              subtasks: reordered.map((t) =>
+                t.id === moved.id ? { ...t, position } : t,
+              ),
+            }
+          : prev,
+      );
+
+      // The subtask keeps its column: only its rank among its siblings moves.
+      api.projects
+        .moveKanbanTask(projectId, boardId, moved.id, {
+          columnId: moved.columnId,
+          position,
+        })
+        .catch(async (err: unknown) => {
+          setGlobalError(
+            err instanceof Error ? err.message : "Failed to reorder subtask",
+          );
+          await refreshTaskDetail(parentId);
+        });
+    },
+    [projectId, boardId, openTask, taskDetail, refreshTaskDetail],
   );
 
   const handleAddComment = useCallback(
     async (content: string) => {
       if (!openTask) return;
+      const taskId = openTask.id;
       setIsSubmittingComment(true);
       try {
         const comment = await api.projects.createKanbanComment(
           projectId,
           boardId,
-          openTask.id,
+          taskId,
           { content },
         );
-        setComments((prev) => [...prev, comment]);
+        setTaskDetail((prev) =>
+          prev?.task.id === taskId
+            ? { ...prev, comments: [...prev.comments, comment] }
+            : prev,
+        );
       } finally {
         setIsSubmittingComment(false);
       }
@@ -143,14 +371,22 @@ export default function KanbanBoardPage() {
   const handleDeleteComment = useCallback(
     async (commentId: string) => {
       if (!openTask) return;
+      const taskId = openTask.id;
       try {
         await api.projects.removeKanbanComment(
           projectId,
           boardId,
-          openTask.id,
+          taskId,
           commentId,
         );
-        setComments((prev) => prev.filter((c) => c.id !== commentId));
+        setTaskDetail((prev) =>
+          prev?.task.id === taskId
+            ? {
+                ...prev,
+                comments: prev.comments.filter((c) => c.id !== commentId),
+              }
+            : prev,
+        );
       } catch {
         // silently fail
       }
@@ -158,23 +394,21 @@ export default function KanbanBoardPage() {
     [projectId, boardId, openTask],
   );
 
-  const loadBoard = useCallback(async () => {
-    const data = await api.projects.getKanbanBoard(projectId, boardId);
-    setBoard(data);
-  }, [projectId, boardId]);
-
   useEffect(() => {
     let cancelled = false;
 
     async function load() {
       try {
-        const [data, project] = await Promise.all([
+        const [data, project, projectMembers] = await Promise.all([
           api.projects.getKanbanBoard(projectId, boardId),
           api.projects.get(projectId).catch(() => null),
+          // Assignee options are a nice-to-have; don't fail the board over them.
+          api.projects.members.list(projectId).catch(() => []),
         ]);
         if (!cancelled) {
           setBoard(data);
           if (project) setProjectName(project.name);
+          setMembers(projectMembers);
         }
       } catch (err) {
         if (!cancelled) {
@@ -192,25 +426,6 @@ export default function KanbanBoardPage() {
       cancelled = true;
     };
   }, [projectId, boardId]);
-
-  // Auto-open task from URL param on initial load
-  const didOpenFromUrl = useRef(false);
-  useEffect(() => {
-    if (didOpenFromUrl.current) return;
-    const taskId = searchParams.get("taskId");
-    if (!taskId || !board) return;
-    for (const col of board.columns) {
-      const task = col.tasks.find((t) => t.id === taskId);
-      if (task) {
-        didOpenFromUrl.current = true;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setOpenTask(task);
-        loadComments(task.id);
-        return;
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board]);
 
   const revertOnError = useCallback(
     async (err: unknown) => {
@@ -384,13 +599,15 @@ export default function KanbanBoardPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      await api.projects.createKanbanTask(projectId, boardId, {
+      // Creation only captures a title; the body is written in the detail
+      // modal, which opens on the new task as soon as it exists.
+      const created = await api.projects.createKanbanTask(projectId, boardId, {
         columnId: taskColumn.id,
         title: taskTitle.trim(),
-        description: taskDescription.trim() || undefined,
       });
       await loadBoard();
       setTaskColumn(null);
+      openTaskById(created.id);
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : "Failed to create task",
@@ -420,6 +637,9 @@ export default function KanbanBoardPage() {
       </Alert>
     );
   }
+
+  const ancestors = taskDetail?.ancestors ?? [];
+  const parentTask = ancestors.length ? ancestors[ancestors.length - 1] : null;
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -533,7 +753,6 @@ export default function KanbanBoardPage() {
                                 className="justify-start gap-1.5 text-muted"
                                 onPress={() => {
                                   setTaskTitle("");
-                                  setTaskDescription("");
                                   setFormError(null);
                                   setTaskColumn(column);
                                 }}
@@ -566,16 +785,9 @@ export default function KanbanBoardPage() {
                                       <KanbanTaskCard
                                         title={task.title}
                                         hasDescription={!!task.description}
+                                        subtaskCount={task.subtaskCount ?? 0}
                                         isDragging={dragSnapshot.isDragging}
-                                        onClick={() => {
-                                          setTaskDescription(
-                                            task.description ?? "",
-                                          );
-                                           setFormError(null);
-                                           setComments([]);
-                                            openTaskWithUrl(task);
-                                            loadComments(task.id);
-                                        }}
+                                        onClick={() => openTaskById(task.id)}
                                       />
                                     </div>
                                   )}
@@ -699,7 +911,8 @@ export default function KanbanBoardPage() {
         }}
       >
         <Modal.Container placement="center">
-          <Modal.Dialog className="!w-[60vw] !max-w-[60vw] !p-0">
+          {/* A single title field — the body is written in the detail modal. */}
+          <Modal.Dialog className="!w-[32rem] !max-w-[90vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
               <nav className="flex items-center gap-1.5 text-xs text-muted">
@@ -730,13 +943,17 @@ export default function KanbanBoardPage() {
                     placeholder="What needs to be done?"
                     className="border border-border"
                     autoComplete="off"
+                    autoFocus
+                    onKeyDown={(event) => {
+                      // The only field in the form, so Enter should submit it.
+                      if (event.key === "Enter" && !submitting) {
+                        event.preventDefault();
+                        void handleCreateTask();
+                      }
+                    }}
                   />
                   {formError && <FieldError>{formError}</FieldError>}
                 </TextField>
-                <BlockNoteDescription
-                  initialMarkdown={null}
-                  onChange={setTaskDescription}
-                />
               </div>
             </Modal.Body>
             <Modal.Footer className="px-6 pb-6 pt-4">
@@ -756,64 +973,131 @@ export default function KanbanBoardPage() {
       </Modal.Backdrop>
 
       <Modal.Backdrop
-        isOpen={!!openTask}
+        isOpen={!!openTaskId}
         onOpenChange={(open) => {
-          if (!open) {
-            if (
-              openTask &&
-              taskDescription !== (openTask.description ?? "")
-            ) {
-              api.projects
-                .updateKanbanTask(projectId, boardId, openTask.id, {
-                  description: taskDescription.trim() || undefined,
-                })
-                .then(() => loadBoard())
-                .catch(() => {});
-            }
-            openTaskWithUrl(null);
-            setFormError(null);
-            setComments([]);
-          }
+          if (!open) closeTask();
         }}
       >
         <Modal.Container placement="center">
           <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-              <nav className="flex items-center gap-1.5 text-xs text-muted">
-                <span>{projectName || "Project"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span>{board?.name ?? "Board"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span className="text-foreground">{openTask?.title}</span>
-              </nav>
-            </Modal.Header>
-            <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
-              <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
-                  <BlockNoteDescription
-                    initialMarkdown={openTask?.description ?? null}
-                    onChange={setTaskDescription}
-                  />
-                </div>
-                <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
-                  <div className="min-h-0 flex-1 overflow-y-auto">
-                    <KanbanCommentList
-                      comments={comments}
-                      currentUserId={user?.id ?? ""}
-                      onDelete={handleDeleteComment}
-                    />
-                    <div ref={commentsEndRef} />
-                  </div>
-                  <div className="shrink-0 pt-4">
-                    <KanbanCommentInput
-                      onSubmit={handleAddComment}
-                      submitting={isSubmittingComment}
-                    />
-                  </div>
-                </div>
+              <div className="flex items-center gap-2">
+                {/* Sized to 1rem — the `text-xs` line-height beside it — so
+                    the caret can't grow the header. */}
+                {parentTask && (
+                  <button
+                    type="button"
+                    aria-label={`Back to parent task ${parentTask.title}`}
+                    title={`Back to ${parentTask.title}`}
+                    onClick={() => openTaskById(parentTask.id)}
+                    className="-ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-default hover:text-foreground"
+                  >
+                    <ChevronLeftIcon aria-hidden="true" className="size-3" />
+                  </button>
+                )}
+                <nav className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted">
+                  <span>{projectName || "Project"}</span>
+                  <span className="text-[10px]">&rsaquo;</span>
+                  <span>{board?.name ?? "Board"}</span>
+                  {ancestors.map((ancestor) => (
+                    <span
+                      key={ancestor.id}
+                      className="flex items-center gap-1.5"
+                    >
+                      <span className="text-[10px]">&rsaquo;</span>
+                      <button
+                        type="button"
+                        onClick={() => openTaskById(ancestor.id)}
+                        className="max-w-[16rem] truncate transition-colors hover:text-foreground hover:underline"
+                      >
+                        {ancestor.title}
+                      </button>
+                    </span>
+                  ))}
+                  <span className="text-[10px]">&rsaquo;</span>
+                  <span className="truncate text-foreground">
+                    {openTask?.title ?? "Loading…"}
+                  </span>
+                </nav>
               </div>
-            </Modal.Body>
+            </Modal.Header>
+            <div className="relative flex-1 min-h-0 overflow-hidden">
+              <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px h-full">
+                {isTaskLoading || !taskDetail ? (
+                  <div className="flex h-full items-center justify-center">
+                    <Spinner size="lg" />
+                  </div>
+                ) : (
+                  <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
+                    <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
+                      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                        <Bars3BottomLeftIcon
+                          aria-hidden="true"
+                          className="size-3.5"
+                        />
+                        Description
+                      </h3>
+                      <BlockNoteDescription
+                        key={taskDetail.task.id}
+                        initialMarkdown={taskDetail.task.description}
+                        initialJson={taskDetail.task.descriptionJson}
+                        onChange={(markdown, json) => {
+                          const task = taskDetail.task;
+                          // Markdown alone can't tell an edit apart: adding a
+                          // video or file leaves it byte-identical.
+                          const unchanged =
+                            markdown === (task.description ?? "") &&
+                            JSON.stringify(json) ===
+                              JSON.stringify(task.descriptionJson ?? null);
+                          pendingDescription.current = unchanged
+                            ? null
+                            : { taskId: task.id, markdown, json };
+                        }}
+                      />
+                      <TaskAttributes
+                        members={members}
+                        assigneeUserId={taskDetail.task.assigneeUserId}
+                        onAssigneeChange={(userId) =>
+                          saveTaskFields({ assigneeUserId: userId })
+                        }
+                        dueDate={taskDetail.task.dueDate}
+                        onDueDateChange={(dueDate) =>
+                          saveTaskFields({ dueDate })
+                        }
+                        isDisabled={isSavingAttribute}
+                      />
+                      {/* Nesting is one level deep, so subtasks have none. */}
+                      {!taskDetail.task.parentTaskId && (
+                        <KanbanSubtaskList
+                          subtasks={taskDetail.subtasks}
+                          onOpen={openTaskById}
+                          onCreate={handleCreateSubtask}
+                          onDelete={handleDeleteSubtask}
+                          onReorder={handleReorderSubtask}
+                        />
+                      )}
+                    </div>
+                    <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
+                      <div className="min-h-0 flex-1 overflow-y-auto">
+                        <KanbanCommentList
+                          comments={comments}
+                          currentUserId={user?.id ?? ""}
+                          onDelete={handleDeleteComment}
+                        />
+                        <div ref={commentsEndRef} />
+                      </div>
+                      <div className="shrink-0 pt-4">
+                        <KanbanCommentInput
+                          onSubmit={handleAddComment}
+                          submitting={isSubmittingComment}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Modal.Body>
+            </div>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
