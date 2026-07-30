@@ -6,10 +6,7 @@ export {
   ProjectRepository,
   type ProjectRepositoryRole,
 } from './project-repository.entity';
-export {
-  ProjectMember,
-  type ProjectMemberRole,
-} from './project-member.entity';
+export { ProjectMember, type ProjectMemberRole } from './project-member.entity';
 export { ProjectInvite } from './project-invite.entity';
 export { ChatSession } from './chat-session.entity';
 export { ChatMessage } from './chat-message.entity';
@@ -21,3 +18,5 @@ export { KanbanTask } from './kanban-task.entity';
 export { KanbanTaskComment } from './kanban-task-comment.entity';
 export { SlackWorkspace } from './slack-workspace.entity';
 export { ProjectApiToken } from './project-api-token.entity';
+export { UserApiToken } from './user-api-token.entity';
+export { WorkspaceLink } from './workspace-link.entity';

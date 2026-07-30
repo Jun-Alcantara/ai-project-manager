@@ -14,19 +14,20 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomBytes } from 'crypto';
-import * as bcrypt from 'bcrypt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { McpService } from './mcp.service';
+import { generateToken } from './token.service';
 import { CreateTokenDto } from './dto/create-token.dto';
 
 interface AuthenticatedRequest extends Request {
   user: { id: string; email: string };
   project?: { id: string; name: string; description: string | null };
   userId?: string;
+  tokenKind?: 'user' | 'project';
 }
 
 interface McpSession {
@@ -36,13 +37,6 @@ interface McpSession {
 }
 
 const sessions = new Map<string, McpSession>();
-
-function generateToken(): { raw: string; prefix: string; hash: Promise<string> } {
-  const raw = 'ppt_' + randomBytes(18).toString('hex');
-  const prefix = raw.slice(0, 14);
-  const hash = bcrypt.hash(raw, 10);
-  return { raw, prefix, hash };
-}
 
 @Controller('api/projects/:projectId/mcp')
 export class McpController {
@@ -60,7 +54,13 @@ export class McpController {
   ) {
     return this.tokenRepo.find({
       where: { projectId },
-      select: { id: true, name: true, tokenPrefix: true, lastUsedAt: true, createdAt: true },
+      select: {
+        id: true,
+        name: true,
+        tokenPrefix: true,
+        lastUsedAt: true,
+        createdAt: true,
+      },
       order: { createdAt: 'DESC' },
     });
   }
@@ -122,7 +122,11 @@ export class McpController {
 
     res.write(`event: endpoint\ndata: ${endpointUrl}\n\n`);
 
-    sessions.set(sessionId, { res, project: req.project as McpSession['project'], userId: req.userId! });
+    sessions.set(sessionId, {
+      res,
+      project: req.project as McpSession['project'],
+      userId: req.userId!,
+    });
 
     const keepalive = setInterval(() => {
       res.write(': keepalive\n\n');
@@ -138,7 +142,13 @@ export class McpController {
   async messages(
     @Param('projectId') projectId: string,
     @Query('sessionId') sessionId: string,
-    @Body() body: { jsonrpc: string; id?: number | string; method: string; params?: Record<string, unknown> },
+    @Body()
+    body: {
+      jsonrpc: string;
+      id?: number | string;
+      method: string;
+      params?: Record<string, unknown>;
+    },
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {

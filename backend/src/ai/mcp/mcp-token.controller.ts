@@ -2,64 +2,89 @@ import { Controller, Get, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as bcrypt from 'bcrypt';
-import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { Project } from '../../entities/project.entity';
+import { ProjectMember } from '../../entities/project-member.entity';
+import { User } from '../../entities/user.entity';
+import { TokenService } from './token.service';
 
 /**
- * Project-agnostic token introspection.
+ * Token introspection, independent of any project.
  *
- * The MCP endpoints are scoped to a project, so a token that belongs to a
- * *different* project fails there with a bare 401 — indistinguishable from an
- * expired or mistyped one. This resolves the token on its own so clients can
- * say which project it actually belongs to.
+ * For an account token this answers "who is this, and what can they reach?" —
+ * which is what lets a client offer projects by name. For a legacy
+ * project-scoped token it still reports the project the token is pinned to,
+ * since that pairing is otherwise indistinguishable from a bad token.
  */
 @Controller('api/mcp')
 export class McpTokenController {
   constructor(
-    @InjectRepository(ProjectApiToken)
-    private readonly tokenRepo: Repository<ProjectApiToken>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(ProjectMember)
+    private readonly memberRepo: Repository<ProjectMember>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    private readonly tokenService: TokenService,
   ) {}
 
   @Get('whoami')
   async whoami(@Req() req: Request) {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing or invalid Authorization header');
-    }
-
-    const rawToken = authHeader.slice(7);
-    if (!rawToken.startsWith('ppt_')) {
+    const raw = this.tokenService.extractBearer(req.headers.authorization);
+    if (!raw) {
       throw new UnauthorizedException(
-        'Invalid token format: expected a token starting with "ppt_"',
+        'Missing or invalid Authorization header',
       );
     }
 
-    const candidates = await this.tokenRepo.find({
-      where: { tokenPrefix: rawToken.slice(0, 14) },
-    });
+    const resolved = await this.tokenService.resolve(raw);
 
-    for (const token of candidates) {
-      if (await bcrypt.compare(rawToken, token.tokenHash)) {
-        const project = await this.projectRepo.findOne({
-          where: { id: token.projectId },
-        });
-        return {
-          valid: true,
-          projectId: token.projectId,
-          projectName: project?.name ?? null,
-          tokenId: token.id,
-          tokenName: token.name,
-          createdAt: token.createdAt,
-          lastUsedAt: token.lastUsedAt,
-        };
+    if ('reason' in resolved) {
+      switch (resolved.reason) {
+        case 'malformed':
+          throw new UnauthorizedException(
+            'Invalid token format: expected a token starting with "ppt_"',
+          );
+        case 'revoked':
+          throw new UnauthorizedException(
+            `This token was revoked on ${resolved.revokedAt.toISOString()}. Create a new one in the web app (Settings → MCP).`,
+          );
+        default:
+          throw new UnauthorizedException(
+            'Token not recognised: it does not match any active token. It may have been revoked, or only partially copied.',
+          );
       }
     }
 
-    throw new UnauthorizedException(
-      'Token not recognised: it does not match any active token. It may have been revoked, or only partially copied.',
-    );
+    const user = await this.userRepo.findOne({
+      where: { id: resolved.userId },
+    });
+    const memberships = await this.memberRepo.count({
+      where: { userId: resolved.userId },
+    });
+
+    const base = {
+      valid: true,
+      scope: resolved.kind,
+      userId: resolved.userId,
+      email: user?.email ?? null,
+      projectCount: memberships,
+      tokenId: resolved.tokenId,
+      tokenName: resolved.tokenName,
+      createdAt: resolved.createdAt,
+      lastUsedAt: resolved.lastUsedAt,
+    };
+
+    if (resolved.kind === 'user') return base;
+
+    const project = await this.projectRepo.findOne({
+      where: { id: resolved.projectId },
+    });
+    return {
+      ...base,
+      projectId: resolved.projectId,
+      projectName: project?.name ?? null,
+      deprecated:
+        'Project-scoped tokens are deprecated. An account token (Settings → MCP) reaches every project you belong to.',
+    };
   }
 }

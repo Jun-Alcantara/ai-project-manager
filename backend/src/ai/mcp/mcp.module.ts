@@ -3,20 +3,34 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../../auth/auth.module';
 import { KanbanModule } from '../../kanban/kanban.module';
 import { ProjectApiToken } from '../../entities/project-api-token.entity';
+import { UserApiToken } from '../../entities/user-api-token.entity';
+import { WorkspaceLink } from '../../entities/workspace-link.entity';
+import { ProjectMember } from '../../entities/project-member.entity';
 import { Project } from '../../entities/project.entity';
+import { User } from '../../entities/user.entity';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
 import { McpTokenController } from './mcp-token.controller';
+import { UserTokenController } from './user-token.controller';
 import { McpAuthGuard } from './mcp-auth.guard';
+import { TokenService } from './token.service';
+import { WorkspaceLinksService } from './workspace-links.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ProjectApiToken, Project]),
+    TypeOrmModule.forFeature([
+      ProjectApiToken,
+      UserApiToken,
+      WorkspaceLink,
+      ProjectMember,
+      Project,
+      User,
+    ]),
     AuthModule,
     KanbanModule,
   ],
-  controllers: [McpController, McpTokenController],
-  providers: [McpService, McpAuthGuard],
-  exports: [McpService],
+  controllers: [McpController, McpTokenController, UserTokenController],
+  providers: [McpService, McpAuthGuard, TokenService, WorkspaceLinksService],
+  exports: [McpService, TokenService, WorkspaceLinksService],
 })
 export class McpModule {}
