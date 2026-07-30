@@ -333,6 +333,27 @@ export interface KanbanTaskDetail {
   ancestors: { id: string; title: string }[];
 }
 
+export interface AccountToken {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+/** A working directory on someone's machine, bound to this project. */
+export interface WorkspaceLink {
+  id: string;
+  workspacePath: string;
+  gitRemote: string | null;
+  hostLabel: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  userId: string;
+  userEmail: string | null;
+  isMine: boolean;
+}
+
 export type ProjectMemberRole = "owner" | "member";
 
 export interface ProjectMember {
@@ -862,6 +883,42 @@ export const api = {
       revokeToken(projectId: string, tokenId: string) {
         return request<void>(
           `/api/projects/${projectId}/mcp/tokens/${tokenId}`,
+          { method: "DELETE" },
+        );
+      },
+
+      /**
+       * Account tokens reach every project you belong to, so they live outside
+       * any single project — unlike the project-scoped ones above, which are
+       * deprecated.
+       */
+      getAccountTokens() {
+        return request<AccountToken[]>("/api/mcp/tokens");
+      },
+      createAccountToken(name: string) {
+        return request<{
+          id: string;
+          name: string;
+          /** Returned exactly once, at creation. */
+          token: string;
+          createdAt: string;
+        }>("/api/mcp/tokens", {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+      },
+      revokeAccountToken(tokenId: string) {
+        return request<void>(`/api/mcp/tokens/${tokenId}`, { method: "DELETE" });
+      },
+
+      getWorkspaceLinks(projectId: string) {
+        return request<WorkspaceLink[]>(
+          `/api/projects/${projectId}/workspace-links`,
+        );
+      },
+      removeWorkspaceLink(projectId: string, linkId: string) {
+        return request<void>(
+          `/api/projects/${projectId}/workspace-links/${linkId}`,
           { method: "DELETE" },
         );
       },

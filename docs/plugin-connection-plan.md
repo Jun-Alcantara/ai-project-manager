@@ -1,5 +1,11 @@
 # Plugin connection: implementation plan
 
+> **Status (2026-07-30): Phase 1 is complete and on `main`.** Plugin 0.9.0 talks
+> to the account-scoped endpoint, projects are chosen by name, and the link
+> lives on the server. Phase 2 (OAuth) has not started. Notes below marked
+> *shipped* record what the implementation actually did where it diverged from
+> the original design.
+
 How a user goes from "installed the plugin" to "Claude is managing my board."
 
 Today that path is: create a project-scoped token → get it into plugin config →
@@ -118,8 +124,12 @@ project with N paths.
 
 ### 1.3 Tools
 
-The model already knows the working directory, so it passes it as an argument —
-no protocol feature needed.
+*Shipped differently:* the working directory is declared **once at connect
+time** (`GET /api/mcp/sse?workspace=&remote=&host=`) rather than passed as a
+tool argument on every call. The bridge knows `CLAUDE_PROJECT_DIR` and reads the
+git remote straight out of `.git/config`, so nothing depends on the model
+remembering a path — or being able to name one it never opened. The tools below
+therefore take no `workspace_path` argument.
 
 | Tool | Available | Returns |
 |---|---|---|
@@ -163,15 +173,22 @@ because non-interactive sessions still need it.
   see it stated.
 - `/connect` stops being load-bearing. Keep it as a fallback for a while.
 
-### 1.6 Verification
+### 1.6 Verification — all passed 2026-07-30
 
-- Existing project token still works (compatibility).
-- Account token + three projects → `list_projects` ranks the git-remote match first.
-- Link, then `kanban_manage` resolves without any local config file.
-- Renamed directory → `{linked: false}` with a hint, and the skill re-runs setup
-  rather than surfacing a failure.
-- Zero-project account → empty list with a create link, not an error.
-- Two links to one project → settings shows one project, two paths.
+Run end-to-end through the real bridge against a live backend:
+
+- Existing project token still works, and is capped at its own project.
+- Account token reaches a project it was never issued for; refused on a project
+  the user isn't a member of.
+- `list_projects` suggests via git remote, via directory name, and suggests
+  nothing when the name is ambiguous.
+- Link, then `kanban_manage` creates a board with no local config file involved.
+- A fresh bridge process in the same directory is still linked.
+- `tools/list_changed` reaches the client when a link lands or is removed.
+- Renamed/never-linked directory → `{linked: false}` with a hint, not an error.
+- Zero-project account → empty list plus a create-one hint.
+- Two checkouts of one repo → two directory rows, both linked to one project.
+- Revoked token reports when it was revoked; one user cannot revoke another's.
 
 ---
 

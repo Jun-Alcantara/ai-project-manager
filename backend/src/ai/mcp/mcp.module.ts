@@ -14,6 +14,7 @@ import { McpController } from './mcp.controller';
 import { McpAccountController } from './mcp-account.controller';
 import { McpTokenController } from './mcp-token.controller';
 import { UserTokenController } from './user-token.controller';
+import { WorkspaceLinksController } from './workspace-links.controller';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { TokenService } from './token.service';
 import { WorkspaceLinksService } from './workspace-links.service';
@@ -37,6 +38,7 @@ import { WorkspaceLinksService } from './workspace-links.service';
     McpAccountController,
     McpTokenController,
     UserTokenController,
+    WorkspaceLinksController,
   ],
   providers: [McpService, McpAuthGuard, TokenService, WorkspaceLinksService],
   exports: [McpService, TokenService, WorkspaceLinksService],

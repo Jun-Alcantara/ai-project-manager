@@ -1,23 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import {
-  Alert,
-  Button,
-  Card,
-  Input,
-  Spinner,
-} from "@heroui/react";
+import { Alert, Button, Card, Input, Spinner } from "@heroui/react";
 import {
   CheckCircleIcon,
   ClipboardIcon,
+  ComputerDesktopIcon,
   PlusIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import { api } from "@/lib/api";
+import { api, type AccountToken, type WorkspaceLink } from "@/lib/api";
 
-interface McpToken {
+interface ProjectToken {
   id: string;
   name: string;
   tokenPrefix: string;
@@ -27,11 +22,17 @@ interface McpToken {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
+function formatDate(value: string | null) {
+  return value ? new Date(value).toLocaleDateString() : null;
+}
+
 export default function ProjectMcpSettingsPage() {
   const params = useParams<{ id: string }>();
   const projectId = params.id;
 
-  const [tokens, setTokens] = useState<McpToken[]>([]);
+  const [accountTokens, setAccountTokens] = useState<AccountToken[]>([]);
+  const [projectTokens, setProjectTokens] = useState<ProjectToken[]>([]);
+  const [links, setLinks] = useState<WorkspaceLink[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newTokenName, setNewTokenName] = useState("");
@@ -39,34 +40,36 @@ export default function ProjectMcpSettingsPage() {
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    loadTokens();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function loadTokens() {
+  const load = useCallback(async () => {
     try {
-      const data = await api.projects.mcp.getTokens(projectId);
-      setTokens(data);
+      const [account, project, workspaces] = await Promise.all([
+        api.projects.mcp.getAccountTokens(),
+        api.projects.mcp.getTokens(projectId),
+        api.projects.mcp.getWorkspaceLinks(projectId),
+      ]);
+      setAccountTokens(account);
+      setProjectTokens(project);
+      setLinks(workspaces);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load tokens");
+      setError(err instanceof Error ? err.message : "Failed to load MCP settings");
     } finally {
       setIsLoading(false);
     }
-  }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   async function handleCreateToken() {
     if (!newTokenName.trim()) return;
     setIsCreating(true);
     setError(null);
     try {
-      const result = await api.projects.mcp.createToken(
-        projectId,
-        newTokenName.trim(),
-      );
+      const result = await api.projects.mcp.createAccountToken(newTokenName.trim());
       setCreatedToken(result.token);
       setNewTokenName("");
-      await loadTokens();
+      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create token");
     } finally {
@@ -74,12 +77,30 @@ export default function ProjectMcpSettingsPage() {
     }
   }
 
-  async function handleRevokeToken(tokenId: string) {
+  async function handleRevokeAccountToken(tokenId: string) {
     try {
-      await api.projects.mcp.revokeToken(projectId, tokenId);
-      setTokens((prev) => prev.filter((t) => t.id !== tokenId));
+      await api.projects.mcp.revokeAccountToken(tokenId);
+      setAccountTokens((prev) => prev.filter((t) => t.id !== tokenId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to revoke token");
+    }
+  }
+
+  async function handleRevokeProjectToken(tokenId: string) {
+    try {
+      await api.projects.mcp.revokeToken(projectId, tokenId);
+      setProjectTokens((prev) => prev.filter((t) => t.id !== tokenId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to revoke token");
+    }
+  }
+
+  async function handleRemoveLink(linkId: string) {
+    try {
+      await api.projects.mcp.removeWorkspaceLink(projectId, linkId);
+      setLinks((prev) => prev.filter((l) => l.id !== linkId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove directory");
     }
   }
 
@@ -90,24 +111,18 @@ export default function ProjectMcpSettingsPage() {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  function getConfigSnippet(token: string, agent: "claude" | "opencode" | "codex") {
-    const url = `${API_BASE}/api/projects/${projectId}/mcp/sse`;
+  /** For agents other than the plugin, which are configured by hand. */
+  function getConfigSnippet(token: string, agent: "opencode" | "codex") {
+    const url = `${API_BASE}/api/mcp/sse`;
     const header = { Authorization: `Bearer ${token}` };
 
-    switch (agent) {
-      case "claude":
-        return JSON.stringify(
-          { mcpServers: { "ai-project-manager": { type: "url", url, headers: header } } },
-          null, 2,
-        );
-      case "opencode":
-        return JSON.stringify(
+    return agent === "opencode"
+      ? JSON.stringify(
           { mcp: { "ai-project-manager": { type: "remote", url, headers: header, enabled: true } } },
-          null, 2,
-        );
-      case "codex":
-        return `mcp_servers:\n  ai-project-manager:\n    type: sse\n    url: ${url}\n    headers:\n      Authorization: Bearer ${token}`;
-    }
+          null,
+          2,
+        )
+      : `mcp_servers:\n  ai-project-manager:\n    type: sse\n    url: ${url}\n    headers:\n      Authorization: Bearer ${token}`;
   }
 
   if (isLoading) {
@@ -119,9 +134,9 @@ export default function ProjectMcpSettingsPage() {
   }
 
   return (
-    <div>
+    <div className="space-y-6">
       {error && (
-        <Alert status="danger" className="mb-6">
+        <Alert status="danger">
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Title>{error}</Alert.Title>
@@ -130,60 +145,60 @@ export default function ProjectMcpSettingsPage() {
       )}
 
       {createdToken && (
-        <Card className="mb-6 border-success bg-success-50 dark:bg-success-950">
+        <Card className="border-success bg-success-50 dark:bg-success-950">
           <Card.Header>
-            <Card.Title>Token Created</Card.Title>
+            <Card.Title>Token created</Card.Title>
           </Card.Header>
           <Card.Content className="space-y-4">
             <p className="text-sm text-muted">
-              Copy this token now — it won&apos;t be shown again.
+              Copy it now — it won&apos;t be shown again. Treat it like a
+              password: never paste it into a chat with an agent.
             </p>
             <div className="flex items-center gap-2">
               <code className="flex-1 rounded-lg border border-border bg-surface-secondary p-3 font-mono text-sm break-all">
                 {createdToken}
               </code>
-              <Button
-                variant="ghost"
-                size="sm"
-                onPress={handleCopy}
-              >
+              <Button variant="ghost" size="sm" onPress={handleCopy}>
                 <ClipboardIcon className="size-4" />
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
+
             <div>
               <p className="mb-2 text-sm font-medium text-foreground">
-                MCP Config Snippet
+                Claude Code plugin
               </p>
               <p className="mb-2 text-xs text-muted">
-                Paste this into your agent&apos;s MCP configuration:
+                In a terminal, run <code>/plugin</code> → AI Project Manager and
+                paste it. Where <code>/plugin</code> isn&apos;t available (the
+                desktop app), write it to a file instead:
               </p>
-              <div className="space-y-3">
-                <div>
-                  <p className="mb-1 text-xs font-medium text-foreground">Claude Code</p>
-                  <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
-                    {getConfigSnippet(createdToken, "claude")}
-                  </pre>
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-medium text-foreground">OpenCode</p>
-                  <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
-                    {getConfigSnippet(createdToken, "opencode")}
-                  </pre>
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-medium text-foreground">Codex (OpenAI)</p>
-                  <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
-                    {getConfigSnippet(createdToken, "codex")}
-                  </pre>
-                </div>
+              <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
+                {`mkdir -p ~/.ai-project-manager\nprintf %s '${createdToken}' > ~/.ai-project-manager/token\nchmod 600 ~/.ai-project-manager/token`}
+              </pre>
+              <p className="mt-2 text-xs text-muted">
+                Then run <code>/thedevelofurr:setup</code> in your project
+                directory and pick a project by name.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-sm font-medium text-foreground">Other agents</p>
+              <div>
+                <p className="mb-1 text-xs font-medium text-foreground">OpenCode</p>
+                <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
+                  {getConfigSnippet(createdToken, "opencode")}
+                </pre>
+              </div>
+              <div>
+                <p className="mb-1 text-xs font-medium text-foreground">Codex (OpenAI)</p>
+                <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3 font-mono text-[11px]">
+                  {getConfigSnippet(createdToken, "codex")}
+                </pre>
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onPress={() => setCreatedToken(null)}
-            >
+
+            <Button variant="ghost" size="sm" onPress={() => setCreatedToken(null)}>
               Dismiss
             </Button>
           </Card.Content>
@@ -192,29 +207,29 @@ export default function ProjectMcpSettingsPage() {
 
       <Card>
         <Card.Header>
-          <Card.Title>MCP Tokens</Card.Title>
+          <Card.Title>Account tokens</Card.Title>
         </Card.Header>
         <Card.Content>
-          {tokens.length === 0 ? (
+          <p className="mb-4 text-sm text-muted">
+            One token reaches every project you belong to — you pick the project
+            by name from your editor, with no ID to copy. Create one per machine
+            so you can revoke a single laptop without disturbing the others.
+          </p>
+
+          {accountTokens.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-sm text-muted">
-                No MCP tokens created for this project yet.
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                Generate a token to connect your local coding agents (Claude
-                Code, OpenCode, Codex) to this project via MCP.
-              </p>
+              <p className="text-sm text-muted">No account tokens yet.</p>
             </div>
           ) : (
             <div className="space-y-3">
-              {tokens.map((token) => (
+              {accountTokens.map((token) => (
                 <div
                   key={token.id}
                   className="flex items-center justify-between rounded-lg border border-border bg-surface-secondary/50 p-4"
                 >
                   <div className="flex items-center gap-3">
                     <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <span className="font-mono text-xs">
+                      <span className="font-mono text-[10px]">
                         {token.tokenPrefix}
                       </span>
                     </div>
@@ -225,13 +240,9 @@ export default function ProjectMcpSettingsPage() {
                       <p className="flex items-center gap-1 text-xs text-muted">
                         <CheckCircleIcon className="size-3 text-success" />
                         Active
-                        {token.lastUsedAt && (
-                          <>
-                            {" "}
-                            — last used{" "}
-                            {new Date(token.lastUsedAt).toLocaleDateString()}
-                          </>
-                        )}
+                        {token.lastUsedAt
+                          ? ` — last used ${formatDate(token.lastUsedAt)}`
+                          : " — never used"}
                       </p>
                     </div>
                   </div>
@@ -239,7 +250,7 @@ export default function ProjectMcpSettingsPage() {
                     variant="ghost"
                     className="text-muted hover:text-foreground"
                     size="sm"
-                    onPress={() => handleRevokeToken(token.id)}
+                    onPress={() => handleRevokeAccountToken(token.id)}
                   >
                     <TrashIcon className="size-4" />
                     Revoke
@@ -255,7 +266,7 @@ export default function ProjectMcpSettingsPage() {
                 Token name
               </label>
               <Input
-                placeholder="e.g. My Laptop"
+                placeholder="e.g. Work laptop"
                 value={newTokenName}
                 onChange={(e) => setNewTokenName(e.target.value)}
                 className="border border-border"
@@ -268,52 +279,123 @@ export default function ProjectMcpSettingsPage() {
               isDisabled={!newTokenName.trim()}
             >
               <PlusIcon className="size-4" />
-              Generate Token
+              Create token
             </Button>
-          </div>
-
-          <div className="mt-6 rounded-lg border border-border bg-surface p-4">
-            <h3 className="text-sm font-medium text-foreground">
-              How to connect
-            </h3>
-            <ul className="mt-2 list-inside list-disc space-y-1 text-xs text-muted">
-              <li>
-                Generate a token above — you&apos;ll see the raw token and a
-                config snippet once.
-              </li>
-              <li>
-                Paste the config snippet into your agent&apos;s MCP settings:
-              </li>
-            </ul>
-            <div className="mt-3 space-y-2">
-              <div className="rounded-lg border border-border bg-surface-secondary p-3">
-                <p className="mb-1 text-xs font-medium text-foreground">
-                  Claude Code
-                </p>
-                <code className="text-[11px] text-muted">
-                  ~/.claude.json → mcpServers
-                </code>
-              </div>
-              <div className="rounded-lg border border-border bg-surface-secondary p-3">
-                <p className="mb-1 text-xs font-medium text-foreground">
-                  OpenCode
-                </p>
-                <code className="text-[11px] text-muted">
-                  opencode.json → mcp
-                </code>
-              </div>
-              <div className="rounded-lg border border-border bg-surface-secondary p-3">
-                <p className="mb-1 text-xs font-medium text-foreground">
-                  Codex (OpenAI)
-                </p>
-                <code className="text-[11px] text-muted">
-                  ~/.codex/config.yaml → mcp_servers
-                </code>
-              </div>
-            </div>
           </div>
         </Card.Content>
       </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title>Connected directories</Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <p className="mb-4 text-sm text-muted">
+            Working directories linked to this project. The path is stored on the
+            server so the link survives restarts and new machines — the same
+            repository checked out twice appears twice, which is expected.
+            Removing an entry only unlinks it; nothing in the project changes.
+          </p>
+
+          {links.length === 0 ? (
+            <div className="py-8 text-center">
+              <p className="text-sm text-muted">
+                No directories are linked to this project yet.
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                Run <code>/thedevelofurr:setup</code> in a project directory to
+                link one.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {links.map((link) => (
+                <div
+                  key={link.id}
+                  className="flex items-center justify-between rounded-lg border border-border bg-surface-secondary/50 p-4"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <ComputerDesktopIcon className="size-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-sm text-foreground">
+                        {link.workspacePath}
+                      </p>
+                      <p className="truncate text-xs text-muted">
+                        {[
+                          link.hostLabel,
+                          link.gitRemote,
+                          link.isMine ? "you" : link.userEmail,
+                          link.lastSeenAt
+                            ? `last seen ${formatDate(link.lastSeenAt)}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    className="text-muted hover:text-foreground"
+                    size="sm"
+                    onPress={() => handleRemoveLink(link.id)}
+                  >
+                    <TrashIcon className="size-4" />
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card.Content>
+      </Card>
+
+      {projectTokens.length > 0 && (
+        <Card>
+          <Card.Header>
+            <Card.Title>Project tokens (deprecated)</Card.Title>
+          </Card.Header>
+          <Card.Content>
+            <p className="mb-4 text-sm text-muted">
+              These are pinned to this project only. They still work, but an
+              account token replaces them and avoids the &quot;valid token,
+              wrong project&quot; dead end. Create an account token above, then
+              revoke these.
+            </p>
+            <div className="space-y-3">
+              {projectTokens.map((token) => (
+                <div
+                  key={token.id}
+                  className="flex items-center justify-between rounded-lg border border-border bg-surface-secondary/50 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {token.name}
+                    </p>
+                    <p className="font-mono text-xs text-muted">
+                      {token.tokenPrefix}
+                      {token.lastUsedAt
+                        ? ` · last used ${formatDate(token.lastUsedAt)}`
+                        : " · never used"}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    className="text-muted hover:text-foreground"
+                    size="sm"
+                    onPress={() => handleRevokeProjectToken(token.id)}
+                  >
+                    <TrashIcon className="size-4" />
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Card.Content>
+        </Card>
+      )}
     </div>
   );
 }
