@@ -9,12 +9,15 @@ import { ProjectMember } from '../../entities/project-member.entity';
 import { Project } from '../../entities/project.entity';
 import { User } from '../../entities/user.entity';
 import { KanbanBoard } from '../../entities/kanban-board.entity';
+import { DeviceAuthorization } from '../../entities/device-authorization.entity';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
 import { McpAccountController } from './mcp-account.controller';
 import { McpTokenController } from './mcp-token.controller';
 import { UserTokenController } from './user-token.controller';
 import { WorkspaceLinksController } from './workspace-links.controller';
+import { DeviceAuthController } from './device-auth.controller';
+import { DeviceAuthService } from './device-auth.service';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { TokenService } from './token.service';
 import { WorkspaceLinksService } from './workspace-links.service';
@@ -29,6 +32,7 @@ import { WorkspaceLinksService } from './workspace-links.service';
       Project,
       User,
       KanbanBoard,
+      DeviceAuthorization,
     ]),
     AuthModule,
     KanbanModule,
@@ -39,8 +43,15 @@ import { WorkspaceLinksService } from './workspace-links.service';
     McpTokenController,
     UserTokenController,
     WorkspaceLinksController,
+    DeviceAuthController,
   ],
-  providers: [McpService, McpAuthGuard, TokenService, WorkspaceLinksService],
+  providers: [
+    McpService,
+    McpAuthGuard,
+    TokenService,
+    WorkspaceLinksService,
+    DeviceAuthService,
+  ],
   exports: [McpService, TokenService, WorkspaceLinksService],
 })
 export class McpModule {}

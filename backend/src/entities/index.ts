@@ -20,3 +20,7 @@ export { SlackWorkspace } from './slack-workspace.entity';
 export { ProjectApiToken } from './project-api-token.entity';
 export { UserApiToken } from './user-api-token.entity';
 export { WorkspaceLink } from './workspace-link.entity';
+export {
+  DeviceAuthorization,
+  type DeviceAuthorizationStatus,
+} from './device-authorization.entity';

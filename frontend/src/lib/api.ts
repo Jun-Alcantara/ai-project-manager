@@ -333,6 +333,17 @@ export interface KanbanTaskDetail {
   ancestors: { id: string; title: string }[];
 }
 
+/** A pending request from a CLI/editor to be granted an account token. */
+export interface DeviceAuthRequest {
+  userCode: string;
+  status: "pending" | "approved" | "denied" | "claimed";
+  hostLabel: string | null;
+  workspacePath: string | null;
+  clientLabel: string | null;
+  requestedAt: string;
+  expiresAt: string;
+}
+
 export interface AccountToken {
   id: string;
   name: string;
@@ -909,6 +920,25 @@ export const api = {
       },
       revokeAccountToken(tokenId: string) {
         return request<void>(`/api/mcp/tokens/${tokenId}`, { method: "DELETE" });
+      },
+
+      /**
+       * Browser approval: the CLI never sees a token the user has to copy.
+       * These act on a code the client generated, not on a project.
+       */
+      describeDeviceRequest(userCode: string) {
+        return request<DeviceAuthRequest>(`/api/mcp/device/${userCode}`);
+      },
+      approveDeviceRequest(userCode: string) {
+        return request<{ approved: true }>(
+          `/api/mcp/device/${userCode}/approve`,
+          { method: "POST" },
+        );
+      },
+      denyDeviceRequest(userCode: string) {
+        return request<{ denied: true }>(`/api/mcp/device/${userCode}/deny`, {
+          method: "POST",
+        });
       },
 
       getWorkspaceLinks(projectId: string) {
