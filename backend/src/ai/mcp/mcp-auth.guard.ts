@@ -62,6 +62,10 @@ export class McpAuthGuard implements CanActivate {
     request.userId = resolved.userId;
     request.tokenKind = resolved.kind;
     request.tokenId = resolved.tokenId;
+    // Only set for legacy project-scoped tokens; the account-scoped endpoint
+    // uses it as a ceiling on what the session may reach.
+    request.tokenProjectId =
+      resolved.kind === 'project' ? resolved.projectId : undefined;
 
     // Routes that aren't scoped to a project (token introspection, project
     // listing) are authenticated at this point.

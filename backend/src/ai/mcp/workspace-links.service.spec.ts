@@ -1,6 +1,8 @@
 import {
+  nameCandidates,
   normalizeGitRemote,
   normalizeWorkspacePath,
+  slug,
   workspaceBasename,
 } from './workspace-links.service';
 
@@ -49,6 +51,27 @@ describe('normalizeGitRemote', () => {
     expect(normalizeGitRemote(null)).toBeNull();
     expect(normalizeGitRemote(undefined)).toBeNull();
     expect(normalizeGitRemote('  ')).toBeNull();
+  });
+});
+
+describe('nameCandidates', () => {
+  it('offers parent+child before the bare directory name', () => {
+    expect(nameCandidates('/Users/jun/parlon/api')).toEqual(['parlonapi', 'api']);
+    expect(nameCandidates('github.com/parlon/api')).toEqual(['parlonapi', 'api']);
+  });
+
+  it('matches a project name once punctuation is ignored', () => {
+    const [best] = nameCandidates('/Users/jun/parlon/api');
+    for (const projectName of ['Parlon API', 'parlon-api', 'parlon_api', 'ParlonAPI']) {
+      expect(slug(projectName)).toBe(best);
+    }
+    expect(slug('Parlon Web')).not.toBe(best);
+  });
+
+  it('handles a single segment and empty input', () => {
+    expect(nameCandidates('/api')).toEqual(['api']);
+    expect(nameCandidates(null)).toEqual([]);
+    expect(nameCandidates('')).toEqual([]);
   });
 });
 

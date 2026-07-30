@@ -8,8 +8,10 @@ import { WorkspaceLink } from '../../entities/workspace-link.entity';
 import { ProjectMember } from '../../entities/project-member.entity';
 import { Project } from '../../entities/project.entity';
 import { User } from '../../entities/user.entity';
+import { KanbanBoard } from '../../entities/kanban-board.entity';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
+import { McpAccountController } from './mcp-account.controller';
 import { McpTokenController } from './mcp-token.controller';
 import { UserTokenController } from './user-token.controller';
 import { McpAuthGuard } from './mcp-auth.guard';
@@ -25,11 +27,17 @@ import { WorkspaceLinksService } from './workspace-links.service';
       ProjectMember,
       Project,
       User,
+      KanbanBoard,
     ]),
     AuthModule,
     KanbanModule,
   ],
-  controllers: [McpController, McpTokenController, UserTokenController],
+  controllers: [
+    McpController,
+    McpAccountController,
+    McpTokenController,
+    UserTokenController,
+  ],
   providers: [McpService, McpAuthGuard, TokenService, WorkspaceLinksService],
   exports: [McpService, TokenService, WorkspaceLinksService],
 })

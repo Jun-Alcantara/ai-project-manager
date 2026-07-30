@@ -8,6 +8,46 @@ import { Repository } from 'typeorm';
 import { WorkspaceLink } from '../../entities/workspace-link.entity';
 import { ProjectMember } from '../../entities/project-member.entity';
 import { Project } from '../../entities/project.entity';
+import { KanbanBoard } from '../../entities/kanban-board.entity';
+
+export interface ProjectChoice {
+  id: string;
+  name: string;
+  description: string | null;
+  boardCount: number;
+  updatedAt: Date;
+  /** True for the single best match, if there is one worth defaulting to. */
+  suggested: boolean;
+  /** Why it was suggested, so the client can say so instead of guessing. */
+  suggestedReason?: 'git-remote' | 'directory-name' | 'only-project';
+}
+
+/**
+ * Compares a directory name to a project name loosely enough that "Parlon API"
+ * matches `parlon-api`, `parlon_api`, and `parlonapi`, but not `parlon-web`.
+ */
+export function slug(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Slugs from a path or remote worth comparing against a project name, most
+ * specific first: `github.com/parlon/api` and `~/parlon/api` both yield
+ * `parlonapi` then `api`, so "Parlon API" is found while a bare `api` — which
+ * rarely names a project on its own — is only a fallback.
+ */
+export function nameCandidates(source: string | null | undefined): string[] {
+  if (!source) return [];
+  const segments = source.split(/[\\/]/).filter(Boolean);
+  if (segments.length === 0) return [];
+
+  const last = segments[segments.length - 1];
+  const candidates = [last];
+  if (segments.length > 1) {
+    candidates.unshift(`${segments[segments.length - 2]}${last}`);
+  }
+  return candidates.map(slug).filter(Boolean);
+}
 
 /**
  * Trailing separators are the only difference we refuse to treat as
@@ -62,7 +102,120 @@ export class WorkspaceLinksService {
     private readonly memberRepo: Repository<ProjectMember>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(KanbanBoard)
+    private readonly boardRepo: Repository<KanbanBoard>,
   ) {}
+
+  /**
+   * The projects this user can pick from, most recently updated first, with one
+   * marked as suggested when the workspace clearly points at it.
+   *
+   * Suggesting the right project turns setup from a choice into a confirmation.
+   * Getting it wrong is worse than not guessing, so the git remote — which is
+   * unambiguous — outranks the directory name, and an ambiguous name suggests
+   * nothing at all.
+   */
+  async listProjectsFor(
+    userId: string,
+    hints: { workspacePath?: string | null; gitRemote?: string | null } = {},
+  ): Promise<ProjectChoice[]> {
+    const projects = await this.projectRepo
+      .createQueryBuilder('project')
+      .innerJoin(
+        ProjectMember,
+        'member',
+        'member."projectId" = project.id AND member."userId" = :userId',
+        { userId },
+      )
+      .orderBy('project.updatedAt', 'DESC')
+      .getMany();
+
+    if (projects.length === 0) return [];
+
+    const boardCounts = await this.countBoards(projects.map((p) => p.id));
+
+    const choices: ProjectChoice[] = projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      description: project.description ?? null,
+      boardCount: boardCounts.get(project.id) ?? 0,
+      updatedAt: project.updatedAt,
+      suggested: false,
+    }));
+
+    const suggestion = await this.pickSuggestion(userId, choices, hints);
+    if (suggestion) {
+      suggestion.choice.suggested = true;
+      suggestion.choice.suggestedReason = suggestion.reason;
+    }
+
+    return choices;
+  }
+
+  private async pickSuggestion(
+    userId: string,
+    choices: ProjectChoice[],
+    hints: { workspacePath?: string | null; gitRemote?: string | null },
+  ): Promise<{ choice: ProjectChoice; reason: ProjectChoice['suggestedReason'] } | null> {
+    const remote = normalizeGitRemote(hints.gitRemote);
+
+    // 1. Another workspace with the same remote is already linked. This is the
+    //    only signal that is evidence rather than inference.
+    if (remote) {
+      const sameRemote = await this.linkRepo.find({
+        where: { userId, gitRemote: remote },
+      });
+      const match = choices.find((c) => sameRemote.some((l) => l.projectId === c.id));
+      if (match) return { choice: match, reason: 'git-remote' };
+    }
+
+    // 2. A name match. `github.com/parlon/api` and `~/parlon/api` should both
+    //    find "Parlon API", so try the last segment and the last two joined —
+    //    a bare `api` rarely names a project, `parlon/api` usually does.
+    const remoteMatch = this.matchByName(choices, nameCandidates(remote));
+    if (remoteMatch) return { choice: remoteMatch, reason: 'git-remote' };
+
+    const pathMatch = this.matchByName(
+      choices,
+      nameCandidates(
+        hints.workspacePath ? normalizeWorkspacePath(hints.workspacePath) : null,
+      ),
+    );
+    if (pathMatch) return { choice: pathMatch, reason: 'directory-name' };
+
+    // 3. There's only one project, so there's nothing to get wrong.
+    if (choices.length === 1) return { choice: choices[0], reason: 'only-project' };
+
+    return null;
+  }
+
+  /**
+   * A candidate only wins if it matches exactly one project. Suggesting the
+   * wrong project is worse than suggesting none — the user stops reading and
+   * says yes.
+   */
+  private matchByName(
+    choices: ProjectChoice[],
+    candidates: string[],
+  ): ProjectChoice | null {
+    for (const candidate of candidates) {
+      const matches = choices.filter((c) => slug(c.name) === candidate);
+      if (matches.length === 1) return matches[0];
+    }
+    return null;
+  }
+
+  private async countBoards(projectIds: string[]): Promise<Map<string, number>> {
+    const rows = await this.boardRepo
+      .createQueryBuilder('board')
+      .select('board."projectId"', 'projectId')
+      .addSelect('COUNT(*)', 'count')
+      .where('board."projectId" IN (:...projectIds)', { projectIds })
+      .groupBy('board."projectId"')
+      .getRawMany<{ projectId: string; count: string }>();
+
+    return new Map(rows.map((row) => [row.projectId, Number(row.count)]));
+  }
 
   /**
    * What this directory resolves to for this user.

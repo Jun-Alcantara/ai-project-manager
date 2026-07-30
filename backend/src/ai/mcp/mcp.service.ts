@@ -1,10 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { KanbanService } from '../../kanban/kanban.service';
+import { WorkspaceLinksService } from './workspace-links.service';
 
 interface ProjectInfo {
   id: string;
   name: string;
   description: string | null;
+}
+
+/**
+ * An account-scoped session: one user, one working directory. The directory is
+ * fixed at connect time rather than passed per call, so a tool can't be aimed
+ * at a path the caller never opened.
+ */
+export interface AccountSession {
+  userId: string;
+  workspacePath: string | null;
+  gitRemote: string | null;
+  hostLabel: string | null;
+  /** Set when the token is a legacy project-scoped one. */
+  pinnedProjectId?: string;
 }
 
 interface JsonRpcRequest {
@@ -33,7 +48,48 @@ interface McpTool {
 
 @Injectable()
 export class McpService {
-  constructor(private readonly kanbanService: KanbanService) {}
+  constructor(
+    private readonly kanbanService: KanbanService,
+    private readonly workspaceLinks: WorkspaceLinksService,
+  ) {}
+
+  /** Tools for choosing and binding a project. Always available. */
+  private readonly linkingTools: McpTool[] = [
+    {
+      name: 'list_projects',
+      description:
+        'List the projects this account can reach, newest first. One may be flagged `suggested` with a `suggestedReason` — offer that one as the default instead of asking the user to choose blind. An empty list is not an error: it means the account has no projects yet.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'link_project',
+      description:
+        'Link the current working directory to a project, so every other tool resolves to it. Takes the project id from list_projects. Relinking replaces any previous link for this directory.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project_id: {
+            type: 'string',
+            description: 'Project id, from list_projects',
+          },
+        },
+        required: ['project_id'],
+      },
+    },
+    {
+      name: 'current_project',
+      description:
+        'What this working directory is linked to. Returns {linked: false, hint} when it is not linked, has been moved or renamed, or the project is gone — that is a normal state, not a failure. Call list_projects and link_project to resolve it.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+  ];
+
+  private readonly unlinkTool: McpTool = {
+    name: 'unlink_project',
+    description:
+      'Forget which project this working directory is linked to. Does not touch the project or any of its data.',
+    inputSchema: { type: 'object', properties: {} },
+  };
 
   private readonly tools: McpTool[] = [
     {
@@ -121,6 +177,216 @@ Task descriptions and comments use GitHub-Flavored Markdown.`,
             message: `Method not found: ${message.method}`,
           },
         };
+    }
+  }
+
+  /**
+   * Account-scoped entry point: the caller is a user, not a project.
+   *
+   * The project tools appear only once the directory resolves to a project, so
+   * the model can't call them against nothing — and they materialise the moment
+   * a link lands, which is what `tools/list_changed` is for.
+   */
+  async processAccountMessage(
+    message: JsonRpcRequest,
+    session: AccountSession,
+  ): Promise<JsonRpcResponse> {
+    switch (message.method) {
+      case 'initialize':
+        return this.handleInitialize(message);
+      case 'notifications/initialized':
+        return { jsonrpc: '2.0', id: message.id };
+      case 'tools/list': {
+        const linked = await this.resolveSessionProject(session);
+        const tools = [...this.linkingTools];
+        if (linked) tools.push(this.unlinkTool, ...this.tools);
+        return { jsonrpc: '2.0', id: message.id, result: { tools } };
+      }
+      case 'tools/call':
+        return this.handleAccountToolsCall(message, session);
+      default:
+        return {
+          jsonrpc: '2.0',
+          id: message.id,
+          error: {
+            code: -32601,
+            message: `Method not found: ${message.method}`,
+          },
+        };
+    }
+  }
+
+  private async resolveSessionProject(
+    session: AccountSession,
+  ): Promise<ProjectInfo | null> {
+    if (!session.workspacePath) return null;
+    const resolved = await this.workspaceLinks.resolve(
+      session.userId,
+      session.workspacePath,
+    );
+    if (!resolved) return null;
+    // A legacy project-scoped token must not reach past its own project.
+    if (session.pinnedProjectId && resolved.project.id !== session.pinnedProjectId) {
+      return null;
+    }
+    return {
+      id: resolved.project.id,
+      name: resolved.project.name,
+      description: resolved.project.description ?? null,
+    };
+  }
+
+  private async handleAccountToolsCall(
+    request: JsonRpcRequest,
+    session: AccountSession,
+  ): Promise<JsonRpcResponse> {
+    const params = request.params as {
+      name?: string;
+      arguments?: Record<string, unknown>;
+    };
+    if (!params?.name) {
+      return {
+        jsonrpc: '2.0',
+        id: request.id,
+        error: { code: -32602, message: 'Missing tool name' },
+      };
+    }
+    const args = params.arguments ?? {};
+
+    const ok = (payload: unknown): JsonRpcResponse => ({
+      jsonrpc: '2.0',
+      id: request.id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+      },
+    });
+    const failed = (message: string): JsonRpcResponse => ({
+      jsonrpc: '2.0',
+      id: request.id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify({ error: message }) }],
+        isError: true,
+      },
+    });
+
+    try {
+      switch (params.name) {
+        case 'list_projects': {
+          const projects = await this.workspaceLinks.listProjectsFor(
+            session.userId,
+            {
+              workspacePath: session.workspacePath,
+              gitRemote: session.gitRemote,
+            },
+          );
+          const visible = session.pinnedProjectId
+            ? projects.filter((p) => p.id === session.pinnedProjectId)
+            : projects;
+          return ok({
+            workspace_path: session.workspacePath,
+            projects: visible,
+            ...(visible.length === 0
+              ? {
+                  hint: 'This account has no projects yet. Create one in the web app, then run setup again.',
+                }
+              : {}),
+            ...(session.pinnedProjectId
+              ? {
+                  note: 'This is a project-scoped token, so it can only see the project it was issued for. An account token (Settings → MCP) reaches every project you belong to.',
+                }
+              : {}),
+          });
+        }
+
+        case 'link_project': {
+          const projectId = args.project_id;
+          if (typeof projectId !== 'string' || !projectId) {
+            return failed('project_id is required — get one from list_projects');
+          }
+          if (!session.workspacePath) {
+            return failed(
+              'This session did not report a working directory, so there is nothing to link.',
+            );
+          }
+          if (session.pinnedProjectId && projectId !== session.pinnedProjectId) {
+            return failed(
+              `This project-scoped token can only link the project it was issued for (${session.pinnedProjectId}).`,
+            );
+          }
+          const { project } = await this.workspaceLinks.link({
+            userId: session.userId,
+            projectId,
+            workspacePath: session.workspacePath,
+            gitRemote: session.gitRemote,
+            hostLabel: session.hostLabel,
+          });
+          const boards = await this.kanbanService.executeToolAction(
+            project.id,
+            'list_boards',
+            {},
+            session.userId,
+          );
+          return ok({
+            linked: true,
+            project: { id: project.id, name: project.name },
+            workspace_path: session.workspacePath,
+            boards: this.safeParse(boards),
+          });
+        }
+
+        case 'current_project': {
+          const project = await this.resolveSessionProject(session);
+          if (!project) {
+            return ok({
+              linked: false,
+              workspace_path: session.workspacePath,
+              hint: session.workspacePath
+                ? 'This directory is not linked to a project. Call list_projects, then link_project.'
+                : 'This session did not report a working directory.',
+            });
+          }
+          return ok({ linked: true, project });
+        }
+
+        case 'unlink_project': {
+          if (!session.workspacePath) return failed('No working directory in this session.');
+          const removed = await this.workspaceLinks.unlink(
+            session.userId,
+            session.workspacePath,
+          );
+          return ok({
+            unlinked: removed,
+            workspace_path: session.workspacePath,
+            hint: removed
+              ? 'This directory is no longer linked. Run setup to link a different project.'
+              : 'This directory was not linked to begin with.',
+          });
+        }
+
+        default: {
+          // Everything else is a project tool: resolve the link, then reuse the
+          // project-scoped path so there is one implementation of each tool.
+          const project = await this.resolveSessionProject(session);
+          if (!project) {
+            return failed(
+              'This directory is not linked to a project yet. Call list_projects, then link_project.',
+            );
+          }
+          return this.handleToolsCall(request, project, session.userId);
+        }
+      }
+    } catch (err) {
+      return failed(
+        err instanceof Error ? err.message : 'Tool execution failed',
+      );
+    }
+  }
+
+  private safeParse(value: string): unknown {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
     }
   }
 
