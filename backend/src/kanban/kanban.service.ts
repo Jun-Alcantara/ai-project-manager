@@ -1,6 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
+import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
@@ -20,8 +25,34 @@ import {
 const POSITION_STEP = 1024;
 const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
 
+/** The assignee fields safe to expose — never the raw User row. */
+export interface TaskAssignee {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export type TaskView = Omit<KanbanTask, 'assignee'> & {
+  assignee: TaskAssignee | null;
+};
+
+export type TaskWithSubtaskCount = TaskView & { subtaskCount: number };
+
 export interface BoardWithContent extends KanbanBoard {
-  columns: (KanbanColumn & { tasks: KanbanTask[] })[];
+  columns: (KanbanColumn & { tasks: TaskWithSubtaskCount[] })[];
+}
+
+export interface TaskAncestor {
+  id: string;
+  title: string;
+}
+
+export interface TaskWithDetails {
+  task: TaskView;
+  comments: CommentWithUser[];
+  subtasks: TaskWithSubtaskCount[];
+  ancestors: TaskAncestor[];
 }
 
 export interface CommentWithUser {
@@ -45,8 +76,73 @@ export class KanbanService {
     private readonly taskRepo: Repository<KanbanTask>,
     @InjectRepository(KanbanTaskComment)
     private readonly commentRepo: Repository<KanbanTaskComment>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly projectsService: ProjectsService,
   ) {}
+
+  /** Resolves the assignee of each task in one query, keyed by user id. */
+  private async loadAssignees(
+    tasks: KanbanTask[],
+  ): Promise<Map<string, TaskAssignee>> {
+    const ids = [
+      ...new Set(
+        tasks
+          .map((task) => task.assigneeUserId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+
+    const users = await this.userRepo.find({ where: { id: In(ids) } });
+    return new Map(
+      users.map((user) => [
+        user.id,
+        {
+          id: user.id,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          email: user.email,
+        },
+      ]),
+    );
+  }
+
+  private toTaskView(
+    task: KanbanTask,
+    assignees: Map<string, TaskAssignee>,
+  ): TaskView {
+    // Drop the relation property so a full User row can never be serialized.
+    const { assignee: _relation, ...rest } = task;
+    return {
+      ...rest,
+      assignee: task.assigneeUserId
+        ? (assignees.get(task.assigneeUserId) ?? null)
+        : null,
+    };
+  }
+
+  private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
+    const assignees = await this.loadAssignees(tasks);
+    return tasks.map((task) => this.toTaskView(task, assignees));
+  }
+
+  /**
+   * Assignment is restricted to project members: anyone else could not open
+   * the task they were assigned to.
+   */
+  private async assertAssignable(
+    projectId: string,
+    assigneeUserId: string | null | undefined,
+  ): Promise<void> {
+    if (!assigneeUserId) return;
+    const role = await this.projectsService.getRole(projectId, assigneeUserId);
+    if (!role) {
+      throw new BadRequestException(
+        'Only members of this project can be assigned to a task',
+      );
+    }
+  }
 
   async listBoards(projectId: string, userId: string): Promise<KanbanBoard[]> {
     await this.projectsService.findOne(projectId, userId);
@@ -94,13 +190,45 @@ export class KanbanService {
       where: { boardId },
       order: { position: 'ASC' },
     });
+    const withCounts = await this.withSubtaskCounts(tasks);
     return {
       ...board,
       columns: columns.map((column) => ({
         ...column,
-        tasks: tasks.filter((task) => task.columnId === column.id),
+        // Subtasks live inside their parent, not as standalone cards on the board.
+        tasks: withCounts.filter(
+          (task) => task.columnId === column.id && !task.parentTaskId,
+        ),
       })),
     };
+  }
+
+  /**
+   * Nesting is capped at one level: a task has subtasks, a subtask has none.
+   * Deeper trees make "the task" ambiguous for both the UI and the AI tools.
+   */
+  private assertCanHaveSubtasks(parent: KanbanTask): void {
+    if (parent.parentTaskId) {
+      throw new BadRequestException(
+        'A subtask cannot have subtasks of its own — nesting is limited to one level.',
+      );
+    }
+  }
+
+  /** Annotates each task with its assignee and how many direct children it has. */
+  private async withSubtaskCounts(
+    tasks: KanbanTask[],
+  ): Promise<TaskWithSubtaskCount[]> {
+    const counts = new Map<string, number>();
+    for (const task of tasks) {
+      if (!task.parentTaskId) continue;
+      counts.set(task.parentTaskId, (counts.get(task.parentTaskId) ?? 0) + 1);
+    }
+    const views = await this.toTaskViews(tasks);
+    return views.map((task) => ({
+      ...task,
+      subtaskCount: counts.get(task.id) ?? 0,
+    }));
   }
 
   async updateBoard(
@@ -165,20 +293,33 @@ export class KanbanService {
     boardId: string,
     dto: CreateTaskDto,
     userId: string,
-  ): Promise<KanbanTask> {
+  ): Promise<TaskView> {
     await this.findBoard(projectId, boardId, userId);
     await this.findColumn(boardId, dto.columnId);
+    if (dto.parentTaskId) {
+      const parent = await this.findTask(boardId, dto.parentTaskId);
+      this.assertCanHaveSubtasks(parent);
+    }
+    await this.assertAssignable(projectId, dto.assigneeUserId);
     const position =
-      dto.position ?? (await this.nextTaskPosition(dto.columnId));
-    return this.taskRepo.save(
+      dto.position ??
+      (dto.parentTaskId
+        ? await this.nextSubtaskPosition(dto.parentTaskId)
+        : await this.nextTaskPosition(dto.columnId));
+    const task = await this.taskRepo.save(
       this.taskRepo.create({
         boardId,
         columnId: dto.columnId,
+        parentTaskId: dto.parentTaskId ?? null,
         title: dto.title,
         description: dto.description ?? null,
+        descriptionJson: dto.descriptionJson ?? null,
+        assigneeUserId: dto.assigneeUserId ?? null,
+        dueDate: dto.dueDate ?? null,
         position,
       }),
     );
+    return (await this.toTaskViews([task]))[0];
   }
 
   async updateTask(
@@ -187,11 +328,26 @@ export class KanbanService {
     taskId: string,
     dto: UpdateTaskDto,
     userId: string,
-  ): Promise<KanbanTask> {
+  ): Promise<TaskView> {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
-    Object.assign(task, dto);
-    return this.taskRepo.save(task);
+    await this.assertAssignable(projectId, dto.assigneeUserId);
+    // ValidationPipe hands back a DTO instance carrying every declared field as
+    // an own key, so a PATCH of one field would otherwise assign `undefined`
+    // over the rest and blank them out in the response.
+    Object.assign(
+      task,
+      Object.fromEntries(
+        Object.entries(dto).filter(([, value]) => value !== undefined),
+      ),
+    );
+    // A markdown-only writer (the AI tools, MCP) has replaced the body, so the
+    // stored block document is now stale — drop it and let the editor reparse.
+    if (dto.description !== undefined && dto.descriptionJson === undefined) {
+      task.descriptionJson = null;
+    }
+    const saved = await this.taskRepo.save(task);
+    return (await this.toTaskViews([saved]))[0];
   }
 
   async moveTask(
@@ -225,7 +381,7 @@ export class KanbanService {
     boardId: string,
     taskId: string,
     userId: string,
-  ): Promise<{ task: KanbanTask; comments: CommentWithUser[] }> {
+  ): Promise<TaskWithDetails> {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     const comments = await this.commentRepo.find({
@@ -233,8 +389,17 @@ export class KanbanService {
       relations: { user: true },
       order: { createdAt: 'ASC' },
     });
+    const boardTasks = await this.taskRepo.find({
+      where: { boardId },
+      order: { position: 'ASC' },
+    });
+    const subtasks = (await this.withSubtaskCounts(boardTasks)).filter(
+      (t) => t.parentTaskId === taskId,
+    );
     return {
-      task,
+      task: (await this.toTaskViews([task]))[0],
+      subtasks,
+      ancestors: this.buildAncestors(boardTasks, task),
       comments: comments.map((c) => ({
         id: c.id,
         taskId: c.taskId,
@@ -384,10 +549,38 @@ export class KanbanService {
 
   private async nextTaskPosition(columnId: string): Promise<number> {
     const last = await this.taskRepo.findOne({
-      where: { columnId },
+      where: { columnId, parentTaskId: IsNull() },
       order: { position: 'DESC' },
     });
     return (last?.position ?? 0) + POSITION_STEP;
+  }
+
+  private async nextSubtaskPosition(parentTaskId: string): Promise<number> {
+    const last = await this.taskRepo.findOne({
+      where: { parentTaskId },
+      order: { position: 'DESC' },
+    });
+    return (last?.position ?? 0) + POSITION_STEP;
+  }
+
+  /**
+   * Walks up the parent chain, root-first, so the UI can render a breadcrumb.
+   * Guards against cycles so a corrupt chain can't hang the request.
+   */
+  private buildAncestors(
+    boardTasks: KanbanTask[],
+    task: KanbanTask,
+  ): TaskAncestor[] {
+    const byId = new Map(boardTasks.map((t) => [t.id, t]));
+    const ancestors: TaskAncestor[] = [];
+    const seen = new Set<string>([task.id]);
+    let current = task.parentTaskId ? byId.get(task.parentTaskId) : undefined;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      ancestors.unshift({ id: current.id, title: current.title });
+      current = current.parentTaskId ? byId.get(current.parentTaskId) : undefined;
+    }
+    return ancestors;
   }
 
   private async findBoardByProject(
@@ -451,11 +644,14 @@ export class KanbanService {
           where: { boardId },
           order: { position: 'ASC' },
         });
+        const withCounts = await this.withSubtaskCounts(tasks);
         return JSON.stringify({
           ...board,
           columns: columns.map((col) => ({
             ...col,
-            tasks: tasks.filter((t) => t.columnId === col.id),
+            tasks: withCounts.filter(
+              (t) => t.columnId === col.id && !t.parentTaskId,
+            ),
           })),
         });
       }
@@ -536,13 +732,21 @@ export class KanbanService {
         const columnId = params.columnId as string;
         await this.findBoardByProject(boardId, projectId);
         await this.findColumnByBoard(columnId, boardId);
+        const parentTaskId = sanitize(params.parentTaskId) as string | undefined;
+        if (parentTaskId) {
+          const parent = await this.findTaskByBoard(parentTaskId, boardId);
+          this.assertCanHaveSubtasks(parent);
+        }
         const position =
           (sanitize(params.position) as number) ??
-          (await this.nextTaskPosition(columnId));
+          (parentTaskId
+            ? await this.nextSubtaskPosition(parentTaskId)
+            : await this.nextTaskPosition(columnId));
         const task = await this.taskRepo.save(
           this.taskRepo.create({
             boardId,
             columnId,
+            parentTaskId: parentTaskId ?? null,
             title: params.title as string,
             description: (params.description as string) ?? null,
             position,
@@ -595,8 +799,16 @@ export class KanbanService {
           relations: { user: true },
           order: { createdAt: 'ASC' },
         });
+        const boardTasks = await this.taskRepo.find({
+          where: { boardId },
+          order: { position: 'ASC' },
+        });
         return JSON.stringify({
           task,
+          subtasks: (await this.withSubtaskCounts(boardTasks)).filter(
+            (t) => t.parentTaskId === taskId,
+          ),
+          ancestors: this.buildAncestors(boardTasks, task),
           comments: comments.map((c) => ({
             id: c.id,
             taskId: c.taskId,

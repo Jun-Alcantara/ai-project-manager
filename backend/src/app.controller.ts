@@ -23,6 +23,18 @@ export class AppController {
     return this.appService.getHello();
   }
 
+  /**
+   * Public. Lets clients that only know the API URL — notably the Claude Code
+   * plugin — discover where the web app lives so they can link to it.
+   */
+  @Get('api/config')
+  getConfig() {
+    const frontendUrl = (
+      process.env.FRONTEND_URL ?? 'http://localhost:3000'
+    ).replace(/\/$/, '');
+    return { frontendUrl, connectUrl: `${frontendUrl}/connect` };
+  }
+
   @Get('api/agents')
   @UseGuards(JwtAuthGuard)
   async listAgents() {

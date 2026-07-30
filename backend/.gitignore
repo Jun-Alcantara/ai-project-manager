@@ -1,2 +1,4 @@
 .env
 node_modules
+# Runtime attachment storage (UPLOADS_DIR), not src/uploads/
+/uploads

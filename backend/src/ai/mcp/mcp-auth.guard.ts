@@ -47,7 +47,24 @@ export class McpAuthGuard implements CanActivate {
     }
 
     if (!matchedToken) {
-      throw new UnauthorizedException('Invalid token');
+      // The token may be valid, just issued for a different project. Say so —
+      // otherwise a mismatched pairing is indistinguishable from a bad token.
+      const elsewhere = await this.tokenRepo.find({ where: { tokenPrefix } });
+      for (const token of elsewhere) {
+        if (await bcrypt.compare(rawToken, token.tokenHash)) {
+          const owner = await this.projectRepo.findOne({
+            where: { id: token.projectId },
+          });
+          throw new UnauthorizedException(
+            `Token belongs to a different project: "${owner?.name ?? 'unknown'}" (${token.projectId}). ` +
+              `This request is for project ${projectId}. Link that project instead, or create a token for this one.`,
+          );
+        }
+      }
+
+      throw new UnauthorizedException(
+        'Invalid token: no active token matches. It may have been revoked, or only partially copied.',
+      );
     }
 
     matchedToken.lastUsedAt = new Date();

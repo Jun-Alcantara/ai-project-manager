@@ -58,11 +58,11 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional position)
+- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected.
 - update_task: update a task's title or description (requires boardId, taskId, optional title/description)
 - move_task: move a task to a different column (requires boardId, taskId, columnId, position)
-- delete_task: delete a task (requires boardId, taskId)
-- get_task: get task with all its comments (requires boardId, taskId)
+- delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
+- get_task: get task with its comments, subtasks, and ancestor chain (requires boardId, taskId)
 - create_comment: add a comment to a task (requires boardId, taskId, content)
 
 Task descriptions and comments use GitHub-Flavored Markdown.`,
@@ -82,6 +82,11 @@ Task descriptions and comments use GitHub-Flavored Markdown.`,
           boardId: { type: 'string', description: 'Board ID' },
           columnId: { type: 'string', description: 'Column ID' },
           taskId: { type: 'string', description: 'Task ID' },
+          parentTaskId: {
+            type: 'string',
+            description:
+              'Parent task ID (optional for create_task) — nests the new task as a subtask instead of a board card. Must be a top-level task; subtasks cannot have subtasks.',
+          },
           name: { type: 'string', description: 'Board or column name' },
           title: { type: 'string', description: 'Task title' },
           description: { type: 'string', description: 'Description in markdown' },

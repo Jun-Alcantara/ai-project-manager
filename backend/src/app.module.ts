@@ -12,6 +12,7 @@ import { AiModule } from './ai/ai.module';
 import { KanbanModule } from './kanban/kanban.module';
 import { SlackModule } from './slack/slack.module';
 import { McpModule } from './ai/mcp/mcp.module';
+import { UploadsModule } from './uploads/uploads.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { McpModule } from './ai/mcp/mcp.module';
     KanbanModule,
     SlackModule,
     McpModule,
+    UploadsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

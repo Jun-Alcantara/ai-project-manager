@@ -6,6 +6,11 @@ export {
   ProjectRepository,
   type ProjectRepositoryRole,
 } from './project-repository.entity';
+export {
+  ProjectMember,
+  type ProjectMemberRole,
+} from './project-member.entity';
+export { ProjectInvite } from './project-invite.entity';
 export { ChatSession } from './chat-session.entity';
 export { ChatMessage } from './chat-message.entity';
 export { Agent } from './agent.entity';

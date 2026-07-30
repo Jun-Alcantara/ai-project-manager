@@ -1,19 +1,28 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { Project } from '../entities/project.entity';
 import { ProjectRepository } from '../entities/project-repository.entity';
+import {
+  ProjectMember,
+  type ProjectMemberRole,
+} from '../entities/project-member.entity';
 import { Repository as RepoEntity } from '../entities/repository.entity';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { SetProjectRepositoriesDto } from './dto/set-project-repositories.dto';
 
 @Injectable()
-export class ProjectsService {
+export class ProjectsService implements OnModuleInit {
+  private readonly logger = new Logger(ProjectsService.name);
+
   constructor(
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
@@ -21,31 +30,104 @@ export class ProjectsService {
     private readonly projectRepoLinkRepo: Repository<ProjectRepository>,
     @InjectRepository(RepoEntity)
     private readonly repositoryRepo: Repository<RepoEntity>,
+    @InjectRepository(ProjectMember)
+    private readonly memberRepo: Repository<ProjectMember>,
   ) {}
 
-  async findAllByUser(userId: string): Promise<Project[]> {
-    return this.projectRepo.find({
-      where: { userId },
-      order: { createdAt: 'DESC' },
-    });
+  /**
+   * Projects created before membership existed have no owner row. Backfill one
+   * from `projects.userId` on boot so their creators keep access.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.memberRepo.query(`
+        INSERT INTO project_members ("projectId", "userId", role)
+        SELECT p.id, p."userId", 'owner'
+        FROM projects p
+        WHERE NOT EXISTS (
+          SELECT 1 FROM project_members m
+          WHERE m."projectId" = p.id AND m."userId" = p."userId"
+        )
+      `);
+    } catch (error) {
+      this.logger.warn(
+        `Could not backfill project owner memberships: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
+  async findAllByUser(userId: string): Promise<Project[]> {
+    return this.projectRepo
+      .createQueryBuilder('project')
+      .innerJoin(
+        ProjectMember,
+        'member',
+        'member."projectId" = project.id AND member."userId" = :userId',
+        { userId },
+      )
+      .orderBy('project.createdAt', 'DESC')
+      .getMany();
+  }
+
+  /** Access check for any project member (owner included). */
   async findOne(id: string, userId: string): Promise<Project> {
-    const project = await this.projectRepo.findOne({ where: { id, userId } });
+    const project = await this.projectRepo.findOne({ where: { id } });
     if (!project) {
       throw new NotFoundException('Project not found');
+    }
+
+    const role = await this.getRole(id, userId);
+    if (!role) {
+      // Don't leak the existence of projects the user isn't a member of.
+      throw new NotFoundException('Project not found');
+    }
+
+    return project;
+  }
+
+  async getRole(
+    projectId: string,
+    userId: string,
+  ): Promise<ProjectMemberRole | null> {
+    const member = await this.memberRepo.findOne({
+      where: { projectId, userId },
+    });
+    return member?.role ?? null;
+  }
+
+  /** Access check for owner-only operations. */
+  async findOneAsOwner(id: string, userId: string): Promise<Project> {
+    const project = await this.findOne(id, userId);
+    const role = await this.getRole(id, userId);
+    if (role !== 'owner') {
+      throw new ForbiddenException(
+        'Only project owners can perform this action',
+      );
     }
     return project;
   }
 
   async create(dto: CreateProjectDto, userId: string): Promise<Project> {
-    const project = this.projectRepo.create({
-      userId,
-      name: dto.name,
-      description: dto.description ?? null,
-      avatarUrl: dto.avatarUrl ?? null,
-    });
-    return this.projectRepo.save(project);
+    const project = await this.projectRepo.save(
+      this.projectRepo.create({
+        userId,
+        name: dto.name,
+        description: dto.description ?? null,
+        avatarUrl: dto.avatarUrl ?? null,
+      }),
+    );
+
+    await this.memberRepo.save(
+      this.memberRepo.create({
+        projectId: project.id,
+        userId,
+        role: 'owner',
+      }),
+    );
+
+    return project;
   }
 
   async update(
@@ -53,13 +135,13 @@ export class ProjectsService {
     dto: UpdateProjectDto,
     userId: string,
   ): Promise<Project> {
-    const project = await this.findOne(id, userId);
+    const project = await this.findOneAsOwner(id, userId);
     Object.assign(project, dto);
     return this.projectRepo.save(project);
   }
 
   async remove(id: string, userId: string): Promise<void> {
-    const project = await this.findOne(id, userId);
+    const project = await this.findOneAsOwner(id, userId);
     await this.projectRepo.remove(project);
   }
 
@@ -80,7 +162,7 @@ export class ProjectsService {
     dto: SetProjectRepositoriesDto,
     userId: string,
   ): Promise<ProjectRepository[]> {
-    const project = await this.findOne(projectId, userId);
+    const project = await this.findOneAsOwner(projectId, userId);
 
     const expectedRoles =
       dto.mode === 'single' ? ['single'] : ['frontend', 'backend'];
@@ -131,7 +213,7 @@ export class ProjectsService {
   }
 
   async clearRepositories(projectId: string, userId: string): Promise<void> {
-    const project = await this.findOne(projectId, userId);
+    const project = await this.findOneAsOwner(projectId, userId);
     await this.projectRepoLinkRepo.delete({ projectId });
     project.repositoryMode = null;
     await this.projectRepo.save(project);

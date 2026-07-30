@@ -1,10 +1,13 @@
 import {
+  IsArray,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateBoardDto {
@@ -59,6 +62,10 @@ export class CreateTaskDto {
   @IsUUID()
   columnId: string;
 
+  @IsOptional()
+  @IsUUID()
+  parentTaskId?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(200)
@@ -67,6 +74,24 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  descriptionJson?: unknown[];
+
+  // Null is meaningful — it unassigns — so it has to pass validation.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  assigneeUserId?: string | null;
+
+  // Calendar day, YYYY-MM-DD. Null clears the deadline.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'dueDate must be a calendar date in YYYY-MM-DD format',
+  })
+  dueDate?: string | null;
 
   @IsOptional()
   @IsNumber()
@@ -83,6 +108,24 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  descriptionJson?: unknown[];
+
+  // Null is meaningful — it unassigns — so it has to pass validation.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  assigneeUserId?: string | null;
+
+  // Calendar day, YYYY-MM-DD. Null clears the deadline.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'dueDate must be a calendar date in YYYY-MM-DD format',
+  })
+  dueDate?: string | null;
 }
 
 export class MoveTaskDto {

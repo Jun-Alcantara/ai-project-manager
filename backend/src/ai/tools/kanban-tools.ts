@@ -18,7 +18,7 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional position. Returns a _link to the task.
+- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
 - update_task: update a task's title or description — same formatting support as create_task (requires boardId, taskId, optional title/description)
 - move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (requires boardId, taskId, columnId, position)
 - delete_task: delete a task (requires boardId, taskId)
@@ -107,6 +107,11 @@ BEST PRACTICES:
           description:
             'Task ID (required for update_task, move_task, delete_task, get_task, create_comment)',
         },
+        parentTaskId: {
+          type: 'string',
+          description:
+            'Parent task ID (optional for create_task) — creates the task as a subtask nested under that task instead of a standalone card on the board. Must be a top-level task; subtasks cannot have subtasks.',
+        },
         name: {
           type: 'string',
           description:
@@ -154,6 +159,7 @@ BEST PRACTICES:
             boardId: input.boardId,
             columnId: input.columnId,
             taskId: input.taskId,
+            parentTaskId: input.parentTaskId,
             name: input.name,
             title: input.title,
             description: input.description,

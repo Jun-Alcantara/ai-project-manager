@@ -6,6 +6,7 @@ import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { Project } from '../../entities/project.entity';
 import { McpService } from './mcp.service';
 import { McpController } from './mcp.controller';
+import { McpTokenController } from './mcp-token.controller';
 import { McpAuthGuard } from './mcp-auth.guard';
 
 @Module({
@@ -14,7 +15,7 @@ import { McpAuthGuard } from './mcp-auth.guard';
     AuthModule,
     KanbanModule,
   ],
-  controllers: [McpController],
+  controllers: [McpController, McpTokenController],
   providers: [McpService, McpAuthGuard],
   exports: [McpService],
 })
