@@ -15,24 +15,31 @@ without leaving the terminal.
 │  (commands + skills)  │    MCP protocol    │  (bridge, node)  │  Bearer ppt_…  │   backend     │
 └──────────────────────┘                    └────────┬─────────┘                └───────┬───────┘
                                                      │                                  │
-                                            .ai-project-manager.json            McpController
-                                            { "projectId": "<uuid>" }           McpService
-                                            (per repo, next to .git)            KanbanService
+                                       workspace path + git remote          McpAccountController
+                                       declared at connect time             McpService
+                                       (no local state)                     WorkspaceLinksService
+                                                                            workspace_links table
 ```
 
 Three moving parts:
 
-1. **Plugin package** (`ai-project-manager-plugin/`) — plugin manifest, three slash commands,
+1. **Plugin package** (`ai-project-manager-plugin/`) — plugin manifest, four slash commands,
    two skills, and a Node MCP bridge.
-2. **MCP bridge** (`mcp-server.js`) — speaks MCP over stdio to Claude Code, and proxies
-   everything to the backend over MCP/SSE. It also owns two *local* tools (`diagnostics`,
-   `setup_project`) that work before a project is linked.
-3. **Backend MCP endpoint** (`backend/src/ai/mcp/`) — an SSE MCP server scoped to a single
-   project, authenticated with a project API token.
+2. **MCP bridge** (`mcp-server.js`) — speaks MCP over stdio to Claude Code and proxies everything
+   to the backend over MCP/SSE. It owns three *local* tools (`diagnostics`, `read_log`,
+   `reset_connection`) that keep working when the backend doesn't.
+3. **Backend MCP endpoint** (`backend/src/ai/mcp/`) — an SSE MCP server scoped to a *user*,
+   authenticated with an account API token. Which project a call acts on is resolved from the
+   workspace link, not from the URL.
 
 The bridge is deliberately thin: the tool catalogue (`tools/list`) and all tool execution are
 proxied to the backend, so adding a tool server-side makes it available to the plugin without a
 plugin release.
+
+**Since 0.9.0 there is no local link file.** The binding between a directory and a project lives
+in `workspace_links`, keyed on `(userId, workspacePath)`. That is what makes the link survive a
+reinstall, keeps it from disagreeing with the token, and lets the web app show which directories a
+project is connected to.
 
 ---
 
@@ -50,54 +57,59 @@ plugin release.
 | `skills/kanban/SKILL.md` | Model-invoked kanban action reference and workflows |
 | `DEPLOYMENT.md` | How to update a local install; what publishing still needs |
 
-### User config
+### Config
 
-Set at install time and editable via `/plugin config thedevelofurr`:
+The only thing a user supplies is a token. The backend URL is not user config — the plugin ships
+knowing where its own service lives (`DEFAULT_API_URL` in `mcp-server.js`), the way any other app
+does.
 
-| Key | Default | Notes |
+| Input | Where | Notes |
 |---|---|---|
-| `api_url` | `http://localhost:3001` | Backend base URL. No env-var override — sourced only from user config. Point this at `https://thedevelofurr.online` to use production. |
-| `api_token` | — | Required, marked `sensitive`. Project API token (`ppt_…`) from the web app: Project → Settings → MCP → Create Token. |
+| `api_token` | `userConfig`, marked `sensitive` | Account token (`ppt_…`) from the web app: **Settings → MCP → Create Token**. Optional in the manifest *on purpose* — see below. |
+| `AIPM_API_TOKEN` | env var | For CI, containers, per-shell tokens. |
+| `~/.ai-project-manager/token` | file, `chmod 600` | For the desktop app and any host without an interactive `/plugin` dialog. |
+| `AIPM_API_URL` | env var | Local backends and self-hosting. |
 
-`.mcp.json` passes these to the bridge as `API_URL` / `API_TOKEN`, plus `PROJECT_DIR` =
-`${CLAUDE_PROJECT_DIR}`.
+`resolveToken()` checks those three token sources in that order and reports the winner as
+`token.source` in `diagnostics`, never the value. **`api_token` is deliberately not `required`:**
+when it was, Claude Code refused to start the MCP server until it was set, so a first-time user got
+no tools at all — including `diagnostics`, the tool that would have explained the problem.
 
-### Per-repo link file
+`.mcp.json` passes `API_TOKEN` and `PROJECT_DIR` = `${CLAUDE_PROJECT_DIR}` to the bridge.
 
-`<repo>/.ai-project-manager.json`, written by `setup_project`:
+### Account tokens vs project tokens
 
-```json
-{
-  "projectId": "00000000-0000-0000-0000-000000000000",
-  "createdAt": "2026-01-01T00:00:00.000Z"
-}
-```
-
-Safe to commit — it contains no secrets, only the project ID, so teammates share the same link.
+`user_api_tokens` identifies a user; `project_api_tokens` pins to one project and is **deprecated**.
+Both use the `ppt_` prefix and bcrypt hashing, and `TokenService.resolve()` is the single place that
+turns a raw token into an identity. Project tokens still authenticate, capped at the project they
+were issued for — `whoami` reports `scope: "project"` and says so.
 
 ---
 
 ## Connection and auth flow
 
-1. Claude Code launches `mcp-server.js` with `API_URL`, `API_TOKEN`, `PROJECT_DIR`.
-2. On `tools/list`, the bridge reads `.ai-project-manager.json`.
-   - **No `projectId`** → it advertises only the two local tools (`diagnostics`, `setup_project`).
-   - **Linked** → it opens the SSE session and proxies `tools/list` to the backend.
-3. SSE handshake: `GET {API_URL}/api/projects/{projectId}/mcp/sse` with
-   `Authorization: Bearer ppt_…`. `McpAuthGuard` matches the token by its 14-char prefix, verifies
-   it with bcrypt, stamps `lastUsedAt`, and attaches the project + owning `userId` to the request.
-   The server replies with an `event: endpoint` frame carrying the session POST URL
-   (`/api/projects/{projectId}/mcp/messages?sessionId=…`) and then keeps the stream open with a
-   15s keepalive.
-4. Every RPC is `POST`ed to that session URL; the backend acks `202` and writes the actual
-   JSON-RPC response back down the SSE stream as an `event: message` frame. The bridge correlates
-   responses by request `id` (30s timeout per call; 10s for the initial endpoint event).
-5. `setup_project` validates a project ID by attempting exactly this handshake plus a
-   `tools/list`, and only writes the config file if it succeeds. It then emits
-   `notifications/tools/list_changed` so the full tool set appears without a restart.
+1. Claude Code launches `mcp-server.js` with `API_TOKEN` and `PROJECT_DIR`.
+2. SSE handshake: `GET {API_URL}/api/mcp/sse?workspace=…&remote=…&host=…` with
+   `Authorization: Bearer ppt_…`. The bridge reads the remote out of `PROJECT_DIR/.git/config`
+   itself — no shelling out to git, no dependency on it being installed.
+3. `McpAuthGuard` resolves the token to a user via `TokenService`, stamps `lastUsedAt`, and
+   attaches `userId` (plus `tokenProjectId` for a legacy token). The server replies with an
+   `event: endpoint` frame carrying the session POST URL (`/api/mcp/messages?sessionId=…`) and
+   keeps the stream open with a 15s keepalive.
+4. Every RPC is `POST`ed to that session URL; the backend acks `202` and writes the JSON-RPC
+   response back down the SSE stream as an `event: message` frame. The bridge correlates responses
+   by request `id` (30s timeout per call; 10s for the initial endpoint event).
+5. `tools/list` is answered by the backend: the linking tools are always present, and the project
+   tools appear only once `workspacePath` resolves to a project. Linking or unlinking makes the
+   server emit `notifications/tools/list_changed`, which the bridge forwards, so the kanban tools
+   materialise without a restart.
 
-Auth is **project-scoped**: a token grants access to one project. Comments created through MCP are
-attributed to the user who issued the token.
+**The workspace is declared once, at connect time, rather than passed per call.** The plan
+originally had the model send the cwd as a tool argument; fixing it to the session means the model
+cannot misremember a path or aim a tool at a directory the user never opened.
+
+Auth is **account-scoped**: a token reaches every project its owner is a member of, and membership
+is re-checked per request. Comments created through MCP are attributed to the token's owner.
 
 ### Session recovery
 
@@ -108,10 +120,9 @@ found`. Three things keep that recoverable:
 - **Automatic retry** — `sseRpcWithRetry` treats a 404 as a stale session: it resets state,
   re-runs the handshake, and replays the call once. A backend restart is invisible to the user.
 - **`reset_connection`** — the manual escape hatch. Destroys the SSE request, rejects any in-flight
-  RPCs, clears the session URL, then reconnects and verifies with a `tools/list`. Returns
-  `session_cleared`, `reconnected`, and a `next` hint. With `unlink: true` it also deletes the
-  config file, which is how you re-point a directory at a different project
-  (`reset_connection { unlink: true }` → `setup_project <new id>`).
+  RPCs, clears the session URL, then reconnects and reports what the directory resolves to. It does
+  **not** change the link: re-pointing a directory is `unlink_project` → `link_project`, which are
+  server-side operations and unaffected by the transport.
 - **Single-flight connects** — `ensureSession` de-duplicates concurrent connection attempts, so
   parallel tool calls can't open two sessions and strand one of them.
 
@@ -126,51 +137,48 @@ is deleted.
 
 | Tool | Available | Description |
 |---|---|---|
-| `diagnostics` | always | Reports plugin version, API URL, backend reachability, auth validity, SSE state, config-file path/validity, and either the linked project ID or a `connect_url` for picking one. First stop when something breaks. |
-| `reset_connection` | always | Tears down the SSE session and reconnects. `unlink: true` also deletes `.ai-project-manager.json`. |
+| `diagnostics` | always | Plugin version, API URL and where it came from, backend reachability, auth validity, SSE state, the workspace path and git remote being reported, token summary (`source`, prefix, length — never the value), what the directory is linked to, and any leftover pre-0.9.0 config file. First stop when something breaks. |
+| `reset_connection` | always | Tears down the SSE session and reconnects. Does not touch the link. |
 | `read_log` | always | Returns the tail of the plugin's own log file (`lines`, default 80). |
-| `setup_project` | when unlinked | Takes `projectId` (copied from the connect page, or the UUID in the web app URL `/projects/<ID>`), validates it against the backend, writes `.ai-project-manager.json`. |
 
 Local tools are merged into every `tools/list` response, including the proxied one, so they stay
 reachable when the backend is unavailable — otherwise the tools that diagnose a broken connection
 would themselves disappear with it.
 
-### Picking a project ID: the connect page
+### Picking a project: the suggestion
 
-When the directory isn't linked, `diagnostics` calls the public
-`GET {api_url}/api/config` endpoint ([app.controller.ts](backend/src/app.controller.ts)) to
-discover where the web app lives, and returns a `connect_url` alongside the "not linked" hint:
+No UUID is copied anywhere. `list_projects` returns the user's projects, newest first, with board
+counts, and flags **at most one** as `suggested` with a `suggestedReason`:
 
-```json
-"project": {
-  "hint": "Ask the user to open connect_url, copy a project ID, and paste it back. Then call setup_project with it.",
-  "connect_url": "http://localhost:3000/connect",
-  "connect_url_error": null
-}
-```
+| Reason | Signal |
+|---|---|
+| `git-remote` | Another workspace with the same normalised remote is already linked to it — evidence, not inference. Failing that, the remote's `owner/repo` matches the project's name. |
+| `directory-name` | The path's last two segments match the project's name (`~/parlon/api` → "Parlon API"). |
+| `only-project` | There is exactly one project, so there is nothing to get wrong. |
 
-`/connect` ([connect/page.tsx](frontend/src/app/%28dashboard%29/connect/page.tsx)) is an authenticated
-dashboard page listing every project the user owns or belongs to — `GET /api/projects`, which
-resolves through `ProjectMember`, so shared projects appear too. Each row shows the project name,
-its UUID in monospace, and a **Copy project ID** button that writes the ID to the clipboard and
-flips to "Copied" for two seconds. There's a search box (matches name, description, or ID) for
-long lists.
+Matching is punctuation- and case-insensitive (`slug()`), and a candidate that matches two projects
+suggests **nothing** — a wrong default is worse than none, because the user stops reading and says
+yes. Comparing the last two segments rather than just the basename is what makes `~/parlon/api`
+find "Parlon API" instead of looking for a project literally called "api".
 
-Visitors who aren't signed in are bounced to `/login?next=/connect` by the dashboard layout and
-land back on the page after logging in.
-
-`connect_url` is `null` if the backend can't be reached or predates `/api/config`; in that case
-`connect_url_error` explains why and `/setup` falls back to telling the user to read the UUID out
-of the web app URL.
+`/connect` still exists and `diagnostics` links to it when unlinked, but it is no longer load-bearing:
+it was the copy-a-UUID page, and the picker replaced it.
 
 ### Proxied (backend-owned)
 
 Defined in [mcp.service.ts](backend/src/ai/mcp/mcp.service.ts):
 
-| Tool | Description |
-|---|---|
-| `get_project_info` | Project `id`, `name`, `description` — the project-context read. |
-| `kanban_manage` | Single multiplexed tool; the operation is chosen by the `action` argument. |
+| Tool | Available | Description |
+|---|---|---|
+| `list_projects` | always | Projects this account can reach, with board counts and at most one `suggested`. An empty list means the account has no projects — a `hint`, not an error. |
+| `link_project` | always | Binds this directory to `project_id`. Relinking replaces the previous link, so a wrong choice needs no unlink first. |
+| `current_project` | always | `{linked: true, project}` or `{linked: false, hint}`. Never an error — unlinked, moved, renamed, and deleted are ordinary states. |
+| `unlink_project` | when linked | Forgets the link. Touches nothing else. |
+| `get_project_info` | when linked | Project `id`, `name`, `description`. |
+| `kanban_manage` | when linked | Single multiplexed tool; the operation is chosen by the `action` argument. |
+
+A legacy project-scoped token is capped here: `list_projects` returns only its project, and
+`link_project` refuses any other.
 
 #### `kanban_manage` actions
 
@@ -213,8 +221,11 @@ lists, checklists, tables, blockquotes, dividers.
 
 **Slash commands** are explicit, interactive entry points:
 
-- `/setup` — runs `diagnostics`, shows a status table, hands the user the connect link to copy a
-  project ID from, then links the directory with the pasted ID. Also explains an expired token.
+- `/setup` — checks `current_project`; if unlinked, calls `list_projects` and offers the suggested
+  project as a yes/no. Opens with a "no tools at all" branch, because a first-time user with no
+  token has no `diagnostics` to run and the command's own first instruction would otherwise be
+  unexecutable. States that `/plugin` needs a TTY, and that only the project ID — never the token —
+  may be pasted into chat.
 - `/board` — lists boards, then renders the chosen board as columns with tasks (always showing IDs).
 - `/task` — picks a board, then branches into create / move / update / comment.
 - `/reset` — reconnects a broken session, or (with confirmation) unlinks the directory.
@@ -235,8 +246,9 @@ guessing them.
 **First run in a new repo**
 
 ```
-/plugin install thedevelofurr@junalcantara     # then set api_url + api_token
-/setup                                          # → connect link → paste project ID → setup_project
+/plugin marketplace add Jun-Alcantara/cloud-context
+/plugin install thedevelofurr@junalcantara      # then set the account token, restart
+/thedevelofurr:setup                            # → "Link this directory to Parlon API?" → yes
 ```
 
 **Turn a piece of work into tracked tasks**
@@ -250,14 +262,19 @@ guessing them.
 
 ## Distribution
 
-Currently local-marketplace only. The repo root holds `.claude-plugin/marketplace.json`
-(marketplace `junalcantara`) pointing at `./ai-project-manager-plugin`, so installs require a
-local checkout at a known path.
+Published from the public repo
+[`Jun-Alcantara/cloud-context`](https://github.com/Jun-Alcantara/cloud-context), which holds a copy
+of `ai-project-manager-plugin/` at its root plus its own `.claude-plugin/marketplace.json`. The
+monorepo copy stays the source of truth and is synced across on release. A local marketplace at the
+monorepo root (same name, `junalcantara`) is used for development — a machine should add one or the
+other, not both.
 
-To ship an edit to an existing install: bump `version` in
-`ai-project-manager-plugin/.claude-plugin/plugin.json`, run
-`/plugin marketplace update junalcantara`, then restart Claude Code. Full publishing notes and
-remaining steps live in `ai-project-manager-plugin/DEPLOYMENT.md`.
+To ship an edit: bump `version` in `.claude-plugin/plugin.json`, sync to `cloud-context`, push to
+its default branch, then `/plugin marketplace update junalcantara` and restart Claude Code. Full
+notes in `ai-project-manager-plugin/DEPLOYMENT.md`.
+
+**The plugin and backend version together.** 0.9.0 speaks only to `/api/mcp/sse`, so it requires a
+backend with the account-scoped endpoint.
 
 ---
 
@@ -279,22 +296,24 @@ Claude Code. `diagnostics` reports the path as `log_file`.
 
 ### Diagnosing a 401
 
-The MCP endpoints are project-scoped, so the guard's 401 can't distinguish a revoked token from a
-valid token issued for a *different* project. Two things close that gap:
+Account tokens removed the most common cause of a confusing 401 — a valid token issued for another
+project. What remains is distinguishing revoked, mistyped, and not-a-member:
 
 - **`GET /api/mcp/whoami`** ([mcp-token.controller.ts](backend/src/ai/mcp/mcp-token.controller.ts)) —
-  resolves a `ppt_` token independent of any project, returning `projectId`, `projectName`,
-  `tokenName`, `createdAt`, `lastUsedAt`. The token itself is the credential, so no other auth is
-  needed. `diagnostics` calls it and reports the result as `token_owner`; when it disagrees with
-  the linked project, the `problem` field spells out the mismatch.
-- **A specific guard message** — [mcp-auth.guard.ts](backend/src/ai/mcp/mcp-auth.guard.ts) now
-  re-checks the token against all projects before failing, and says *"Token belongs to a different
-  project: `<name>` (`<id>`)"* when that's what happened.
+  resolves a `ppt_` token and returns `scope` (`user` or `project`), `email`, `projectCount`,
+  `tokenName`, `createdAt`, `lastUsedAt`. The token is itself the credential, so no other auth is
+  needed. `diagnostics` reports the result as `token_owner`, and `problem` names whichever thing is
+  blocking: no token, a rejected token, or a project-scoped token that can only reach one project.
+- **Distinct guard messages** — [mcp-auth.guard.ts](backend/src/ai/mcp/mcp-auth.guard.ts) reports a
+  revoked token *with the date it was revoked*, a legacy token aimed at the wrong project *with the
+  real owner's name*, and "project not found, or this token's account is not a member of it" —
+  deliberately one message, so it doesn't leak which projects exist.
 
-`diagnostics` also reports a `token` block — `present`, `prefix`, `length`, `format_ok`,
-`looks_truncated` — which catches the config-level failures: an empty `API_TOKEN`, a literal
-unsubstituted `${user_config.api_token}` (meaning the plugin's user config was never set), or a
-half-pasted value.
+`diagnostics` also reports a `token` block — `source`, `present`, `prefix`, `length`, `format_ok`,
+`looks_truncated` — which catches the config-level failures: no token anywhere, a literal
+unsubstituted `${user_config.api_token}`, or a half-pasted value. `source` tells you *which* of the
+three routes supplied it, which matters when a stale token file silently outranks what you just
+typed into `/plugin`.
 
 A useful server-side check: `lastUsedAt` on a token stays `null` until the guard successfully
 matches it. A freshly created token still showing `null` after a failed setup means that token was
@@ -306,9 +325,11 @@ never actually sent — the plugin is still using an older one.
 
 | Symptom | Cause / fix |
 |---|---|
-| Only `diagnostics` and `setup_project` are listed | Directory isn't linked — run `/setup`. |
-| `401 Unauthorized` / "Invalid token" | Run `diagnostics` and read `token_owner`: it says whether the token is unrecognised or belongs to another project. Note the MCP server only picks up a changed token on restart. |
-| "Backend unavailable" | Backend not running, or `api_url` wrong (default is `http://localhost:3001`, production is a manual change). |
+| **No tools at all** | The MCP server isn't running — almost always no token. Set one via `/plugin` or `~/.ai-project-manager/token` and restart. Don't reconstruct state from the plugin cache; there is nothing to find there. |
+| Only the linking + local tools are listed | Directory isn't linked — run `/thedevelofurr:setup`. Expected, not a fault. |
+| `401 Unauthorized` / "Invalid token" | Run `diagnostics` and read `token` and `token_owner`. Note the MCP server only picks up a changed token on restart, and `token.source` shows which route supplied it. |
+| "Backend unavailable" | Backend not running, or `AIPM_API_URL` points somewhere else — `diagnostics` reports `api_url_source`. |
+| A stale `.ai-project-manager.json` | Pre-0.9.0 leftover. Ignored; `diagnostics` reports it as `stale_local_config`. Delete it. |
 | "SSE: no endpoint event received" | The handshake reached the server but no `endpoint` frame arrived within 10s — usually a proxy buffering SSE. The backend sets `X-Accel-Buffering: no`; any intermediate proxy needs the same. |
 | `SSE rpc failed: HTTP 404` | The backend forgot the session (restart/redeploy). Retried automatically; if it persists, run `reset_connection`. |
 | "RPC timeout" | A call exceeded 30s, or the SSE stream dropped without the bridge noticing. Run `reset_connection`. |
@@ -330,7 +351,13 @@ Worth fixing; documented here so the drift is visible.
   not in either skill, so the model rarely reaches for it.
 - **Version literal.** `mcp-server.js` hard-codes its version in two places (`initialize` and
   `diagnostics`), so it has to be bumped in lockstep with `plugin.json` by hand.
-- **Sessions are in-memory.** `McpController` keeps SSE sessions in a module-level `Map`, so a
-  backend restart or a second replica invalidates live sessions. The bridge now recovers from this
+- **Sessions are in-memory.** Both `McpController` and `McpAccountController` keep SSE sessions in a
+  `Map`, so a backend restart or a second replica invalidates live sessions. The bridge recovers
   transparently, but behind a load balancer the SSE stream and the messages POST must be pinned to
-  the same instance, or every call 404s no matter how often the bridge reconnects.
+  the same instance, or every call 404s no matter how often the bridge reconnects. Queued for the
+  phase 2 transport work — see [plugin-connection-next-steps.md](./plugin-connection-next-steps.md).
+- **Schema is applied by `synchronize: true`.** `user_api_tokens` and `workspace_links` were created
+  that way. Migrations should land before the OAuth tables.
+- **Moving a directory silently breaks the link.** It's keyed on the path, so a rename produces
+  `{linked: false}` and setup has to run again. Matching on the git remote as a fallback would fix
+  it — the data is already stored.
