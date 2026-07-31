@@ -263,15 +263,43 @@ guessing them.
 ## Distribution
 
 Published from the public repo
-[`Jun-Alcantara/cloud-context`](https://github.com/Jun-Alcantara/cloud-context), which holds a copy
-of `ai-project-manager-plugin/` at its root plus its own `.claude-plugin/marketplace.json`. The
-monorepo copy stays the source of truth and is synced across on release. A local marketplace at the
-monorepo root (same name, `junalcantara`) is used for development — a machine should add one or the
-other, not both.
+[`Jun-Alcantara/cloud-context`](https://github.com/Jun-Alcantara/cloud-context), whose root **is**
+`ai-project-manager-plugin/` — the same files, connected by `git subtree`, not a copy. The
+directory carries its own `.claude-plugin/marketplace.json` (`"source": "./"`) so it stands alone
+once published.
 
-To ship an edit: bump `version` in `.claude-plugin/plugin.json`, sync to `cloud-context`, push to
-its default branch, then `/plugin marketplace update junalcantara` and restart Claude Code. Full
-notes in `ai-project-manager-plugin/DEPLOYMENT.md`.
+```
+git remote add cloud-context git@github.com:Jun-Alcantara/cloud-context.git   # once per clone
+git subtree push --prefix=ai-project-manager-plugin cloud-context main         # to ship
+```
+
+This replaced a copy-the-directory-into-a-scratch-clone routine that silently let the two sides
+drift — `commands/specify.md` and `DEPLOYMENT.md` had each diverged by 2026-07-31, and the
+published `README.md` and `marketplace.json` did not exist in the monorepo at all. With a subtree
+there is only one set of files, so drift is not representable.
+
+To ship an edit: bump `version` in `ai-project-manager-plugin/.claude-plugin/plugin.json` (and the
+two hard-coded literals in `mcp-server.js`), commit to `main`, `subtree push`, then
+`/plugin marketplace update junalcantara` and restart Claude Code. Full notes in
+`ai-project-manager-plugin/DEPLOYMENT.md`.
+
+### Local development install
+
+A second marketplace at the **monorepo root** (`.claude-plugin/marketplace.json`, source
+`./ai-project-manager-plugin`) installs the working tree directly, so plugin edits can be tested
+before they are published:
+
+```
+/plugin marketplace add /home/jun/projects/ai-project-manager
+/plugin install thedevelofurr@junalcantara
+```
+
+After editing anything under `ai-project-manager-plugin/`: bump `version`, then
+`/plugin marketplace update junalcantara`, then restart Claude Code — the version bump is what the
+update checks, so an edit without one appears to do nothing.
+
+Both marketplaces are named `junalcantara`, so a single machine must add either the local one or
+`cloud-context`, never both.
 
 **The plugin and backend version together.** 0.9.0 speaks only to `/api/mcp/sse`, so it requires a
 backend with the account-scoped endpoint.
