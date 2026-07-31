@@ -121,7 +121,48 @@ Actions:
 - get_task: get task with its comments, subtasks, and ancestor chain (requires boardId, taskId)
 - create_comment: add a comment to a task (requires boardId, taskId, content)
 
-Task descriptions and comments use GitHub-Flavored Markdown.`,
+DESCRIPTION & COMMENT FORMATTING:
+Task descriptions and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
+
+HEADINGS:
+# H1 (top-level)    ## H2 (section)    ### H3 (subsection)
+BlockNote renders headings one through six; prefer ## and ### inside a description.
+
+TEXT STYLES:
+**bold**   _italic_   ~~strikethrough~~   \`inline code\`
+
+CODE BLOCKS (always tag the language so it highlights):
+\`\`\`typescript
+const x = 1;
+\`\`\`
+
+LISTS:
+- bullet item
+1. numbered item
+- [ ] unchecked task
+- [x] completed task
+
+TABLES:
+| Col A | Col B |
+|-------|-------|
+| val1  | val2  |
+
+BLOCKQUOTES:
+> quoted text
+
+LINKS AND IMAGES:
+[label](https://example.com)    ![alt](https://example.com/img.png)
+
+DIVIDER:
+---
+
+BEST PRACTICES:
+- Give every non-trivial task a structured description: a short overview paragraph, then ## sections such as Overview, Acceptance Criteria, Notes.
+- Use checklists for acceptance criteria and action items — they stay checkable in the editor.
+- Use tables for structured data (endpoints, config values, options).
+- Use fenced code blocks with a language for snippets, commands, and terminal output.
+- Separate blocks with a blank line; the parser needs it to end a list or paragraph.
+- For a short or trivial task a couple of plain sentences is fine — do not over-format.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -145,8 +186,16 @@ Task descriptions and comments use GitHub-Flavored Markdown.`,
           },
           name: { type: 'string', description: 'Board or column name' },
           title: { type: 'string', description: 'Task title' },
-          description: { type: 'string', description: 'Description in markdown' },
-          content: { type: 'string', description: 'Comment content in markdown' },
+          description: {
+            type: 'string',
+            description:
+              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. See DESCRIPTION & COMMENT FORMATTING in the tool description.',
+          },
+          content: {
+            type: 'string',
+            description:
+              'Comment content as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. Same supported syntax as a task description.',
+          },
           position: { type: 'number', description: 'Column or task position' },
         },
         required: ['action'],
