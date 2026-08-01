@@ -118,8 +118,12 @@ Actions:
 - update_task: update a task's title or description (requires boardId, taskId, optional title/description)
 - move_task: move a task to a different column (requires boardId, taskId, columnId, position)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
-- get_task: get task with its comments, subtasks, and ancestor chain (requires boardId, taskId)
+- get_task: get task with its comments, subtasks, ancestor chain, and attached context documents (requires boardId, taskId)
 - create_comment: add a comment to a task (requires boardId, taskId, content)
+- attach_document: write a markdown context document onto a task, optionally announcing it with a comment (requires boardId, taskId, title, content; optional slug, comment, expectedVersion). See CONTEXT DOCUMENTS below.
+- list_documents: list a task's context documents without their bodies (requires boardId, taskId)
+- get_document: read one context document in full (requires boardId, and either documentId or both taskId and slug)
+- delete_document: permanently delete a context document and its version history (requires boardId, documentId)
 
 DESCRIPTION & COMMENT FORMATTING:
 Task descriptions and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
@@ -162,7 +166,16 @@ BEST PRACTICES:
 - Use tables for structured data (endpoints, config values, options).
 - Use fenced code blocks with a language for snippets, commands, and terminal output.
 - Separate blocks with a blank line; the parser needs it to end a list or paragraph.
-- For a short or trivial task a couple of plain sentences is fine — do not over-format.`,
+- For a short or trivial task a couple of plain sentences is fine — do not over-format.
+
+CONTEXT DOCUMENTS:
+A context document is a markdown dossier attached to a task — the research and technical detail that would clutter a stakeholder-facing ticket. It renders on its own web page rather than in BlockNote, so full GitHub-Flavored Markdown is welcome: long content, deep headings, wide tables, and fenced code blocks all survive intact. attach_document returns a \`url\` that is a real link worth showing the user. Keep a document under 256 KB.
+
+Each document is filed under a \`slug\` that is unique within its task, e.g. "implementation-context". That is what lets a later run refresh a document instead of stacking duplicates — and it is also the hazard:
+
+WRITING TO A SLUG THAT ALREADY EXISTS REPLACES THE WHOLE DOCUMENT. Always call get_document first, merge your changes into what is already there, and send the complete merged text back along with the \`expectedVersion\` you read. Never send only your new findings — you will delete everything the previous run learned. Previous versions are kept, but recovering one is a manual step for a human.
+
+If \`expectedVersion\` does not match what is stored, the call is rejected and tells you the current version: read again, re-merge, and retry. Pass \`comment\` to announce the document in the task's comment thread; the chip that opens it moves to that newest comment.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -170,22 +183,41 @@ BEST PRACTICES:
             type: 'string',
             description: 'The action to perform',
             enum: [
-              'list_boards', 'get_board', 'create_board', 'update_board',
-              'delete_board', 'create_column', 'update_column', 'delete_column',
-              'create_task', 'update_task', 'move_task', 'delete_task',
-              'get_task', 'create_comment',
+              'list_boards',
+              'get_board',
+              'create_board',
+              'update_board',
+              'delete_board',
+              'create_column',
+              'update_column',
+              'delete_column',
+              'create_task',
+              'update_task',
+              'move_task',
+              'delete_task',
+              'get_task',
+              'create_comment',
+              'attach_document',
+              'list_documents',
+              'get_document',
+              'delete_document',
             ],
           },
           boardId: { type: 'string', description: 'Board ID' },
           columnId: { type: 'string', description: 'Column ID' },
           taskId: { type: 'string', description: 'Task ID' },
+          documentId: { type: 'string', description: 'Context document ID' },
           parentTaskId: {
             type: 'string',
             description:
               'Parent task ID (optional for create_task) — nests the new task as a subtask instead of a board card. Must be a top-level task; subtasks cannot have subtasks.',
           },
           name: { type: 'string', description: 'Board or column name' },
-          title: { type: 'string', description: 'Task title' },
+          title: {
+            type: 'string',
+            description:
+              'Task title, or the context document title for attach_document.',
+          },
           description: {
             type: 'string',
             description:
@@ -194,7 +226,22 @@ BEST PRACTICES:
           content: {
             type: 'string',
             description:
-              'Comment content as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. Same supported syntax as a task description.',
+              'Comment content for create_comment, or the document body for attach_document. Both are GitHub-Flavored Markdown; a comment is rendered in BlockNote, a document on its own web page. See CONTEXT DOCUMENTS in the tool description.',
+          },
+          slug: {
+            type: 'string',
+            description:
+              'Context document slug — lowercase letters, digits and hyphens, unique within the task (e.g. "implementation-context"). Optional for attach_document (derived from the title when omitted); usable with taskId for get_document. Reusing a slug REPLACES that document.',
+          },
+          comment: {
+            type: 'string',
+            description:
+              'Optional for attach_document — a short comment announcing the document in the task thread. The chip that opens the document is shown on this comment.',
+          },
+          expectedVersion: {
+            type: 'number',
+            description:
+              'Optional for attach_document — the version you read with get_document. The write is rejected if the stored version has moved on, so a concurrent update is never silently overwritten.',
           },
           position: { type: 'number', description: 'Column or task position' },
         },

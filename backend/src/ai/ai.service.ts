@@ -279,10 +279,7 @@ export class AiService {
     map.set(searchCodeTool.name, searchCodeTool);
     map.set(writeDocumentTool.name, writeDocumentTool);
     map.set(readFeatureTool.name, readFeatureTool);
-    const kanbanTool = createKanbanManageTool(
-      this.kanbanService,
-      this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
-    );
+    const kanbanTool = createKanbanManageTool(this.kanbanService);
     map.set(kanbanTool.name, kanbanTool);
     const slackHistoryTool = createSlackFetchHistoryTool(
       this.sessionRepo,

@@ -2,7 +2,8 @@
 
 import { Button } from "@heroui/react";
 import { TrashIcon } from "@heroicons/react/24/outline";
-import type { KanbanComment } from "@/lib/api";
+import type { KanbanComment, KanbanTaskDocumentSummary } from "@/lib/api";
+import { KanbanDocumentChip } from "./document-chip";
 
 function timeAgo(dateStr: string): string {
   const now = Date.now();
@@ -41,20 +42,55 @@ function Avatar({ initials, isAI }: { initials: string; isAI: boolean }) {
 }
 
 export function KanbanCommentList({
+  projectId,
   comments,
+  unlinkedDocuments = [],
   currentUserId,
   onDelete,
+  onDeleteDocument,
 }: {
+  projectId: string;
   comments: KanbanComment[];
+  /**
+   * Documents whose announcing comment was deleted. Surfaced so a document can
+   * never end up in the database with nothing in the UI able to reach it.
+   */
+  unlinkedDocuments?: KanbanTaskDocumentSummary[];
   currentUserId: string;
   onDelete: (commentId: string) => void;
+  onDeleteDocument?: (documentId: string) => void;
 }) {
+  const unlinked =
+    unlinkedDocuments.length > 0 ? (
+      <div className="mb-3 rounded-lg border border-dashed border-border p-3">
+        <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+          Unlinked context
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {unlinkedDocuments.map((document) => (
+            <KanbanDocumentChip
+              key={document.id}
+              projectId={projectId}
+              document={document}
+              onDelete={onDeleteDocument}
+            />
+          ))}
+        </div>
+      </div>
+    ) : null;
+
   if (comments.length === 0) {
-    return <p className="py-4 text-center text-xs text-muted">No comments yet.</p>;
+    return (
+      <>
+        {unlinked}
+        <p className="py-4 text-center text-xs text-muted">No comments yet.</p>
+      </>
+    );
   }
 
   return (
     <div className="flex flex-col gap-3">
+      {unlinked}
       {comments.map((comment) => (
         <div key={comment.id} className="group flex gap-2.5 rounded-lg border border-border bg-surface p-3">
           <Avatar
@@ -75,6 +111,18 @@ export function KanbanCommentList({
             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
               {comment.content}
             </p>
+            {comment.documents?.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {comment.documents.map((document) => (
+                  <KanbanDocumentChip
+                    key={document.id}
+                    projectId={projectId}
+                    document={document}
+                    onDelete={onDeleteDocument}
+                  />
+                ))}
+              </div>
+            )}
           </div>
           {comment.userId && comment.userId === currentUserId && (
             <Button

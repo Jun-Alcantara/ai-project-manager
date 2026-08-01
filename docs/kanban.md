@@ -62,6 +62,39 @@ A board belongs to one project. Each board has columns; each column holds tasks.
 | `createdAt` | `timestamptz` | auto |
 | `updatedAt` | `timestamptz` | auto |
 
+### `kanban_task_documents`
+
+A **context document** is a markdown dossier an agent attaches to a task — the research and technical detail that would clutter a stakeholder-facing ticket. It is not a real file: the content lives in this table, so it is access-controlled with the project rather than world-readable like the blobs under `/uploads/`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | stable across versions, so a shared URL keeps working |
+| `taskId` | `uuid` FK → `kanban_tasks.id` | cascading delete — the task owns the document |
+| `commentId` | `uuid` FK → `kanban_task_comments.id`, nullable | `SET NULL`: deleting a comment must not destroy research |
+| `slug` | `varchar(64)` | upsert key, unique with `taskId` |
+| `title` | `varchar(200)` | chip label and page heading |
+| `content` | `text` | markdown, capped at 256 KB |
+| `byteSize` | `int` | so listings never select `content` |
+| `version` | `int` | starts at 1, incremented on every supersede |
+| `authorUserId` | `varchar`, nullable | null means the in-app AI agent, matching comments |
+| `createdAt` / `updatedAt` | `timestamptz` | auto |
+
+Unique constraint on `(taskId, slug)`. A document whose comment was deleted still appears in the task modal under **Unlinked context**, so a row can never exist that nothing in the UI can reach.
+
+### `kanban_task_document_revisions`
+
+Agents supersede a document by rewriting it whole, so a run that merges badly can silently drop what an earlier run gathered. Every overwrite parks the outgoing text here, in the same transaction that advances the version.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `documentId` | `uuid` FK → `kanban_task_documents.id` | cascading delete |
+| `version` | `int` | the version this snapshot *was* |
+| `title` · `content` · `byteSize` · `authorUserId` | | as they stood before the overwrite |
+| `createdAt` | `timestamptz` | auto |
+
+Unique on `(documentId, version)`.
+
 ### Default columns
 
 When a board is created, three columns are seeded:
@@ -126,6 +159,20 @@ All routes are under `/api/projects/:projectId/kanban` and require a valid JWT (
 ```json
 { "columnId": "new-column-uuid", "position": 1536 }
 ```
+
+### Context documents
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/boards/:boardId/tasks/:taskId/documents` | JWT | Summaries for a task (no `content`) |
+| `GET` | `/documents/:documentId` | JWT | One document in full, plus its task |
+| `GET` | `/documents/:documentId/revisions` | JWT | Version list (no `content`) |
+| `GET` | `/documents/:documentId/revisions/:version` | JWT | One past version, with `content` |
+| `DELETE` | `/documents/:documentId` | JWT | Delete the document and its history |
+
+There is deliberately **no create or update route**: documents are written by agents over MCP. A person can open and delete one, but not author or edit it.
+
+The read/delete routes take a document id without a board id, so the viewer URL stays short enough to paste. Ownership is re-derived server-side (document → task → board → project) and a document in another project returns **404, not 403**, so existence never leaks.
 
 ### Request/response formats
 
@@ -259,6 +306,21 @@ Registered as `kanban` section in `sections-data.ts` and `component-showcase/pag
 
 ---
 
+## MCP actions
+
+`kanban_manage` (defined in `backend/src/ai/mcp/mcp.service.ts`, mirrored for the in-app chat agent in `backend/src/ai/tools/kanban-tools.ts`, both dispatching to `KanbanService.executeToolAction`) carries four document actions alongside its board/column/task ones:
+
+| Action | Params | Returns |
+|---|---|---|
+| `attach_document` | `boardId`, `taskId`, `title`, `content`; optional `slug`, `comment`, `expectedVersion` | `{ id, slug, version, byteSize, created, url, … }` |
+| `list_documents` | `boardId`, `taskId` | summaries, no `content` |
+| `get_document` | `boardId`, and `documentId` **or** (`taskId` + `slug`) | full detail |
+| `delete_document` | `boardId`, `documentId` | `{ deleted: true }` |
+
+`attach_document` writes the comment and the document in one transaction — split across two calls, a failure between them would leave a comment promising a document that was never written.
+
+**Superseding.** Writing to a slug that already exists replaces the whole document: the previous text is snapshotted, `version` increments, and `commentId` re-points to the newest comment (so the chip rides the latest message and the older comment becomes plain prose). Agents are instructed to `get_document` and merge before writing; `expectedVersion` enforces it, rejecting a write whose base version has moved on.
+
 ## Key design decisions
 
 1. **Fractional position ordering** — `positionBetween(before, after)` computes the midpoint. A drag move updates exactly one row. New items append at `lastPosition + 1024`. This avoids bulk reindex writes entirely. The initial gap (1024) provides ~50 midpoint splits before precision becomes a concern, and 10⁹⁰ range before floating-point underflow.
@@ -283,7 +345,10 @@ backend/src/
 │   ├── kanban-board.entity.ts
 │   ├── kanban-column.entity.ts
 │   ├── kanban-task.entity.ts
-│   └── index.ts                          (updated: 3 new exports)
+│   ├── kanban-task-comment.entity.ts
+│   ├── kanban-task-document.entity.ts
+│   ├── kanban-task-document-revision.entity.ts
+│   └── index.ts                          (updated: new exports)
 ├── kanban/
 │   ├── dto/kanban.dto.ts
 │   ├── kanban.controller.ts
@@ -295,9 +360,12 @@ frontend/src/
 ├── app/
 │   ├── (dashboard)/
 │   │   ├── layout.tsx                    (updated: Kanban nav item, isActive prefix, isWidePage)
-│   │   └── projects/[id]/kanban/
-│   │       ├── page.tsx                  Board list
-│   │       └── [boardId]/page.tsx        Board detail (DnD)
+│   │   └── projects/[id]/
+│   │       ├── kanban/
+│   │       │   ├── page.tsx              Board list
+│   │       │   └── [boardId]/page.tsx    Board detail (DnD) + task modal
+│   │       └── documents/[documentId]/
+│   │           └── page.tsx              Context document viewer (new tab)
 │   └── component-showcase/
 │       ├── page.tsx                      (updated: KanbanSection registration)
 │       └── kanban/page.tsx              Standalone showcase subpage
@@ -307,6 +375,8 @@ frontend/src/
 │   │   └── kanban-section.tsx           Showcase static demo
 │   └── kanban/
 │       ├── task-card.tsx                 Presentational task card
-│       └── column-shell.tsx              Presentational column wrapper
-└── lib/api.ts                            (updated: types + 14 kanban methods)
+│       ├── column-shell.tsx              Presentational column wrapper
+│       ├── comment-list.tsx              Comment thread + attachment chips
+│       └── document-chip.tsx             Context document chip (opens a new tab)
+└── lib/api.ts                            (updated: kanban + document types and methods)
 ```

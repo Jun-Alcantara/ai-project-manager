@@ -323,6 +323,40 @@ export interface KanbanComment {
   createdAt: string;
   updatedAt: string;
   user: { id: string; firstName: string; lastName: string } | null;
+  /** Context documents this comment announced. Always present, often empty. */
+  documents: KanbanTaskDocumentSummary[];
+}
+
+/** A context document without its body — what listings carry. */
+export interface KanbanTaskDocumentSummary {
+  id: string;
+  taskId: string;
+  commentId: string | null;
+  slug: string;
+  title: string;
+  byteSize: number;
+  version: number;
+  authorUserId: string | null;
+  author: { id: string; firstName: string; lastName: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KanbanTaskDocument extends KanbanTaskDocumentSummary {
+  content: string;
+  task: { id: string; title: string; boardId: string };
+}
+
+export interface KanbanDocumentRevisionSummary {
+  version: number;
+  title: string;
+  byteSize: number;
+  authorUserId: string | null;
+  createdAt: string;
+}
+
+export interface KanbanDocumentRevision extends KanbanDocumentRevisionSummary {
+  content: string;
 }
 
 export interface KanbanTaskDetail {
@@ -331,6 +365,8 @@ export interface KanbanTaskDetail {
   subtasks: KanbanTask[];
   /** Parent chain, root-first, for the modal breadcrumb. */
   ancestors: { id: string; title: string }[];
+  /** Every document on the task, including any whose comment was deleted. */
+  documents: KanbanTaskDocumentSummary[];
 }
 
 /** A pending request from a CLI/editor to be granted an account token. */
@@ -865,6 +901,46 @@ export const api = {
     ) {
       return request<void>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments/${commentId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listKanbanTaskDocuments(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+    ) {
+      return request<KanbanTaskDocumentSummary[]>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/documents`,
+      );
+    },
+
+    // Addressed by id alone so the viewer URL stays short.
+    getKanbanDocument(projectId: string, documentId: string) {
+      return request<KanbanTaskDocument>(
+        `/api/projects/${projectId}/kanban/documents/${documentId}`,
+      );
+    },
+
+    listKanbanDocumentRevisions(projectId: string, documentId: string) {
+      return request<KanbanDocumentRevisionSummary[]>(
+        `/api/projects/${projectId}/kanban/documents/${documentId}/revisions`,
+      );
+    },
+
+    getKanbanDocumentRevision(
+      projectId: string,
+      documentId: string,
+      version: number,
+    ) {
+      return request<KanbanDocumentRevision>(
+        `/api/projects/${projectId}/kanban/documents/${documentId}/revisions/${version}`,
+      );
+    },
+
+    removeKanbanDocument(projectId: string, documentId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/documents/${documentId}`,
         { method: "DELETE" },
       );
     },

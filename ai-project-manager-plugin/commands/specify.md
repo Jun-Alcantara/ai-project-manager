@@ -25,8 +25,8 @@ of having them.
 
 For the whole run you are **read-only on the repo**. Do not create, edit, or
 delete a single file. Do not run migrations, generators, installs, formatters,
-or tests. Do not start a branch, a commit, or a PR. The only thing this command
-writes anywhere is the kanban ticket.
+or tests. Do not start a branch, a commit, or a PR. The only things this command
+writes anywhere are the kanban ticket and the context document attached to it.
 
 The ticket itself stays at the requirements level too — it describes *what must
 be true*, not *the code that makes it true*. There is **no code in the ticket at
@@ -170,11 +170,10 @@ order:
   undecided, leave the section out entirely; an empty "Open Questions: none" is
   noise.
 - **## Technical Notes** — *only if the research turned up something the
-  planning stage would otherwise have to rediscover.* The one place where
-  specifics are allowed: relative paths, and the names of things that already
-  exist. Keep it to a few bullets, mark it plainly as notes for the implementer
-  and not part of the requirements, and still write no code. Omit it entirely
-  when there's nothing worth carrying forward.
+  planning stage would otherwise have to rediscover.* Keep it to a few bullets
+  and mark it plainly as notes for the implementer rather than requirements.
+  The full technical picture does not go here — it goes in the context document
+  you attach in step 5, so this section stays short and points at that.
 
 Every section above it is written for the stakeholder. This last one is the
 exception, and it earns that by being clearly fenced off — not by letting
@@ -210,38 +209,98 @@ Those two questions in steps 2 and 4 are the only ones allowed here, and only
 when the board or column genuinely can't be resolved on its own. Everything
 else proceeds without checking in.
 
-## 5. Report
+## 5. Attach the research context
+
+The ticket you just filed is deliberately code-free. Everything you learned
+getting there — the paths, the names, the constraints — would be thrown away
+when this run ends, and the planning stage would start by re-reading the same
+files. So write it down where the next agent will find it.
+
+One call, straight after `create_task`:
+
+`kanban_manage` with `action: "attach_document"`, passing the new task's
+`boardId` and `taskId`, `slug: "implementation-context"`, `title:
+"Implementation Context"`, the dossier as `content`, and a one- or two-sentence
+`comment` saying what the document is and who it's for.
+
+**This document is the inverse of the ticket.** Everything **Who reads this**
+bans from the ticket body — file paths, table and column names, class and method
+names, framework vocabulary — belongs *here*, in full. The stakeholder reads the
+ticket; the next agent reads this. Neither has to compromise for the other.
+
+What goes in it:
+
+- Where the work lands: real repo-relative paths, with line references where
+  they help.
+- What already exists and should be reused, and where it lives — the utility,
+  the base class, the pattern the codebase already follows for this.
+- The data model as it actually is: tables, columns, relations, nullability.
+- Auth, permission and ownership boundaries, each with the file that proves it.
+- Integration points and the call path through them.
+- Constraints and gotchas — the thing that will bite whoever builds this.
+- Latent bugs you found, with their **mechanism**. The ticket only gets the
+  consequence; the mechanism goes here.
+- How to run and verify the thing locally.
+- **What you investigated and ruled out, with the reason.** This is the part
+  that stops the next agent repeating your search.
+
+What still does not belong: an implementation plan, a build order, a schema
+design, a file-by-file task list. **The one hard rule survives** — these are
+*findings*, not design. Full GitHub-Flavored Markdown is fine here, including
+fenced code blocks, because it renders on its own web page rather than in
+BlockNote. But "no code" still means no *proposed* code; quoting a snippet that
+already exists, as evidence, is allowed.
+
+Two mechanics worth knowing:
+
+- The slug is fixed at `implementation-context` on purpose. Re-running
+  `/specify` against the same task refreshes that one document instead of
+  stacking duplicates.
+- **If the document already exists, read it before you write.** Call
+  `get_document` first, merge your findings into what is there, and send the
+  complete merged text back with the `expectedVersion` you read. Sending only
+  your new findings deletes everything the earlier run learned.
+
+Keep it under 256 KB; an oversized call comes back telling you the actual size.
+
+The run is still read-only on the repo. The ticket and this document are the
+only things written anywhere.
+
+## 6. Report
 
 Keep it short. The ticket is on the board — the user will read it there, so
 don't reproduce the description in the terminal.
 
-`create_task` returns a `_link`. Give it as a clickable URL on its own line:
+`create_task` returns a `_link` to the ticket and `attach_document` returns a
+`url` to the context document. Give both as clickable URLs on their own lines:
 
 ```
 Created **Add forgot-password flow with emailed reset tokens** in To Do.
 
-https://thedevelofurr.online/projects/.../tasks/...
+https://thedevelofurr.online/projects/.../kanban/...?taskId=...
+https://thedevelofurr.online/projects/.../documents/...
 
 4 user stories, 11 requirements, 9 acceptance criteria. 3 open questions at the
-bottom — worth settling before planning.
+bottom — worth settling before planning. Research context attached: 18 findings
+across 9 files.
 ```
 
 Then add a one-line summary: how many user stories, requirements, and
-acceptance criteria, plus the number of open questions if there are any.
+acceptance criteria, plus the number of open questions if there are any, and a
+few words on what the context document covers.
 
 Planning is the next step, not this one. You may say the spec is ready to plan
 against; do not start planning it, and do not attach a plan to the report.
 
-If the tool returns no `_link`, say the task was created and that no URL came
-back — don't construct a URL by hand.
+If a tool returns no link, say so plainly — don't construct a URL by hand.
 
 ---
 
 ## Notes
 
-- The ticket is the deliverable, and the only one. See **the one hard rule**
-  above: research is read-only, nothing in the repo gets written, and the run
-  ends when the ticket exists.
+- The ticket and its context document are the deliverables, and the only ones.
+  See **the one hard rule** above: research is read-only, nothing in the repo
+  gets written, and the run ends when both exist.
 - Scope the spec to what was asked. Note adjacent work you spotted under Open
   Questions rather than quietly widening the ticket.
 - If the request is large enough to be several tickets, still file one ticket

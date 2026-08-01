@@ -10,6 +10,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  ParseIntPipe,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -244,6 +245,74 @@ export class KanbanController {
       boardId,
       taskId,
       commentId,
+      req.user.id,
+    );
+  }
+
+  @Get('boards/:boardId/tasks/:taskId/documents')
+  listTaskDocuments(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listTaskDocuments(
+      projectId,
+      boardId,
+      taskId,
+      req.user.id,
+    );
+  }
+
+  // Addressed by id alone, without the board, so the viewer URL stays short
+  // enough to paste. Ownership is re-derived inside the service.
+  @Get('documents/:documentId')
+  getDocument(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.getDocument(projectId, documentId, req.user.id);
+  }
+
+  @Get('documents/:documentId/revisions')
+  listDocumentRevisions(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listDocumentRevisions(
+      projectId,
+      documentId,
+      req.user.id,
+    );
+  }
+
+  @Get('documents/:documentId/revisions/:version')
+  getDocumentRevision(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Param('version', ParseIntPipe) version: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.getDocumentRevision(
+      projectId,
+      documentId,
+      version,
+      req.user.id,
+    );
+  }
+
+  @Delete('documents/:documentId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  deleteDocument(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.deleteDocument(
+      projectId,
+      documentId,
       req.user.id,
     );
   }

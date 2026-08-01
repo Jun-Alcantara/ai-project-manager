@@ -47,6 +47,31 @@ Use the `kanban_manage` MCP tool to manage kanban boards for the linked project 
 There is no separate action for reading or deleting comments — use `get_task`,
 which returns the task with all of its comments.
 
+### Context documents
+
+| Action            | Requires                                              | Description                              |
+| ----------------- | ----------------------------------------------------- | ---------------------------------------- |
+| `attach_document` | `boardId`, `taskId`, `title`, `content`               | Write a markdown document onto a task    |
+| `list_documents`  | `boardId`, `taskId`                                   | List documents without their bodies      |
+| `get_document`    | `boardId`, and `documentId` or (`taskId` + `slug`)    | Read one document in full                |
+| `delete_document` | `boardId`, `documentId`                               | Delete a document and its history        |
+
+`attach_document` also takes an optional `slug` (derived from the title when
+omitted), a `comment` announcing the document in the task thread, and an
+`expectedVersion`.
+
+A context document is where technical detail lives — research, paths, schema
+facts, constraints — separate from a ticket body written for stakeholders. It
+renders on its own web page rather than in BlockNote, so full GitHub-Flavored
+Markdown survives: long content, wide tables, fenced code blocks. Documents are
+read-only in the web UI; a person can open and delete one but not edit it.
+
+Each document is filed under a `slug` unique within its task, so a later run
+refreshes it instead of stacking duplicates. **Writing to an existing slug
+replaces the whole document** — call `get_document` first, merge into what is
+there, and send the complete merged text back with the `expectedVersion` you
+read. Previous versions are kept, but recovering one is a manual step.
+
 ## Writing descriptions and comments
 
 Task descriptions and comments are displayed in a **BlockNote** rich-text

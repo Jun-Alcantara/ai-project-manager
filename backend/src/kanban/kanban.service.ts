@@ -4,12 +4,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
+import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
 import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import { KanbanTaskDocument } from '../entities/kanban-task-document.entity';
+import { KanbanTaskDocumentRevision } from '../entities/kanban-task-document-revision.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
   CreateBoardDto,
@@ -24,6 +27,11 @@ import {
 
 const POSITION_STEP = 1024;
 const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
+
+/** Generous for research notes, small enough that a task open stays cheap. */
+export const MAX_DOCUMENT_BYTES = 256 * 1024;
+const DOCUMENT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_DOCUMENT_TITLE_LENGTH = 200;
 
 /** The assignee fields safe to expose — never the raw User row. */
 export interface TaskAssignee {
@@ -53,6 +61,8 @@ export interface TaskWithDetails {
   comments: CommentWithUser[];
   subtasks: TaskWithSubtaskCount[];
   ancestors: TaskAncestor[];
+  /** Every document on the task, including ones whose comment is gone. */
+  documents: TaskDocumentSummary[];
 }
 
 export interface CommentWithUser {
@@ -63,6 +73,39 @@ export interface CommentWithUser {
   createdAt: Date;
   updatedAt: Date;
   user: { id: string; firstName: string; lastName: string } | null;
+  documents: TaskDocumentSummary[];
+}
+
+/** A context document without its body — safe to load on every task open. */
+export interface TaskDocumentSummary {
+  id: string;
+  taskId: string;
+  commentId: string | null;
+  slug: string;
+  title: string;
+  byteSize: number;
+  version: number;
+  authorUserId: string | null;
+  author: { id: string; firstName: string; lastName: string } | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface TaskDocumentDetail extends TaskDocumentSummary {
+  content: string;
+  task: { id: string; title: string; boardId: string };
+}
+
+export interface TaskDocumentRevisionSummary {
+  version: number;
+  title: string;
+  byteSize: number;
+  authorUserId: string | null;
+  createdAt: Date;
+}
+
+export interface TaskDocumentRevisionDetail extends TaskDocumentRevisionSummary {
+  content: string;
 }
 
 @Injectable()
@@ -76,10 +119,37 @@ export class KanbanService {
     private readonly taskRepo: Repository<KanbanTask>,
     @InjectRepository(KanbanTaskComment)
     private readonly commentRepo: Repository<KanbanTaskComment>,
+    @InjectRepository(KanbanTaskDocument)
+    private readonly documentRepo: Repository<KanbanTaskDocument>,
+    @InjectRepository(KanbanTaskDocumentRevision)
+    private readonly revisionRepo: Repository<KanbanTaskDocumentRevision>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly projectsService: ProjectsService,
+    private readonly configService: ConfigService,
+    private readonly dataSource: DataSource,
   ) {}
+
+  private frontendUrl(): string {
+    return (
+      this.configService.get<string>('FRONTEND_URL') ?? 'http://localhost:3000'
+    ).replace(/\/+$/, '');
+  }
+
+  /** The web page a context document is read on. */
+  private documentUrl(projectId: string, documentId: string): string {
+    return `${this.frontendUrl()}/projects/${projectId}/documents/${documentId}`;
+  }
+
+  /** A board, or a board with one task's modal already open. */
+  private boardUrl(
+    projectId: string,
+    boardId: string,
+    taskId?: string,
+  ): string {
+    const base = `${this.frontendUrl()}/projects/${projectId}/kanban/${boardId}`;
+    return taskId ? `${base}?taskId=${taskId}` : base;
+  }
 
   /** Resolves the assignee of each task in one query, keyed by user id. */
   private async loadAssignees(
@@ -125,6 +195,117 @@ export class KanbanService {
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
     const assignees = await this.loadAssignees(tasks);
     return tasks.map((task) => this.toTaskView(task, assignees));
+  }
+
+  /** The comment shape the API exposes — never the raw User row. */
+  private toCommentView(
+    comment: KanbanTaskComment,
+    documents: TaskDocumentSummary[] = [],
+  ): CommentWithUser {
+    return {
+      id: comment.id,
+      taskId: comment.taskId,
+      userId: comment.userId,
+      content: comment.content,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      user: comment.user
+        ? {
+            id: comment.user.id,
+            firstName: comment.user.firstName,
+            lastName: comment.user.lastName,
+          }
+        : null,
+      documents,
+    };
+  }
+
+  private toDocumentSummary(
+    document: KanbanTaskDocument,
+    author?: { id: string; firstName: string; lastName: string } | null,
+  ): TaskDocumentSummary {
+    return {
+      id: document.id,
+      taskId: document.taskId,
+      commentId: document.commentId,
+      slug: document.slug,
+      title: document.title,
+      byteSize: document.byteSize,
+      version: document.version,
+      authorUserId: document.authorUserId,
+      author: author ?? null,
+      createdAt: document.createdAt,
+      updatedAt: document.updatedAt,
+    };
+  }
+
+  /**
+   * Summaries for a task, deliberately without `content` — a document can be
+   * 256 KB and this runs on every task open.
+   */
+  private async loadTaskDocuments(
+    taskId: string,
+  ): Promise<TaskDocumentSummary[]> {
+    const documents = await this.documentRepo.find({
+      where: { taskId },
+      select: {
+        id: true,
+        taskId: true,
+        commentId: true,
+        slug: true,
+        title: true,
+        byteSize: true,
+        version: true,
+        authorUserId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      order: { createdAt: 'ASC' },
+    });
+    const authors = await this.loadDocumentAuthors(documents);
+    return documents.map((document) =>
+      this.toDocumentSummary(
+        document,
+        document.authorUserId
+          ? (authors.get(document.authorUserId) ?? null)
+          : null,
+      ),
+    );
+  }
+
+  private async loadDocumentAuthors(
+    documents: KanbanTaskDocument[],
+  ): Promise<Map<string, { id: string; firstName: string; lastName: string }>> {
+    const ids = [
+      ...new Set(
+        documents
+          .map((document) => document.authorUserId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+
+    const users = await this.userRepo.find({ where: { id: In(ids) } });
+    return new Map(
+      users.map((user) => [
+        user.id,
+        { id: user.id, firstName: user.firstName, lastName: user.lastName },
+      ]),
+    );
+  }
+
+  /** Groups a task's documents by the comment that shows them. */
+  private groupDocumentsByComment(
+    documents: TaskDocumentSummary[],
+  ): Map<string, TaskDocumentSummary[]> {
+    const grouped = new Map<string, TaskDocumentSummary[]>();
+    for (const document of documents) {
+      if (!document.commentId) continue;
+      const existing = grouped.get(document.commentId);
+      if (existing) existing.push(document);
+      else grouped.set(document.commentId, [document]);
+    }
+    return grouped;
   }
 
   /**
@@ -396,25 +577,16 @@ export class KanbanService {
     const subtasks = (await this.withSubtaskCounts(boardTasks)).filter(
       (t) => t.parentTaskId === taskId,
     );
+    const documents = await this.loadTaskDocuments(taskId);
+    const byComment = this.groupDocumentsByComment(documents);
     return {
       task: (await this.toTaskViews([task]))[0],
       subtasks,
       ancestors: this.buildAncestors(boardTasks, task),
-      comments: comments.map((c) => ({
-        id: c.id,
-        taskId: c.taskId,
-        userId: c.userId,
-        content: c.content,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        user: c.user
-          ? {
-              id: c.user.id,
-              firstName: c.user.firstName,
-              lastName: c.user.lastName,
-            }
-          : null,
-      })),
+      comments: comments.map((c) =>
+        this.toCommentView(c, byComment.get(c.id) ?? []),
+      ),
+      documents,
     };
   }
 
@@ -435,21 +607,7 @@ export class KanbanService {
       relations: { user: true },
     });
     if (!fresh) throw new NotFoundException('Comment not found');
-    return {
-      id: fresh.id,
-      taskId: fresh.taskId,
-      userId: fresh.userId,
-      content: fresh.content,
-      createdAt: fresh.createdAt,
-      updatedAt: fresh.updatedAt,
-      user: fresh.user
-        ? {
-            id: fresh.user.id,
-            firstName: fresh.user.firstName,
-            lastName: fresh.user.lastName,
-          }
-        : null,
-    };
+    return this.toCommentView(fresh);
   }
 
   async listComments(
@@ -465,21 +623,12 @@ export class KanbanService {
       relations: { user: true },
       order: { createdAt: 'ASC' },
     });
-    return comments.map((c) => ({
-      id: c.id,
-      taskId: c.taskId,
-      userId: c.userId,
-      content: c.content,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
-      user: c.user
-        ? {
-            id: c.user.id,
-            firstName: c.user.firstName,
-            lastName: c.user.lastName,
-          }
-        : null,
-    }));
+    const byComment = this.groupDocumentsByComment(
+      await this.loadTaskDocuments(taskId),
+    );
+    return comments.map((c) =>
+      this.toCommentView(c, byComment.get(c.id) ?? []),
+    );
   }
 
   async deleteComment(
@@ -499,6 +648,269 @@ export class KanbanService {
       throw new NotFoundException('Comment not found');
     }
     await this.commentRepo.remove(comment);
+  }
+
+  private slugifyDocumentTitle(title: string): string {
+    const slug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64)
+      .replace(/-+$/, '');
+    return slug || 'context';
+  }
+
+  /**
+   * Everything is checked before a single row is written, so a rejected call
+   * can never leave a comment promising a document that does not exist.
+   */
+  private validateDocumentInput(params: {
+    slug?: string | null;
+    title: string;
+    content: string;
+  }): { slug: string; title: string; content: string; byteSize: number } {
+    const title = (params.title ?? '').trim();
+    if (!title) {
+      throw new BadRequestException('Document title is required');
+    }
+    if (title.length > MAX_DOCUMENT_TITLE_LENGTH) {
+      throw new BadRequestException(
+        `Document title is ${title.length} characters; the limit is ${MAX_DOCUMENT_TITLE_LENGTH}.`,
+      );
+    }
+
+    const slug = (params.slug ?? '').trim() || this.slugifyDocumentTitle(title);
+    if (!DOCUMENT_SLUG_PATTERN.test(slug)) {
+      throw new BadRequestException(
+        `Invalid slug "${slug}". Use lowercase letters, digits and hyphens, starting with a letter or digit, up to 64 characters.`,
+      );
+    }
+
+    const content = params.content ?? '';
+    if (!content.trim()) {
+      throw new BadRequestException('Document content is required');
+    }
+    const byteSize = Buffer.byteLength(content, 'utf8');
+    if (byteSize > MAX_DOCUMENT_BYTES) {
+      throw new BadRequestException(
+        `Document is ${Math.round(byteSize / 1024)} KB; the limit is ${MAX_DOCUMENT_BYTES / 1024} KB. Trim it or split it into two documents.`,
+      );
+    }
+
+    return { slug, title, content, byteSize };
+  }
+
+  /**
+   * Creates a document, or replaces one already filed under the same slug.
+   *
+   * A supersede parks the outgoing text in `kanban_task_document_revisions`
+   * inside the same transaction, so a version can never advance without leaving
+   * its predecessor behind. The id is stable across versions, which is what
+   * keeps an already-shared URL pointing at the refreshed content.
+   */
+  private async upsertTaskDocumentWith(
+    manager: EntityManager,
+    params: {
+      taskId: string;
+      slug?: string | null;
+      title: string;
+      content: string;
+      commentId?: string | null;
+      authorUserId?: string | null;
+      expectedVersion?: number | null;
+    },
+  ): Promise<{ document: KanbanTaskDocument; created: boolean }> {
+    const { slug, title, content, byteSize } =
+      this.validateDocumentInput(params);
+
+    const documents = manager.getRepository(KanbanTaskDocument);
+    const revisions = manager.getRepository(KanbanTaskDocumentRevision);
+
+    const existing = await documents.findOne({
+      where: { taskId: params.taskId, slug },
+    });
+
+    if (!existing) {
+      if (params.expectedVersion != null) {
+        throw new BadRequestException(
+          `No document with slug "${slug}" on this task yet, so there is no version ${params.expectedVersion} to replace. Omit expectedVersion to create it.`,
+        );
+      }
+      const created = await documents.save(
+        documents.create({
+          taskId: params.taskId,
+          commentId: params.commentId ?? null,
+          slug,
+          title,
+          content,
+          byteSize,
+          version: 1,
+          authorUserId: params.authorUserId ?? null,
+        }),
+      );
+      return { document: created, created: true };
+    }
+
+    if (
+      params.expectedVersion != null &&
+      params.expectedVersion !== existing.version
+    ) {
+      throw new BadRequestException(
+        `Document "${slug}" is at version ${existing.version}, but you read version ${params.expectedVersion}. Call get_document again, re-merge your changes, and retry.`,
+      );
+    }
+
+    await revisions.save(
+      revisions.create({
+        documentId: existing.id,
+        version: existing.version,
+        title: existing.title,
+        content: existing.content,
+        byteSize: existing.byteSize,
+        authorUserId: existing.authorUserId,
+      }),
+    );
+
+    existing.title = title;
+    existing.content = content;
+    existing.byteSize = byteSize;
+    existing.version += 1;
+    // Only re-point when a new comment announced it, so a document written
+    // without one keeps the chip it already has.
+    if (params.commentId) {
+      existing.commentId = params.commentId;
+    }
+    if (params.authorUserId !== undefined) {
+      existing.authorUserId = params.authorUserId ?? null;
+    }
+
+    const saved = await documents.save(existing);
+    return { document: saved, created: false };
+  }
+
+  async listTaskDocuments(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    userId: string,
+  ): Promise<TaskDocumentSummary[]> {
+    await this.findBoard(projectId, boardId, userId);
+    await this.findTask(boardId, taskId);
+    return this.loadTaskDocuments(taskId);
+  }
+
+  /**
+   * Documents are addressed by id alone so the viewer URL stays short, which
+   * means ownership is re-derived here: document → task → board → project.
+   */
+  private async findDocumentForProject(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<KanbanTaskDocument> {
+    await this.projectsService.findOne(projectId, userId);
+    const document = await this.documentRepo.findOne({
+      where: { id: documentId },
+      relations: { task: { board: true } },
+    });
+    // 404 rather than 403: a document in another project must not be
+    // distinguishable from one that does not exist.
+    if (!document || document.task?.board?.projectId !== projectId) {
+      throw new NotFoundException('Document not found');
+    }
+    return document;
+  }
+
+  async getDocument(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<TaskDocumentDetail> {
+    const document = await this.findDocumentForProject(
+      projectId,
+      documentId,
+      userId,
+    );
+    const authors = await this.loadDocumentAuthors([document]);
+    return {
+      ...this.toDocumentSummary(
+        document,
+        document.authorUserId
+          ? (authors.get(document.authorUserId) ?? null)
+          : null,
+      ),
+      content: document.content,
+      task: {
+        id: document.task.id,
+        title: document.task.title,
+        boardId: document.task.boardId,
+      },
+    };
+  }
+
+  /**
+   * Any project member may delete, deliberately unlike `deleteComment`'s
+   * author-only rule: documents written by the in-app agent have no author, so
+   * an author-only check would make them undeletable.
+   */
+  async deleteDocument(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<void> {
+    const document = await this.findDocumentForProject(
+      projectId,
+      documentId,
+      userId,
+    );
+    await this.documentRepo.remove(document);
+  }
+
+  async listDocumentRevisions(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<TaskDocumentRevisionSummary[]> {
+    await this.findDocumentForProject(projectId, documentId, userId);
+    const revisions = await this.revisionRepo.find({
+      where: { documentId },
+      select: {
+        version: true,
+        title: true,
+        byteSize: true,
+        authorUserId: true,
+        createdAt: true,
+      },
+      order: { version: 'DESC' },
+    });
+    return revisions.map((revision) => ({
+      version: revision.version,
+      title: revision.title,
+      byteSize: revision.byteSize,
+      authorUserId: revision.authorUserId,
+      createdAt: revision.createdAt,
+    }));
+  }
+
+  async getDocumentRevision(
+    projectId: string,
+    documentId: string,
+    version: number,
+    userId: string,
+  ): Promise<TaskDocumentRevisionDetail> {
+    await this.findDocumentForProject(projectId, documentId, userId);
+    const revision = await this.revisionRepo.findOne({
+      where: { documentId, version },
+    });
+    if (!revision) throw new NotFoundException('Revision not found');
+    return {
+      version: revision.version,
+      title: revision.title,
+      byteSize: revision.byteSize,
+      authorUserId: revision.authorUserId,
+      createdAt: revision.createdAt,
+      content: revision.content,
+    };
   }
 
   private async findBoard(
@@ -672,7 +1084,10 @@ export class KanbanService {
           }),
         );
         await this.columnRepo.save(defaultColumns);
-        return JSON.stringify(board);
+        return JSON.stringify({
+          ...board,
+          _link: this.boardUrl(projectId, board.id),
+        });
       }
 
       case 'update_board': {
@@ -752,7 +1167,10 @@ export class KanbanService {
             position,
           }),
         );
-        return JSON.stringify(task);
+        return JSON.stringify({
+          ...task,
+          _link: this.boardUrl(projectId, boardId, task.id),
+        });
       }
 
       case 'update_task': {
@@ -803,27 +1221,18 @@ export class KanbanService {
           where: { boardId },
           order: { position: 'ASC' },
         });
+        const documents = await this.loadTaskDocuments(taskId);
+        const byComment = this.groupDocumentsByComment(documents);
         return JSON.stringify({
           task,
           subtasks: (await this.withSubtaskCounts(boardTasks)).filter(
             (t) => t.parentTaskId === taskId,
           ),
           ancestors: this.buildAncestors(boardTasks, task),
-          comments: comments.map((c) => ({
-            id: c.id,
-            taskId: c.taskId,
-            userId: c.userId,
-            content: c.content,
-            createdAt: c.createdAt,
-            updatedAt: c.updatedAt,
-            user: c.user
-              ? {
-                  id: c.user.id,
-                  firstName: c.user.firstName,
-                  lastName: c.user.lastName,
-                }
-              : null,
-          })),
+          comments: comments.map((c) =>
+            this.toCommentView(c, byComment.get(c.id) ?? []),
+          ),
+          documents,
         });
       }
 
@@ -842,10 +1251,148 @@ export class KanbanService {
         return JSON.stringify(comment);
       }
 
+      case 'attach_document': {
+        const boardId = this.requireParam(params, 'boardId');
+        const taskId = this.requireParam(params, 'taskId');
+        const title = this.requireParam(params, 'title');
+        const content = this.requireParam(params, 'content');
+        await this.findBoardByProject(boardId, projectId);
+        await this.findTaskByBoard(taskId, boardId);
+
+        const announcement = (sanitize(params.comment) as string) ?? null;
+        const expectedVersion = sanitize(params.expectedVersion) as
+          number | undefined;
+
+        // One call does both halves. Split across two, a failure between them
+        // leaves a comment promising a document that was never written.
+        const { document, created } = await this.dataSource.transaction(
+          async (manager) => {
+            let commentId: string | null = null;
+            if (announcement?.trim()) {
+              const comments = manager.getRepository(KanbanTaskComment);
+              const saved = await comments.save(
+                comments.create({
+                  taskId,
+                  userId: userId ?? null,
+                  content: announcement,
+                }),
+              );
+              commentId = saved.id;
+            }
+            return this.upsertTaskDocumentWith(manager, {
+              taskId,
+              slug: (sanitize(params.slug) as string) ?? null,
+              title,
+              content,
+              commentId,
+              authorUserId: userId ?? null,
+              expectedVersion: expectedVersion ?? null,
+            });
+          },
+        );
+
+        return JSON.stringify({
+          id: document.id,
+          taskId: document.taskId,
+          commentId: document.commentId,
+          slug: document.slug,
+          title: document.title,
+          version: document.version,
+          byteSize: document.byteSize,
+          created,
+          url: this.documentUrl(projectId, document.id),
+        });
+      }
+
+      case 'list_documents': {
+        const boardId = this.requireParam(params, 'boardId');
+        const taskId = this.requireParam(params, 'taskId');
+        await this.findBoardByProject(boardId, projectId);
+        await this.findTaskByBoard(taskId, boardId);
+        const documents = await this.loadTaskDocuments(taskId);
+        return JSON.stringify(
+          documents.map((document) => ({
+            ...document,
+            url: this.documentUrl(projectId, document.id),
+          })),
+        );
+      }
+
+      case 'get_document': {
+        const boardId = this.requireParam(params, 'boardId');
+        await this.findBoardByProject(boardId, projectId);
+        const documentId = sanitize(params.documentId) as string | undefined;
+        const slug = sanitize(params.slug) as string | undefined;
+        const taskId = sanitize(params.taskId) as string | undefined;
+
+        let document: KanbanTaskDocument | null = null;
+        if (documentId) {
+          document = await this.documentRepo.findOne({
+            where: { id: documentId },
+            relations: { task: true },
+          });
+        } else if (taskId && slug) {
+          document = await this.documentRepo.findOne({
+            where: { taskId, slug },
+            relations: { task: true },
+          });
+        } else {
+          return JSON.stringify({
+            error:
+              'get_document needs either documentId, or both taskId and slug.',
+          });
+        }
+        if (!document || document.task?.boardId !== boardId) {
+          throw new NotFoundException('Document not found');
+        }
+
+        return JSON.stringify({
+          id: document.id,
+          taskId: document.taskId,
+          commentId: document.commentId,
+          slug: document.slug,
+          title: document.title,
+          version: document.version,
+          byteSize: document.byteSize,
+          authorUserId: document.authorUserId,
+          createdAt: document.createdAt,
+          updatedAt: document.updatedAt,
+          content: document.content,
+          url: this.documentUrl(projectId, document.id),
+        });
+      }
+
+      case 'delete_document': {
+        const boardId = this.requireParam(params, 'boardId');
+        const documentId = this.requireParam(params, 'documentId');
+        await this.findBoardByProject(boardId, projectId);
+        const document = await this.documentRepo.findOne({
+          where: { id: documentId },
+          relations: { task: true },
+        });
+        if (!document || document.task?.boardId !== boardId) {
+          throw new NotFoundException('Document not found');
+        }
+        await this.documentRepo.remove(document);
+        return JSON.stringify({ deleted: true });
+      }
+
       default:
         return JSON.stringify({
-          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment`,
+          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment, attach_document, list_documents, get_document, delete_document`,
         });
     }
+  }
+
+  /**
+   * Tool arguments arrive unvalidated — the MCP layer casts and forwards. A
+   * missing id would otherwise surface as an opaque TypeORM error.
+   */
+  private requireParam(params: Record<string, unknown>, name: string): string {
+    const value = params[name];
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new BadRequestException(`${name} is required`);
+    }
+    return value;
   }
 }

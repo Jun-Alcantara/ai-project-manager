@@ -1,10 +1,9 @@
 import type { AITool } from './tool.interface';
 import type { KanbanService } from '../../kanban/kanban.service';
 
-export function createKanbanManageTool(
-  kanbanService: KanbanService,
-  frontendUrl: string,
-): AITool {
+// `_link` is built by KanbanService now, so both this tool and the MCP server
+// return one — previously only this path did.
+export function createKanbanManageTool(kanbanService: KanbanService): AITool {
   return {
     name: 'kanban_manage',
     description: `Manage kanban boards for the current project. Call this tool FIRST to understand the board state before making changes.
@@ -22,8 +21,12 @@ Actions:
 - update_task: update a task's title or description — same formatting support as create_task (requires boardId, taskId, optional title/description)
 - move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (requires boardId, taskId, columnId, position)
 - delete_task: delete a task (requires boardId, taskId)
-- get_task: get task with all its comments (requires boardId, taskId)
+- get_task: get task with all its comments and attached context documents (requires boardId, taskId)
 - create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (requires boardId, taskId, content)
+- attach_document: write a markdown context document onto a task, optionally announcing it with a comment (requires boardId, taskId, title, content; optional slug, comment, expectedVersion). See CONTEXT DOCUMENTS below.
+- list_documents: list a task's context documents without their bodies (requires boardId, taskId)
+- get_document: read one context document in full (requires boardId, and either documentId or both taskId and slug)
+- delete_document: permanently delete a context document and its version history (requires boardId, documentId)
 
 DESCRIPTION & COMMENT FORMATTING:
 Task descriptions and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
@@ -67,7 +70,12 @@ BEST PRACTICES:
 - Use tables for structured data (APIs, endpoints, config values).
 - Use checklists for action items or subtasks.
 - Use code blocks (with language) for code snippets, commands, or terminal output.
-- For short/trivial tasks a few lines of plain text is fine — no need to over-format.`,
+- For short/trivial tasks a few lines of plain text is fine — no need to over-format.
+
+CONTEXT DOCUMENTS:
+A context document is a markdown dossier attached to a task — research and technical detail that would clutter the ticket itself. It renders on its own web page rather than in BlockNote, so full GitHub-Flavored Markdown survives: long content, wide tables, fenced code blocks. attach_document returns a \`url\` worth showing the user. Keep a document under 256 KB.
+
+Each document is filed under a \`slug\` unique within its task, e.g. "implementation-context", so a later run refreshes it instead of stacking duplicates. That is also the hazard: WRITING TO AN EXISTING SLUG REPLACES THE WHOLE DOCUMENT. Call get_document first, merge into what is there, and send the complete merged text back with the \`expectedVersion\` you read — never just your new findings. Previous versions are kept, but recovering one is a manual step for a human.`,
 
     inputSchema: {
       type: 'object',
@@ -90,6 +98,10 @@ BEST PRACTICES:
             'delete_task',
             'get_task',
             'create_comment',
+            'attach_document',
+            'list_documents',
+            'get_document',
+            'delete_document',
           ],
         },
         boardId: {
@@ -120,7 +132,7 @@ BEST PRACTICES:
         title: {
           type: 'string',
           description:
-            'Task title (required for create_task, optional for update_task)',
+            'Task title (required for create_task, optional for update_task), or the context document title (required for attach_document)',
         },
         description: {
           type: 'string',
@@ -130,7 +142,27 @@ BEST PRACTICES:
         content: {
           type: 'string',
           description:
-            'Comment content in markdown (required for create_comment)',
+            'Comment content in markdown (required for create_comment), or the document body in markdown (required for attach_document)',
+        },
+        documentId: {
+          type: 'string',
+          description:
+            'Context document ID (required for delete_document, optional for get_document)',
+        },
+        slug: {
+          type: 'string',
+          description:
+            'Context document slug — lowercase letters, digits and hyphens, unique within the task. Optional for attach_document (derived from the title when omitted); usable with taskId for get_document. Reusing a slug REPLACES that document.',
+        },
+        comment: {
+          type: 'string',
+          description:
+            'Optional for attach_document — a short comment announcing the document in the task thread.',
+        },
+        expectedVersion: {
+          type: 'number',
+          description:
+            'Optional for attach_document — the version you read with get_document. The write is rejected if the stored version has moved on.',
         },
         position: {
           type: 'number',
@@ -152,39 +184,23 @@ BEST PRACTICES:
       }
 
       try {
-        const result = await kanbanService.executeToolAction(
-          projectId,
-          action,
-          {
-            boardId: input.boardId,
-            columnId: input.columnId,
-            taskId: input.taskId,
-            parentTaskId: input.parentTaskId,
-            name: input.name,
-            title: input.title,
-            description: input.description,
-            content: input.content,
-            position: input.position,
-          },
-        );
-
-        if (action === 'create_board' || action === 'create_task') {
-          const parsed = JSON.parse(result);
-          const boardId =
-            action === 'create_board'
-              ? (parsed as { id: string }).id
-              : ((input.boardId ??
-                  (parsed as { boardId?: string }).boardId) as string);
-
-          const linkPath = `${frontendUrl}/projects/${projectId}/kanban/${boardId}`;
-
-          return JSON.stringify({
-            ...parsed,
-            _link: linkPath,
-          });
-        }
-
-        return result;
+        // Params are hand-listed, so anything missing here is silently dropped
+        // before it reaches the service. Add new fields in both places.
+        return await kanbanService.executeToolAction(projectId, action, {
+          boardId: input.boardId,
+          columnId: input.columnId,
+          taskId: input.taskId,
+          parentTaskId: input.parentTaskId,
+          name: input.name,
+          title: input.title,
+          description: input.description,
+          content: input.content,
+          documentId: input.documentId,
+          slug: input.slug,
+          comment: input.comment,
+          expectedVersion: input.expectedVersion,
+          position: input.position,
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error';
         return JSON.stringify({ error: message });

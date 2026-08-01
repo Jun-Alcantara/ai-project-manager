@@ -91,6 +91,11 @@ export default function KanbanBoardPage() {
     () => taskDetail?.comments ?? [],
     [taskDetail?.comments],
   );
+  // Documents whose announcing comment is gone still need somewhere to live.
+  const unlinkedDocuments = useMemo(
+    () => (taskDetail?.documents ?? []).filter((doc) => !doc.commentId),
+    [taskDetail?.documents],
+  );
   // Guards against an earlier fetch resolving after a faster later one.
   const taskRequestRef = useRef(0);
 
@@ -392,6 +397,31 @@ export default function KanbanBoardPage() {
       }
     },
     [projectId, boardId, openTask],
+  );
+
+  const handleDeleteDocument = useCallback(
+    async (documentId: string) => {
+      if (!openTask) return;
+      const taskId = openTask.id;
+      try {
+        await api.projects.removeKanbanDocument(projectId, documentId);
+        setTaskDetail((prev) =>
+          prev?.task.id === taskId
+            ? {
+                ...prev,
+                documents: prev.documents.filter((d) => d.id !== documentId),
+                comments: prev.comments.map((c) => ({
+                  ...c,
+                  documents: c.documents.filter((d) => d.id !== documentId),
+                })),
+              }
+            : prev,
+        );
+      } catch {
+        // silently fail, matching the comment delete above
+      }
+    },
+    [projectId, openTask],
   );
 
   useEffect(() => {
@@ -1081,9 +1111,12 @@ export default function KanbanBoardPage() {
                     <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <div className="min-h-0 flex-1 overflow-y-auto">
                         <KanbanCommentList
+                          projectId={projectId}
                           comments={comments}
+                          unlinkedDocuments={unlinkedDocuments}
                           currentUserId={user?.id ?? ""}
                           onDelete={handleDeleteComment}
+                          onDeleteDocument={handleDeleteDocument}
                         />
                         <div ref={commentsEndRef} />
                       </div>
