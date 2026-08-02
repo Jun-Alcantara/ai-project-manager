@@ -1,18 +1,17 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { CalendarDate, parseDate } from "@internationalized/date";
 import {
   Avatar,
   Button,
   Calendar,
   DatePicker,
-  Input,
   ListBox,
   Select,
-  TextField,
 } from "@heroui/react";
 import {
+  ArrowTopRightOnSquareIcon,
   CalendarDaysIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -20,7 +19,7 @@ import {
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import type { ProjectMember } from "@/lib/api";
+import type { ProjectMember, ProjectRepository, Repository } from "@/lib/api";
 
 /** Sentinel key: Select can't carry null, and "" collapses to no selection. */
 const UNASSIGNED = "__unassigned__";
@@ -32,16 +31,27 @@ interface TaskAttributesProps {
   /** Calendar day as YYYY-MM-DD, or null when there is no deadline. */
   dueDate: string | null;
   onDueDateChange: (dueDate: string | null) => void;
-  /** Git branch the work lives on, or null when none has been cut yet. */
+  /** Git branch the work lives on, or null when none has been cut yet. Set by
+   *  whoever cuts the branch — the plugin — so it is shown, not edited. */
   branch: string | null;
-  onBranchChange: (branch: string | null) => void;
+  /** The project's repositories, used to turn the branch into a link. */
+  repositories: ProjectRepository[];
   isDisabled?: boolean;
 }
 
 /**
- * One attribute per line: name on the left, its control right-aligned — the
- * same shape as the subtask section header, so the whole block reads as one
- * list of task properties.
+ * GitHub's URL for a branch. The name is encoded per path segment, so a
+ * `feat/foo` branch keeps the slash GitHub expects instead of arriving as %2F.
+ */
+function branchUrl(repository: Repository, branch: string): string {
+  const path = branch.split("/").map(encodeURIComponent).join("/");
+  return `${repository.htmlUrl.replace(/\/$/, "")}/tree/${path}`;
+}
+
+/**
+ * One attribute per line, on a two-column grid: the labels share one edge and
+ * the values share another. Pushing values to the far right instead leaves
+ * three ragged ends, since each control is a different width.
  */
 function AttributeRow({
   icon,
@@ -53,12 +63,14 @@ function AttributeRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-4">
-      <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+    <div className="grid min-h-8 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3">
+      <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
         {icon}
         {label}
       </span>
-      {children}
+      {/* Every control carries its own 8px of padding, so the column is pulled
+          back by the same amount to line the text up with the grid edge. */}
+      <div className="-ml-2 flex min-w-0 items-center">{children}</div>
     </div>
   );
 }
@@ -83,26 +95,12 @@ export function TaskAttributes({
   dueDate,
   onDueDateChange,
   branch,
-  onBranchChange,
+  repositories,
   isDisabled,
 }: TaskAttributesProps) {
-  // Typing is local; the server hears about it once, on blur or Enter. Saving
-  // per keystroke would fire a request for every character of a branch name.
-  const [branchDraft, setBranchDraft] = useState(branch ?? "");
-  // Adjusted during render rather than in an effect: the draft has to follow
-  // the prop when a save lands or another task is opened, and doing it here
-  // avoids rendering the previous task's branch for a frame first.
-  const [syncedBranch, setSyncedBranch] = useState(branch);
-  if (syncedBranch !== branch) {
-    setSyncedBranch(branch);
-    setBranchDraft(branch ?? "");
-  }
-
-  const commitBranch = () => {
-    const next = branchDraft.trim();
-    if (next === (branch ?? "")) return;
-    onBranchChange(next || null);
-  };
+  // A repository row without its repository loaded can't produce a URL, and a
+  // half-rendered link is worse than plain text.
+  const linkable = repositories.filter((r) => r.repository?.htmlUrl);
 
   // A stale assignee (member since removed from the project) would otherwise
   // leave the trigger blank, hiding that anyone is assigned at all.
@@ -123,7 +121,9 @@ export function TaskAttributes({
   }
 
   return (
-    <section className="mt-6 border-t border-border pt-4">
+    // Sits above the description, so the rule that separates it from the rest
+    // of the task belongs underneath rather than on top.
+    <section className="mb-6 shrink-0 border-b border-border pb-4">
       <AttributeRow
         icon={<UserCircleIcon aria-hidden="true" className="size-3.5" />}
         label="Assignee"
@@ -140,7 +140,7 @@ export function TaskAttributes({
               the trigger's `bg-field`/`text-field-foreground` only yield to an
               important override. Inheriting the color keeps the value the same
               weight as the Deadline value beside it. */}
-          <Select.Trigger className="min-w-44 !bg-transparent !text-current hover:!bg-transparent">
+          <Select.Trigger className="!w-fit gap-2 !px-2 !bg-transparent !text-current hover:!bg-transparent">
             <Select.Value />
             <Select.Indicator />
           </Select.Trigger>
@@ -173,7 +173,7 @@ export function TaskAttributes({
       </AttributeRow>
 
       {assigneeUserId !== null && !isKnownMember && (
-        <p className="pb-1 text-right text-xs text-muted">
+        <p className="pb-1 pl-[7.5rem] text-xs text-muted">
           The assigned user is no longer a member of this project.
         </p>
       )}
@@ -191,7 +191,10 @@ export function TaskAttributes({
             }
             isDisabled={isDisabled}
           >
-            <DatePicker.Trigger ref={dueTriggerRef} className="gap-2 text-sm">
+            <DatePicker.Trigger
+              ref={dueTriggerRef}
+              className="!w-fit gap-2 !px-2 text-sm"
+            >
               {dueValue ? (
                 formatDueDate(dueValue)
               ) : (
@@ -241,45 +244,52 @@ export function TaskAttributes({
         icon={<CodeBracketSquareIcon aria-hidden="true" className="size-3.5" />}
         label="Branch"
       >
-        <div className="flex items-center gap-1">
-          <TextField
-            aria-label="Branch"
-            value={branchDraft}
-            onChange={setBranchDraft}
-            isDisabled={isDisabled}
-          >
-            {/* Borderless until focused, so an empty branch reads as a
-                placeholder rather than an empty form field. */}
-            <Input
-              placeholder="No branch yet"
-              autoComplete="off"
-              spellCheck={false}
-              className="min-w-44 !bg-transparent px-2 text-right font-mono text-xs focus:!bg-field"
-              onBlur={commitBranch}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.currentTarget.blur();
-                } else if (event.key === "Escape") {
-                  setBranchDraft(branch ?? "");
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-          </TextField>
-          {!!branch && (
-            <Button
-              aria-label="Clear the branch"
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              className="text-muted"
-              isDisabled={isDisabled}
-              onPress={() => onBranchChange(null)}
-            >
-              <XMarkIcon aria-hidden="true" className="size-4" />
-            </Button>
-          )}
-        </div>
+        {!branch ? (
+          <span className="px-2 text-xs text-muted">No branch yet</span>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            {/* One repository: the name itself is the link. Two: the name can't
+                belong to both, so each repository gets its own link — the
+                branch may well exist in only one of them. */}
+            {linkable.length === 1 ? (
+              <a
+                href={branchUrl(linkable[0].repository, branch)}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="flex min-w-0 items-center gap-1 px-2 font-mono text-xs text-accent hover:underline"
+                title={`${linkable[0].repository.fullName} · ${branch}`}
+              >
+                <span className="truncate">{branch}</span>
+                <ArrowTopRightOnSquareIcon
+                  aria-hidden="true"
+                  className="size-3 shrink-0"
+                />
+              </a>
+            ) : (
+              <>
+                <span className="truncate px-2 font-mono text-xs">
+                  {branch}
+                </span>
+                {linkable.map(({ id, role, repository }) => (
+                  <a
+                    key={id}
+                    href={branchUrl(repository, branch)}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="flex shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20"
+                    title={`${repository.fullName} · ${branch}`}
+                  >
+                    {role === "single" ? repository.name : role}
+                    <ArrowTopRightOnSquareIcon
+                      aria-hidden="true"
+                      className="size-2.5"
+                    />
+                  </a>
+                ))}
+              </>
+            )}
+          </div>
+        )}
       </AttributeRow>
     </section>
   );

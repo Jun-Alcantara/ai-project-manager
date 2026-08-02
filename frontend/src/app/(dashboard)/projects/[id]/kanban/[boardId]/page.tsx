@@ -1,8 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
-import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import {
   DragDropContext,
   Droppable,
@@ -17,16 +29,18 @@ import {
   Label,
   Modal,
   Spinner,
-  Tabs,
   TextField,
 } from "@heroui/react";
 import {
   ArrowLeftIcon,
   Bars3BottomLeftIcon,
+  CheckIcon,
   ChevronLeftIcon,
   CodeBracketIcon,
   PencilIcon,
+  PencilSquareIcon,
   PlusIcon,
+  SparklesIcon,
   TrashIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
@@ -37,15 +51,17 @@ import {
   type KanbanTask,
   type KanbanTaskDetail,
   type ProjectMember,
+  type ProjectRepository,
 } from "@/lib/api";
 import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import { KanbanCommentInput } from "@/components/kanban/comment-input";
-import { BlockNoteEditor } from "@/components/kanban/blocknote-editor";
+import { TaskBody } from "@/components/kanban/task-body";
 import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { useAuth } from "@/contexts/auth-context";
+import { mentionsAi } from "@/lib/mentions";
 
 const POSITION_STEP = 1024;
 
@@ -57,6 +73,47 @@ function positionBetween(before?: number, after?: number): number {
 }
 
 type ColumnWithTasks = KanbanColumn & { tasks: KanbanTask[] };
+
+/** The two bodies a task has, and the key each one is addressed by. */
+type TaskBodyKey = "description" | "technical";
+
+/**
+ * One tab over a task body. An underline rather than a filled pill: the tabs
+ * sit directly above the document they switch, and a pill competes with it.
+ */
+function BodyTab({
+  id,
+  label,
+  icon,
+  activeBody,
+  onSelect,
+}: {
+  id: TaskBodyKey;
+  label: string;
+  icon: ReactNode;
+  activeBody: TaskBodyKey;
+  onSelect: (id: TaskBodyKey) => void;
+}) {
+  const isActive = activeBody === id;
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={isActive}
+      onClick={() => onSelect(id)}
+      // -mb-px so the active underline sits on the container's rule rather than
+      // above it.
+      className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors ${
+        isActive
+          ? "border-accent font-medium text-foreground"
+          : "border-transparent text-muted hover:text-foreground"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
 
 export default function KanbanBoardPage() {
   const params = useParams<{ id: string; boardId: string }>();
@@ -98,6 +155,21 @@ export default function KanbanBoardPage() {
 
   // Assignable people. Loaded once for the board rather than per task modal.
   const [members, setMembers] = useState<ProjectMember[]>([]);
+  // Which body the task modal is showing, and which one — if any — is open for
+  // editing rather than being read.
+  const [activeBody, setActiveBody] = useState<TaskBodyKey>("description");
+  const [editingBody, setEditingBody] = useState<TaskBodyKey | null>(null);
+  // Opening another task starts on its description, in read mode: the tab the
+  // last task was left on says nothing about this one. Adjusted during render
+  // rather than in an effect, so the previous task's tab is never painted.
+  const [bodyTaskId, setBodyTaskId] = useState<string | null>(null);
+  if (taskDetail && bodyTaskId !== taskDetail.task.id) {
+    setBodyTaskId(taskDetail.task.id);
+    setActiveBody("description");
+    setEditingBody(null);
+  }
+  // The project's repositories, so a task's branch can link to it on GitHub.
+  const [repositories, setRepositories] = useState<ProjectRepository[]>([]);
   const [isSavingAttribute, setIsSavingAttribute] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -110,6 +182,12 @@ export default function KanbanBoardPage() {
     commentsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [comments]);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  // Held per task rather than as a flag: the run outlives the modal, and its
+  // answer must not surface under whatever task is open by the time it lands.
+  const [awaitingAiOnTaskId, setAwaitingAiOnTaskId] = useState<string | null>(
+    null,
+  );
+  const [aiReplyError, setAiReplyError] = useState<string | null>(null);
 
   const loadBoard = useCallback(async () => {
     const data = await api.projects.getKanbanBoard(projectId, boardId);
@@ -138,8 +216,7 @@ export default function KanbanBoardPage() {
           : { taskId };
       const next = { ...current, [field]: body ?? undefined };
       // Both editors back to unedited: drop the entry so the flush is a no-op.
-      pendingBodies.current =
-        next.description || next.technical ? next : null;
+      pendingBodies.current = next.description || next.technical ? next : null;
     },
     [],
   );
@@ -168,6 +245,16 @@ export default function KanbanBoardPage() {
       // body autosave stays non-blocking
     }
   }, [projectId, boardId, loadBoard]);
+
+  /** Switches body tabs, landing the edit the one being left is holding. */
+  const selectBody = useCallback(
+    (next: TaskBodyKey) => {
+      setActiveBody(next);
+      setEditingBody(null);
+      void flushBodies();
+    },
+    [flushBodies],
+  );
 
   /** Saves one or more task attributes (assignee, deadline, …) immediately. */
   const saveTaskFields = useCallback(
@@ -398,6 +485,33 @@ export default function KanbanBoardPage() {
       } finally {
         setIsSubmittingComment(false);
       }
+
+      // The mention is the whole trigger: without one the AI never reads the
+      // thread. The check is repeated on the server, which is what decides.
+      if (!mentionsAi(content)) return;
+
+      setAiReplyError(null);
+      setAwaitingAiOnTaskId(taskId);
+      try {
+        const reply = await api.projects.requestKanbanAiReply(
+          projectId,
+          boardId,
+          taskId,
+        );
+        setTaskDetail((prev) =>
+          prev?.task.id === taskId
+            ? { ...prev, comments: [...prev.comments, reply] }
+            : prev,
+        );
+      } catch (err) {
+        setAiReplyError(
+          err instanceof Error ? err.message : "The AI could not reply.",
+        );
+      } finally {
+        setAwaitingAiOnTaskId((current) =>
+          current === taskId ? null : current,
+        );
+      }
     },
     [projectId, boardId, openTask],
   );
@@ -433,16 +547,20 @@ export default function KanbanBoardPage() {
 
     async function load() {
       try {
-        const [data, project, projectMembers] = await Promise.all([
-          api.projects.getKanbanBoard(projectId, boardId),
-          api.projects.get(projectId).catch(() => null),
-          // Assignee options are a nice-to-have; don't fail the board over them.
-          api.projects.members.list(projectId).catch(() => []),
-        ]);
+        const [data, project, projectMembers, projectRepositories] =
+          await Promise.all([
+            api.projects.getKanbanBoard(projectId, boardId),
+            api.projects.get(projectId).catch(() => null),
+            // Assignee options are a nice-to-have; don't fail the board over them.
+            api.projects.members.list(projectId).catch(() => []),
+            // Only used to link a branch; without them it stays plain text.
+            api.projects.getRepositories(projectId).catch(() => []),
+          ]);
         if (!cancelled) {
           setBoard(data);
           if (project) setProjectName(project.name);
           setMembers(projectMembers);
+          setRepositories(projectRepositories);
         }
       } catch (err) {
         if (!cancelled) {
@@ -522,9 +640,7 @@ export default function KanbanBoardPage() {
         (t) => t.id !== draggableId,
       );
       const destTasks =
-        sourceColumn.id === destColumn.id
-          ? sourceTasks
-          : [...destColumn.tasks];
+        sourceColumn.id === destColumn.id ? sourceTasks : [...destColumn.tasks];
       const newPosition = positionBetween(
         destTasks[destination.index - 1]?.position,
         destTasks[destination.index]?.position,
@@ -540,8 +656,7 @@ export default function KanbanBoardPage() {
         ...board,
         columns: board.columns.map((col) => {
           if (col.id === destColumn.id) return { ...col, tasks: destTasks };
-          if (col.id === sourceColumn.id)
-            return { ...col, tasks: sourceTasks };
+          if (col.id === sourceColumn.id) return { ...col, tasks: sourceTasks };
           return col;
         }),
       });
@@ -570,9 +685,7 @@ export default function KanbanBoardPage() {
       await loadBoard();
       setIsAddColumnOpen(false);
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to add column",
-      );
+      setFormError(err instanceof Error ? err.message : "Failed to add column");
     } finally {
       setSubmitting(false);
     }
@@ -1073,103 +1186,6 @@ export default function KanbanBoardPage() {
                 ) : (
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
                     <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
-                      {/* Two bodies, one at a time: the requirements a
-                          stakeholder reads, and the notes the implementer
-                          needs. Remounted per task so opening one always
-                          lands on the description. */}
-                      <Tabs
-                        key={taskDetail.task.id}
-                        defaultSelectedKey="description"
-                      >
-                        {/* Two short labels don't need the pill stretched
-                            across the whole pane. */}
-                        <Tabs.List
-                          aria-label="Task content"
-                          className="!w-fit self-start"
-                        >
-                          <Tabs.Tab id="description" className="gap-1.5">
-                            <Tabs.Indicator />
-                            <Bars3BottomLeftIcon
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                            Description
-                          </Tabs.Tab>
-                          <Tabs.Tab id="technical" className="gap-1.5">
-                            <Tabs.Indicator />
-                            <CodeBracketIcon
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                            Technical
-                            {/* Says the tab has something in it without
-                                making anyone open it to find out. */}
-                            {!!taskDetail.task.technicalNotes && (
-                              <span
-                                aria-hidden="true"
-                                className="size-1.5 rounded-full bg-current opacity-60"
-                              />
-                            )}
-                          </Tabs.Tab>
-                        </Tabs.List>
-                        {/* Force-mounted: unmounting an editor would lose the
-                            edit it is holding and rehydrate from the stale
-                            server copy on the way back. */}
-                        <Tabs.Panel
-                          id="description"
-                          shouldForceMount
-                          className="pt-4 data-[inert]:hidden"
-                        >
-                          <BlockNoteEditor
-                            initialMarkdown={taskDetail.task.description}
-                            initialJson={taskDetail.task.descriptionJson}
-                            onChange={(markdown, json) => {
-                              const task = taskDetail.task;
-                              // Markdown alone can't tell an edit apart:
-                              // adding a video or file leaves it
-                              // byte-identical.
-                              const unchanged =
-                                markdown === (task.description ?? "") &&
-                                JSON.stringify(json) ===
-                                  JSON.stringify(task.descriptionJson ?? null);
-                              stageBody(
-                                task.id,
-                                "description",
-                                unchanged ? null : { markdown, json },
-                              );
-                            }}
-                          />
-                        </Tabs.Panel>
-                        <Tabs.Panel
-                          id="technical"
-                          shouldForceMount
-                          className="pt-4 data-[inert]:hidden"
-                        >
-                          <p className="mb-3 text-xs text-muted">
-                            Notes for whoever builds this — paths, existing
-                            pieces, constraints. Kept out of the description so
-                            the requirements stay readable.
-                          </p>
-                          <BlockNoteEditor
-                            initialMarkdown={taskDetail.task.technicalNotes}
-                            initialJson={taskDetail.task.technicalNotesJson}
-                            onChange={(markdown, json) => {
-                              const task = taskDetail.task;
-                              const unchanged =
-                                markdown === (task.technicalNotes ?? "") &&
-                                JSON.stringify(json) ===
-                                  JSON.stringify(
-                                    task.technicalNotesJson ?? null,
-                                  );
-                              stageBody(
-                                task.id,
-                                "technical",
-                                unchanged ? null : { markdown, json },
-                              );
-                            }}
-                          />
-                        </Tabs.Panel>
-                      </Tabs>
                       <TaskAttributes
                         members={members}
                         assigneeUserId={taskDetail.task.assigneeUserId}
@@ -1181,9 +1197,135 @@ export default function KanbanBoardPage() {
                           saveTaskFields({ dueDate })
                         }
                         branch={taskDetail.task.branch}
-                        onBranchChange={(branch) => saveTaskFields({ branch })}
+                        repositories={repositories}
                         isDisabled={isSavingAttribute}
                       />
+                      {/* Two bodies, one at a time: the requirements a
+                          stakeholder reads, and the notes the implementer
+                          needs. */}
+                      <div className="flex items-end justify-between gap-4 border-b border-border">
+                        <div role="tablist" aria-label="Task content">
+                          <BodyTab
+                            id="description"
+                            label="Business Requirements"
+                            icon={
+                              <Bars3BottomLeftIcon
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                            }
+                            activeBody={activeBody}
+                            onSelect={selectBody}
+                          />
+                          <BodyTab
+                            id="technical"
+                            label="Technical Details"
+                            icon={
+                              <CodeBracketIcon
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                            }
+                            activeBody={activeBody}
+                            onSelect={selectBody}
+                          />
+                        </div>
+                        {editingBody === activeBody ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="mb-1 gap-1.5 text-xs"
+                            onPress={() => {
+                              setEditingBody(null);
+                              flushBodies();
+                            }}
+                          >
+                            <CheckIcon
+                              aria-hidden="true"
+                              className="size-3.5"
+                            />
+                            Done
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="mb-1 gap-1.5 text-xs text-muted"
+                            onPress={() => setEditingBody(activeBody)}
+                          >
+                            <PencilSquareIcon
+                              aria-hidden="true"
+                              className="size-3.5"
+                            />
+                            Edit
+                          </Button>
+                        )}
+                      </div>
+                      {/* Hidden rather than unmounted: unmounting an editor
+                          would lose the edit it is holding and rehydrate from
+                          the stale server copy on the way back. */}
+                      <div
+                        className={
+                          activeBody === "description" ? "pt-4" : "hidden"
+                        }
+                      >
+                        {/* Keyed per task: the editor inside holds a
+                              document, and another task's is not it. */}
+                        <TaskBody
+                          key={taskDetail.task.id}
+                          initialMarkdown={taskDetail.task.description}
+                          initialJson={taskDetail.task.descriptionJson}
+                          isEditing={editingBody === "description"}
+                          onRequestEdit={() => setEditingBody("description")}
+                          emptyLabel="No description yet — click to add one."
+                          onChange={(markdown, json) => {
+                            const task = taskDetail.task;
+                            // Markdown alone can't tell an edit apart:
+                            // adding a video or file leaves it
+                            // byte-identical.
+                            const unchanged =
+                              markdown === (task.description ?? "") &&
+                              JSON.stringify(json) ===
+                                JSON.stringify(task.descriptionJson ?? null);
+                            stageBody(
+                              task.id,
+                              "description",
+                              unchanged ? null : { markdown, json },
+                            );
+                          }}
+                        />
+                      </div>
+                      <div
+                        className={
+                          activeBody === "technical" ? "pt-4" : "hidden"
+                        }
+                      >
+                        <p className="mb-3 text-xs text-muted">
+                          Notes for whoever builds this — paths, existing
+                          pieces, constraints. Kept out of the description so
+                          the requirements stay readable.
+                        </p>
+                        <TaskBody
+                          key={taskDetail.task.id}
+                          initialMarkdown={taskDetail.task.technicalNotes}
+                          initialJson={taskDetail.task.technicalNotesJson}
+                          isEditing={editingBody === "technical"}
+                          onRequestEdit={() => setEditingBody("technical")}
+                          emptyLabel="No technical notes yet — click to add some."
+                          onChange={(markdown, json) => {
+                            const task = taskDetail.task;
+                            const unchanged =
+                              markdown === (task.technicalNotes ?? "") &&
+                              JSON.stringify(json) ===
+                                JSON.stringify(task.technicalNotesJson ?? null);
+                            stageBody(
+                              task.id,
+                              "technical",
+                              unchanged ? null : { markdown, json },
+                            );
+                          }}
+                        />
+                      </div>
                       {/* Nesting is one level deep, so subtasks have none. */}
                       {!taskDetail.task.parentTaskId && (
                         <KanbanSubtaskList
@@ -1202,6 +1344,28 @@ export default function KanbanBoardPage() {
                           currentUserId={user?.id ?? ""}
                           onDelete={handleDeleteComment}
                         />
+                        {awaitingAiOnTaskId === taskDetail.task.id && (
+                          <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
+                            <SparklesIcon
+                              aria-hidden="true"
+                              className="size-4 shrink-0 animate-pulse text-accent"
+                            />
+                            Reading the code on{" "}
+                            {taskDetail.task.branch ? (
+                              <code className="font-mono">
+                                {taskDetail.task.branch}
+                              </code>
+                            ) : (
+                              "the default branch"
+                            )}
+                            …
+                          </div>
+                        )}
+                        {aiReplyError && (
+                          <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+                            {aiReplyError}
+                          </p>
+                        )}
                         <div ref={commentsEndRef} />
                       </div>
                       <div className="shrink-0 pt-4">

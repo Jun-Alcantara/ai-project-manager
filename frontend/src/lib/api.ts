@@ -333,6 +333,8 @@ export interface KanbanComment {
   id: string;
   taskId: string;
   userId: string | null;
+  /** Set when the comment came from an agent: the name of the MCP token used. */
+  agentName: string | null;
   content: string;
   createdAt: string;
   updatedAt: string;
@@ -866,6 +868,18 @@ export const api = {
       return request<KanbanComment>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
         { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    /**
+     * Asks the AI to answer the newest comment on the task, which has to
+     * mention `@ai`. Resolves with the comment it posted — the request stays
+     * open for the whole run, which is as long as the AI takes to read code.
+     */
+    requestKanbanAiReply(projectId: string, boardId: string, taskId: string) {
+      return request<KanbanComment>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/ai-reply`,
+        { method: "POST" },
       );
     },
 

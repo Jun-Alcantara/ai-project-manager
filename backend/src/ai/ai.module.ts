@@ -9,6 +9,7 @@ import { Project } from '../entities/project.entity';
 import { Agent } from '../entities/agent.entity';
 import { ToolCall } from '../entities/tool-call.entity';
 import { SlackWorkspace } from '../entities/slack-workspace.entity';
+import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
 import { AiService } from './ai.service';
 import { AgentsService } from './agents/agents.service';
 import { FeatureDocumentationService } from './feature-documentation.service';
@@ -17,6 +18,8 @@ import { ChatController } from './chat.controller';
 import { ProjectContextController } from './project-context.controller';
 import { ProjectFeaturesController } from './project-features.controller';
 import { FeatureDocumentationController } from './feature-documentation.controller';
+import { TaskCommentAiService } from './task-comment-ai.service';
+import { TaskCommentAiController } from './task-comment-ai.controller';
 
 @Module({
   imports: [
@@ -27,6 +30,7 @@ import { FeatureDocumentationController } from './feature-documentation.controll
       Agent,
       ToolCall,
       SlackWorkspace,
+      KanbanTaskComment,
     ]),
     AuthModule,
     KanbanModule,
@@ -43,8 +47,14 @@ import { FeatureDocumentationController } from './feature-documentation.controll
     ProjectContextController,
     ProjectFeaturesController,
     FeatureDocumentationController,
+    TaskCommentAiController,
   ],
-  providers: [AiService, AgentsService, FeatureDocumentationService],
+  providers: [
+    AiService,
+    AgentsService,
+    FeatureDocumentationService,
+    TaskCommentAiService,
+  ],
   exports: [AiService, AgentsService],
 })
 export class AiModule {}
