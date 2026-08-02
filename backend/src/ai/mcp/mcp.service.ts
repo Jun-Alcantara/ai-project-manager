@@ -114,7 +114,7 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task.
+- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
 - update_task: update a task's title, description, technical notes, or branch (identify the task, plus optional title/description/technicalNotes/branch)
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
@@ -472,6 +472,36 @@ BEST PRACTICES:
     }
   }
 
+  /**
+   * Attach a `_link` to the boards and tasks this action just created, so the
+   * caller can hand the user a URL instead of a UUID. Only create_board and
+   * create_task return something a link can point at; every other action is
+   * passed through untouched. A task links to its card via the `taskId` query
+   * param the board page reads.
+   */
+  private withLink(text: string, projectId: string, action: string): string {
+    if (action !== 'create_board' && action !== 'create_task') return text;
+
+    const parsed = this.safeParse(text) as Record<string, unknown> | string;
+    if (typeof parsed !== 'object' || parsed === null) return text;
+    if ('error' in parsed) return text;
+
+    const frontendUrl = (
+      process.env.FRONTEND_URL ?? 'http://localhost:3000'
+    ).replace(/\/$/, '');
+
+    const boardId =
+      action === 'create_board' ? parsed.id : parsed.boardId;
+    if (typeof boardId !== 'string' || !boardId) return text;
+
+    let link = `${frontendUrl}/projects/${projectId}/kanban/${boardId}`;
+    if (action === 'create_task' && typeof parsed.id === 'string') {
+      link += `?taskId=${parsed.id}`;
+    }
+
+    return JSON.stringify({ ...parsed, _link: link }, null, 2);
+  }
+
   private handleInitialize(request: JsonRpcRequest): JsonRpcResponse {
     return {
       jsonrpc: '2.0',
@@ -531,6 +561,7 @@ BEST PRACTICES:
             args,
             userId,
           );
+          text = this.withLink(text, project.id, args.action as string);
           break;
 
         default:

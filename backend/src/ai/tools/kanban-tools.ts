@@ -209,7 +209,10 @@ BEST PRACTICES:
               : ((input.boardId ??
                   (parsed as { boardId?: string }).boardId) as string);
 
-          const linkPath = `${frontendUrl}/projects/${projectId}/kanban/${boardId}`;
+          let linkPath = `${frontendUrl}/projects/${projectId}/kanban/${boardId}`;
+          if (action === 'create_task' && (parsed as { id?: string }).id) {
+            linkPath += `?taskId=${(parsed as { id: string }).id}`;
+          }
 
           return JSON.stringify({
             ...parsed,
