@@ -87,6 +87,13 @@ export class CreateTaskDto {
   @IsArray()
   technicalNotesJson?: unknown[];
 
+  // Null clears the branch.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(200)
+  branch?: string | null;
+
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -128,6 +135,13 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsArray()
   technicalNotesJson?: unknown[];
+
+  // Null clears the branch.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(200)
+  branch?: string | null;
 
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()

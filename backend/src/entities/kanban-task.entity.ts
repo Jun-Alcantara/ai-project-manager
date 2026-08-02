@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { KanbanBoard } from './kanban-board.entity';
 import { KanbanColumn } from './kanban-column.entity';
@@ -54,6 +55,23 @@ export class KanbanTask {
    */
   @Column({ type: 'date', nullable: true })
   dueDate: string | null;
+
+  /**
+   * Human-readable identifier, unique within the project: APRAS-001. Assigned
+   * once at creation and never reused, so it can be quoted in a branch name, a
+   * commit message, or a conversation without pasting a uuid. Nullable only
+   * for tasks that predate references and have yet to be backfilled.
+   */
+  @Index()
+  @Column({ type: 'varchar', nullable: true })
+  reference: string | null;
+
+  /**
+   * Git branch the work for this task lives on. Set by whoever starts the
+   * work — the `/implement` command writes it when it cuts the branch.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  branch: string | null;
 
   @Column()
   title: string;

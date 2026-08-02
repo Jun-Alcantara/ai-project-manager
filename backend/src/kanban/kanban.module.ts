@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { Project } from '../entities/project.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
@@ -12,6 +13,7 @@ import { KanbanService } from './kanban.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      Project,
       KanbanBoard,
       KanbanColumn,
       KanbanTask,

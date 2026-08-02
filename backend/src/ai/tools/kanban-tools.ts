@@ -18,12 +18,21 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
-- update_task: update a task's title, description, or technical notes — same formatting support as create_task (requires boardId, taskId, optional title/description/technicalNotes)
-- move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (requires boardId, taskId, columnId, position)
+- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
+- update_task: update a task's title, description, technical notes, or branch — same formatting support as create_task (identify the task, plus optional title/description/technicalNotes/branch)
+- move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (identify the task, plus columnId and optional position; omitting position puts it at the bottom)
 - delete_task: delete a task (requires boardId, taskId)
-- get_task: get task with all its comments (requires boardId, taskId)
-- create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (requires boardId, taskId, content)
+- get_task: get task with all its comments, plus the board and columns it lives on (identify the task)
+- create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (identify the task, plus content)
+
+IDENTIFYING A TASK:
+update_task, move_task, get_task and create_comment take the task either way:
+- reference: the human-readable id shown on the card, e.g. "APRAS-001". Resolved anywhere in the project, so no boardId is needed. Use it when the user quoted an id.
+- taskId + boardId: the uuids, as returned by get_board.
+Every task has a reference, assigned at creation from the project's initials and a running number. It never changes and is never reused, so it is safe in a branch name or a commit message.
+
+THE BRANCH FIELD:
+branch holds the git branch the work for this task lives on — a plain branch name like feature/apras-001-rfid-tap, not a URL. Pass an empty string to clear it.
 
 THE TWO HALVES OF A TASK:
 A task has two separate bodies, shown as tabs in its card. Keep them apart.
@@ -111,7 +120,12 @@ BEST PRACTICES:
         taskId: {
           type: 'string',
           description:
-            'Task ID (required for update_task, move_task, delete_task, get_task, create_comment)',
+            'Task ID as a uuid (required for delete_task; for update_task, move_task, get_task and create_comment either this with boardId, or reference)',
+        },
+        reference: {
+          type: 'string',
+          description:
+            'Human-readable task id, e.g. "APRAS-001". An alternative to taskId for update_task, move_task, get_task and create_comment; resolved across the whole project, so no boardId is needed.',
         },
         parentTaskId: {
           type: 'string',
@@ -137,6 +151,11 @@ BEST PRACTICES:
           type: 'string',
           description:
             'The implementer-facing half of a task in markdown (optional for create_task, update_task). Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+        },
+        branch: {
+          type: 'string',
+          description:
+            'Git branch the work for this task lives on (optional for create_task, update_task). Pass an empty string to clear it.',
         },
         content: {
           type: 'string',
@@ -170,11 +189,13 @@ BEST PRACTICES:
             boardId: input.boardId,
             columnId: input.columnId,
             taskId: input.taskId,
+            reference: input.reference,
             parentTaskId: input.parentTaskId,
             name: input.name,
             title: input.title,
             description: input.description,
             technicalNotes: input.technicalNotes,
+            branch: input.branch,
             content: input.content,
             position: input.position,
           },

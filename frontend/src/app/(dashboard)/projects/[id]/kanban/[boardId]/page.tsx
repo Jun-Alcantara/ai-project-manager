@@ -171,7 +171,11 @@ export default function KanbanBoardPage() {
 
   /** Saves one or more task attributes (assignee, deadline, …) immediately. */
   const saveTaskFields = useCallback(
-    async (fields: { assigneeUserId?: string | null; dueDate?: string | null }) => {
+    async (fields: {
+      assigneeUserId?: string | null;
+      dueDate?: string | null;
+      branch?: string | null;
+    }) => {
       const task = taskDetail?.task;
       if (!task) return;
       // Land any unsaved body edit first, so reloading the task below can't
@@ -814,6 +818,7 @@ export default function KanbanBoardPage() {
                                     >
                                       <KanbanTaskCard
                                         title={task.title}
+                                        reference={task.reference}
                                         hasDescription={!!task.description}
                                         subtaskCount={task.subtaskCount ?? 0}
                                         isDragging={dragSnapshot.isDragging}
@@ -1046,6 +1051,13 @@ export default function KanbanBoardPage() {
                     </span>
                   ))}
                   <span className="text-[10px]">&rsaquo;</span>
+                  {/* The reference is what gets quoted in a branch name or a
+                      commit message, so it sits where it can be copied. */}
+                  {!!openTask?.reference && (
+                    <span className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] tracking-tight text-muted">
+                      {openTask.reference}
+                    </span>
+                  )}
                   <span className="truncate text-foreground">
                     {openTask?.title ?? "Loading…"}
                   </span>
@@ -1168,6 +1180,8 @@ export default function KanbanBoardPage() {
                         onDueDateChange={(dueDate) =>
                           saveTaskFields({ dueDate })
                         }
+                        branch={taskDetail.task.branch}
+                        onBranchChange={(branch) => saveTaskFields({ branch })}
                         isDisabled={isSavingAttribute}
                       />
                       {/* Nesting is one level deep, so subtasks have none. */}

@@ -1,10 +1,13 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
+import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
@@ -24,6 +27,11 @@ import {
 
 const POSITION_STEP = 1024;
 const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
+
+/** Enough initials to stay recognisable without turning into a sentence. */
+const MAX_PREFIX_LENGTH = 5;
+/** Used when a project name has no letters or digits to take initials from. */
+const FALLBACK_PREFIX = 'TASK';
 
 /** The assignee fields safe to expose — never the raw User row. */
 export interface TaskAssignee {
@@ -66,8 +74,12 @@ export interface CommentWithUser {
 }
 
 @Injectable()
-export class KanbanService {
+export class KanbanService implements OnModuleInit {
+  private readonly logger = new Logger(KanbanService.name);
+
   constructor(
+    @InjectRepository(Project)
+    private readonly projectRepo: Repository<Project>,
     @InjectRepository(KanbanBoard)
     private readonly boardRepo: Repository<KanbanBoard>,
     @InjectRepository(KanbanColumn)
@@ -80,6 +92,164 @@ export class KanbanService {
     private readonly userRepo: Repository<User>,
     private readonly projectsService: ProjectsService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.backfillReferences();
+  }
+
+  /**
+   * Every task predating references has none, and a lookup by reference would
+   * miss it forever. Numbers them oldest-first within their project, once —
+   * after the first run there is nothing left to select.
+   *
+   * "Missing" also covers a reference that does not parse, so a task numbered
+   * by a broken build gets repaired rather than being stuck with a value no
+   * one can quote.
+   *
+   * A failure here must not stop the app from booting: references are a
+   * convenience, and the tasks are still reachable by id.
+   */
+  private async backfillReferences(): Promise<void> {
+    try {
+      const pending: { id: string; projectId: string }[] =
+        await this.taskRepo.query(
+          `SELECT t.id, b."projectId"
+             FROM kanban_tasks t
+             JOIN kanban_boards b ON b.id = t."boardId"
+            WHERE t.reference IS NULL
+               OR t.reference !~ '^[A-Z0-9]+-[0-9]{3,}$'
+            ORDER BY b."projectId", t."createdAt" ASC, t.id ASC`,
+        );
+      if (pending.length === 0) return;
+
+      await this.resetUnusedCounters([
+        ...new Set(pending.map((row) => row.projectId)),
+      ]);
+      for (const row of pending) {
+        const reference = await this.nextReference(row.projectId);
+        if (!reference) continue;
+        await this.taskRepo.update({ id: row.id }, { reference });
+      }
+      this.logger.log(`Assigned references to ${pending.length} tasks`);
+    } catch (error) {
+      this.logger.warn(
+        `Could not backfill task references: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Rewinds the counter of any project that has spent numbers without ever
+   * ending up with a usable reference, so its first real task is 001 rather
+   * than continuing from a failed run. Only touches projects where nothing
+   * valid was issued, so no live reference can be handed out twice.
+   */
+  private async resetUnusedCounters(projectIds: string[]): Promise<void> {
+    if (projectIds.length === 0) return;
+    await this.projectRepo.query(
+      `UPDATE projects p
+          SET "taskSequence" = 0, "taskPrefix" = NULL
+        WHERE p.id = ANY($1)
+          AND p."taskSequence" > 0
+          AND NOT EXISTS (
+            SELECT 1
+              FROM kanban_tasks t
+              JOIN kanban_boards b ON b.id = t."boardId"
+             WHERE b."projectId" = p.id
+               AND t.reference ~ '^[A-Z0-9]+-[0-9]{3,}$'
+          )`,
+      [projectIds],
+    );
+  }
+
+  /**
+   * The project's initials: "Academe Portal - RFID Attendance System" → APRAS.
+   * One letter per word, so an acronym already in the name contributes one
+   * letter like any other word.
+   */
+  private derivePrefix(name: string): string {
+    const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const initials = words.map((word) => word[0].toUpperCase()).join('');
+    // A one-word name ("AcademePortal") would give a single letter, which is
+    // no use as an id — take the start of the word itself instead.
+    const prefix =
+      initials.length >= 2 ? initials : (words[0] ?? '').toUpperCase();
+    return prefix.slice(0, MAX_PREFIX_LENGTH) || FALLBACK_PREFIX;
+  }
+
+  /**
+   * Hands out the next reference for a project — APRAS-001, APRAS-002.
+   *
+   * The increment is a single UPDATE ... RETURNING so two tasks created at the
+   * same moment can never be handed the same number. `COALESCE` freezes the
+   * prefix on first use: it is derived from today's project name, and a rename
+   * tomorrow leaves already-issued references alone.
+   */
+  private async nextReference(projectId: string): Promise<string | null> {
+    const project = await this.projectRepo.findOne({
+      where: { id: projectId },
+    });
+    if (!project) return null;
+
+    // Wrapped in a CTE so the statement TypeORM sees is a SELECT: a bare
+    // `UPDATE ... RETURNING` comes back as [rows, count] rather than rows, and
+    // reading it the wrong way silently yields "undefined-undefined".
+    const rows: unknown = await this.projectRepo.query(
+      `WITH bumped AS (
+         UPDATE projects
+            SET "taskPrefix" = COALESCE("taskPrefix", $2),
+                "taskSequence" = "taskSequence" + 1
+          WHERE id = $1
+      RETURNING "taskPrefix", "taskSequence"
+       )
+       SELECT "taskPrefix", "taskSequence" FROM bumped`,
+      [projectId, this.derivePrefix(project.name)],
+    );
+    const row = (Array.isArray(rows) ? rows[0] : null) as {
+      taskPrefix?: string;
+      taskSequence?: number;
+    } | null;
+    // Rather than hand back a malformed reference that would then need
+    // repairing, hand back none — the task is still reachable by id.
+    if (!row?.taskPrefix || typeof row.taskSequence !== 'number') {
+      this.logger.warn(
+        `Could not allocate a task reference for project ${projectId}`,
+      );
+      return null;
+    }
+    return `${row.taskPrefix}-${String(row.taskSequence).padStart(3, '0')}`;
+  }
+
+  /** Resolves the projectId a board belongs to, for reference allocation. */
+  private async projectIdOfBoard(boardId: string): Promise<string> {
+    const board = await this.boardRepo.findOne({ where: { id: boardId } });
+    if (!board) throw new NotFoundException('Board not found');
+    return board.projectId;
+  }
+
+  /**
+   * Finds a task by its human-readable reference anywhere in the project —
+   * the caller quoting APRAS-001 has no idea which board it sits on.
+   */
+  private async findTaskByReference(
+    projectId: string,
+    reference: string,
+  ): Promise<KanbanTask> {
+    const task = await this.taskRepo
+      .createQueryBuilder('task')
+      .innerJoin(KanbanBoard, 'board', 'board.id = task.boardId')
+      .where('board.projectId = :projectId', { projectId })
+      .andWhere('UPPER(task.reference) = :reference', {
+        reference: reference.trim().toUpperCase(),
+      })
+      .getOne();
+    if (!task) {
+      throw new NotFoundException(
+        `No task with reference ${reference} in this project`,
+      );
+    }
+    return task;
+  }
 
   /** Resolves the assignee of each task in one query, keyed by user id. */
   private async loadAssignees(
@@ -311,6 +481,8 @@ export class KanbanService {
         boardId,
         columnId: dto.columnId,
         parentTaskId: dto.parentTaskId ?? null,
+        reference: await this.nextReference(projectId),
+        branch: dto.branch ?? null,
         title: dto.title,
         description: dto.description ?? null,
         descriptionJson: dto.descriptionJson ?? null,
@@ -624,6 +796,30 @@ export class KanbanService {
     return task;
   }
 
+  /**
+   * Tools may address a task either way: by `taskId` (with its `boardId`) or by
+   * the reference a human quoted, which needs no board at all. Both are checked
+   * against the calling project, so neither can reach another project's task.
+   */
+  private async resolveTaskParam(
+    projectId: string,
+    params: Record<string, unknown>,
+  ): Promise<KanbanTask> {
+    const reference = params.reference as string | undefined;
+    if (reference) {
+      return this.findTaskByReference(projectId, reference);
+    }
+    const taskId = params.taskId as string | undefined;
+    const boardId = params.boardId as string | undefined;
+    if (!taskId || !boardId) {
+      throw new BadRequestException(
+        'Identify the task with either `reference` (APRAS-001) or both `taskId` and `boardId`.',
+      );
+    }
+    await this.findBoardByProject(boardId, projectId);
+    return this.findTaskByBoard(taskId, boardId);
+  }
+
   async executeToolAction(
     projectId: string,
     action: string,
@@ -755,6 +951,8 @@ export class KanbanService {
             boardId,
             columnId,
             parentTaskId: parentTaskId ?? null,
+            reference: await this.nextReference(projectId),
+            branch: (sanitize(params.branch) as string) ?? null,
             title: params.title as string,
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
@@ -765,11 +963,12 @@ export class KanbanService {
       }
 
       case 'update_task': {
-        const boardId = params.boardId as string;
-        const taskId = params.taskId as string;
-        await this.findBoardByProject(boardId, projectId);
-        const task = await this.findTaskByBoard(taskId, boardId);
+        const task = await this.resolveTaskParam(projectId, params);
         if (params.title !== undefined) task.title = params.title as string;
+        // An explicit empty string is how a caller clears the branch.
+        if (params.branch !== undefined) {
+          task.branch = (params.branch as string) || null;
+        }
         // Markdown-only writers: the stored block document is stale the moment
         // the text behind it changes, and it is what the editor renders.
         if (params.description !== undefined) {
@@ -785,14 +984,15 @@ export class KanbanService {
       }
 
       case 'move_task': {
-        const boardId = params.boardId as string;
-        const taskId = params.taskId as string;
         const columnId = params.columnId as string;
-        await this.findBoardByProject(boardId, projectId);
-        const task = await this.findTaskByBoard(taskId, boardId);
-        await this.findColumnByBoard(columnId, boardId);
+        const task = await this.resolveTaskParam(projectId, params);
+        await this.findColumnByBoard(columnId, task.boardId);
         task.columnId = columnId;
-        task.position = params.position as number;
+        // Dropping it at the bottom is the sane default for a caller that only
+        // said which column it belongs in.
+        task.position =
+          (sanitize(params.position) as number) ??
+          (await this.nextTaskPosition(columnId));
         const updated = await this.taskRepo.save(task);
         return JSON.stringify(updated);
       }
@@ -807,10 +1007,8 @@ export class KanbanService {
       }
 
       case 'get_task': {
-        const boardId = params.boardId as string;
-        const taskId = params.taskId as string;
-        await this.findBoardByProject(boardId, projectId);
-        const task = await this.findTaskByBoard(taskId, boardId);
+        const task = await this.resolveTaskParam(projectId, params);
+        const { boardId, id: taskId } = task;
         const comments = await this.commentRepo.find({
           where: { taskId },
           relations: { user: true },
@@ -820,8 +1018,18 @@ export class KanbanService {
           where: { boardId },
           order: { position: 'ASC' },
         });
+        // A caller who looked the task up by reference knows nothing about
+        // where it lives, and needs the columns to be able to move it.
+        const board = await this.boardRepo.findOne({ where: { id: boardId } });
+        const columns = await this.columnRepo.find({
+          where: { boardId },
+          order: { position: 'ASC' },
+        });
         return JSON.stringify({
           task,
+          board: board ? { id: board.id, name: board.name } : null,
+          columns: columns.map((c) => ({ id: c.id, name: c.name })),
+          column: columns.find((c) => c.id === task.columnId)?.name ?? null,
           subtasks: (await this.withSubtaskCounts(boardTasks)).filter(
             (t) => t.parentTaskId === taskId,
           ),
@@ -845,13 +1053,10 @@ export class KanbanService {
       }
 
       case 'create_comment': {
-        const boardId = params.boardId as string;
-        const taskId = params.taskId as string;
-        await this.findBoardByProject(boardId, projectId);
-        await this.findTaskByBoard(taskId, boardId);
+        const task = await this.resolveTaskParam(projectId, params);
         const comment = await this.commentRepo.save(
           this.commentRepo.create({
-            taskId,
+            taskId: task.id,
             userId: userId ?? null,
             content: params.content as string,
           }),

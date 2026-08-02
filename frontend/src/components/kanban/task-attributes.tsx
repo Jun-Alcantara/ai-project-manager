@@ -1,12 +1,22 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { CalendarDate, parseDate } from "@internationalized/date";
-import { Avatar, Button, Calendar, DatePicker, ListBox, Select } from "@heroui/react";
+import {
+  Avatar,
+  Button,
+  Calendar,
+  DatePicker,
+  Input,
+  ListBox,
+  Select,
+  TextField,
+} from "@heroui/react";
 import {
   CalendarDaysIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CodeBracketSquareIcon,
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -22,6 +32,9 @@ interface TaskAttributesProps {
   /** Calendar day as YYYY-MM-DD, or null when there is no deadline. */
   dueDate: string | null;
   onDueDateChange: (dueDate: string | null) => void;
+  /** Git branch the work lives on, or null when none has been cut yet. */
+  branch: string | null;
+  onBranchChange: (branch: string | null) => void;
   isDisabled?: boolean;
 }
 
@@ -69,8 +82,28 @@ export function TaskAttributes({
   onAssigneeChange,
   dueDate,
   onDueDateChange,
+  branch,
+  onBranchChange,
   isDisabled,
 }: TaskAttributesProps) {
+  // Typing is local; the server hears about it once, on blur or Enter. Saving
+  // per keystroke would fire a request for every character of a branch name.
+  const [branchDraft, setBranchDraft] = useState(branch ?? "");
+  // Adjusted during render rather than in an effect: the draft has to follow
+  // the prop when a save lands or another task is opened, and doing it here
+  // avoids rendering the previous task's branch for a frame first.
+  const [syncedBranch, setSyncedBranch] = useState(branch);
+  if (syncedBranch !== branch) {
+    setSyncedBranch(branch);
+    setBranchDraft(branch ?? "");
+  }
+
+  const commitBranch = () => {
+    const next = branchDraft.trim();
+    if (next === (branch ?? "")) return;
+    onBranchChange(next || null);
+  };
+
   // A stale assignee (member since removed from the project) would otherwise
   // leave the trigger blank, hiding that anyone is assigned at all.
   const isKnownMember =
@@ -197,6 +230,51 @@ export function TaskAttributes({
               className="text-muted"
               isDisabled={isDisabled}
               onPress={() => onDueDateChange(null)}
+            >
+              <XMarkIcon aria-hidden="true" className="size-4" />
+            </Button>
+          )}
+        </div>
+      </AttributeRow>
+
+      <AttributeRow
+        icon={<CodeBracketSquareIcon aria-hidden="true" className="size-3.5" />}
+        label="Branch"
+      >
+        <div className="flex items-center gap-1">
+          <TextField
+            aria-label="Branch"
+            value={branchDraft}
+            onChange={setBranchDraft}
+            isDisabled={isDisabled}
+          >
+            {/* Borderless until focused, so an empty branch reads as a
+                placeholder rather than an empty form field. */}
+            <Input
+              placeholder="No branch yet"
+              autoComplete="off"
+              spellCheck={false}
+              className="min-w-44 !bg-transparent px-2 text-right font-mono text-xs focus:!bg-field"
+              onBlur={commitBranch}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.currentTarget.blur();
+                } else if (event.key === "Escape") {
+                  setBranchDraft(branch ?? "");
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </TextField>
+          {!!branch && (
+            <Button
+              aria-label="Clear the branch"
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              className="text-muted"
+              isDisabled={isDisabled}
+              onPress={() => onBranchChange(null)}
             >
               <XMarkIcon aria-hidden="true" className="size-4" />
             </Button>

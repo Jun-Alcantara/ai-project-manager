@@ -286,6 +286,13 @@ export interface KanbanTask {
   boardId: string;
   columnId: string;
   parentTaskId: string | null;
+  /**
+   * Human-readable id, unique within the project (APRAS-001). Null only for
+   * tasks that predate references and have yet to be backfilled.
+   */
+  reference: string | null;
+  /** Git branch the work for this task lives on. */
+  branch: string | null;
   title: string;
   /** Lossy markdown rendering — what the AI and MCP tools read. */
   description: string | null;
@@ -790,6 +797,8 @@ export const api = {
         descriptionJson?: unknown[];
         technicalNotes?: string;
         technicalNotesJson?: unknown[];
+        /** Plain git branch name; null clears it. */
+        branch?: string | null;
         position?: number;
       },
     ) {
@@ -809,6 +818,8 @@ export const api = {
         descriptionJson?: unknown[];
         technicalNotes?: string;
         technicalNotesJson?: unknown[];
+        /** Plain git branch name; null clears it. */
+        branch?: string | null;
         /** null unassigns. */
         assigneeUserId?: string | null;
         /** YYYY-MM-DD; null clears the deadline. */
