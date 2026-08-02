@@ -314,6 +314,8 @@ export class KanbanService {
         title: dto.title,
         description: dto.description ?? null,
         descriptionJson: dto.descriptionJson ?? null,
+        technicalNotes: dto.technicalNotes ?? null,
+        technicalNotesJson: dto.technicalNotesJson ?? null,
         assigneeUserId: dto.assigneeUserId ?? null,
         dueDate: dto.dueDate ?? null,
         position,
@@ -345,6 +347,12 @@ export class KanbanService {
     // stored block document is now stale — drop it and let the editor reparse.
     if (dto.description !== undefined && dto.descriptionJson === undefined) {
       task.descriptionJson = null;
+    }
+    if (
+      dto.technicalNotes !== undefined &&
+      dto.technicalNotesJson === undefined
+    ) {
+      task.technicalNotesJson = null;
     }
     const saved = await this.taskRepo.save(task);
     return (await this.toTaskViews([saved]))[0];
@@ -749,6 +757,7 @@ export class KanbanService {
             parentTaskId: parentTaskId ?? null,
             title: params.title as string,
             description: (params.description as string) ?? null,
+            technicalNotes: (params.technicalNotes as string) ?? null,
             position,
           }),
         );
@@ -761,8 +770,16 @@ export class KanbanService {
         await this.findBoardByProject(boardId, projectId);
         const task = await this.findTaskByBoard(taskId, boardId);
         if (params.title !== undefined) task.title = params.title as string;
-        if (params.description !== undefined)
+        // Markdown-only writers: the stored block document is stale the moment
+        // the text behind it changes, and it is what the editor renders.
+        if (params.description !== undefined) {
           task.description = (params.description as string) ?? null;
+          task.descriptionJson = null;
+        }
+        if (params.technicalNotes !== undefined) {
+          task.technicalNotes = (params.technicalNotes as string) ?? null;
+          task.technicalNotesJson = null;
+        }
         const updated = await this.taskRepo.save(task);
         return JSON.stringify(updated);
       }

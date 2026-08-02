@@ -294,6 +294,13 @@ export interface KanbanTask {
    * null when a markdown-only writer last touched the task.
    */
   descriptionJson: unknown[] | null;
+  /**
+   * The implementer-facing half of the ticket — paths, existing pieces, gotchas
+   * — kept out of the description so the requirements stay stakeholder-readable.
+   */
+  technicalNotes: string | null;
+  /** Block document for `technicalNotes`, same precedence as descriptionJson. */
+  technicalNotesJson: unknown[] | null;
   assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
@@ -781,6 +788,8 @@ export const api = {
         title: string;
         description?: string;
         descriptionJson?: unknown[];
+        technicalNotes?: string;
+        technicalNotesJson?: unknown[];
         position?: number;
       },
     ) {
@@ -798,6 +807,8 @@ export const api = {
         title?: string;
         description?: string;
         descriptionJson?: unknown[];
+        technicalNotes?: string;
+        technicalNotesJson?: unknown[];
         /** null unassigns. */
         assigneeUserId?: string | null;
         /** YYYY-MM-DD; null clears the deadline. */

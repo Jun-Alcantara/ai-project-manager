@@ -79,6 +79,14 @@ export class CreateTaskDto {
   @IsArray()
   descriptionJson?: unknown[];
 
+  @IsOptional()
+  @IsString()
+  technicalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  technicalNotesJson?: unknown[];
+
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -112,6 +120,14 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsArray()
   descriptionJson?: unknown[];
+
+  @IsOptional()
+  @IsString()
+  technicalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  technicalNotesJson?: unknown[];
 
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()

@@ -17,12 +17,14 @@ import {
   Label,
   Modal,
   Spinner,
+  Tabs,
   TextField,
 } from "@heroui/react";
 import {
   ArrowLeftIcon,
   Bars3BottomLeftIcon,
   ChevronLeftIcon,
+  CodeBracketIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
@@ -41,7 +43,7 @@ import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import { KanbanCommentInput } from "@/components/kanban/comment-input";
-import { BlockNoteDescription } from "@/components/kanban/blocknote-description";
+import { BlockNoteEditor } from "@/components/kanban/blocknote-editor";
 import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { useAuth } from "@/contexts/auth-context";
 
@@ -114,28 +116,56 @@ export default function KanbanBoardPage() {
     setBoard(data);
   }, [projectId, boardId]);
 
-  // Unsaved description edit, flushed when the modal closes or navigates away.
-  const pendingDescription = useRef<{
+  // Unsaved body edits, flushed when the modal closes or navigates away. Both
+  // tabs write here: they belong to one task and go out in one PATCH, so
+  // switching tabs never needs a save of its own.
+  const pendingBodies = useRef<{
     taskId: string;
-    markdown: string;
-    json: unknown[];
+    description?: { markdown: string; json: unknown[] };
+    technical?: { markdown: string; json: unknown[] };
   } | null>(null);
 
-  const flushDescription = useCallback(async () => {
-    const pending = pendingDescription.current;
-    pendingDescription.current = null;
+  /** Records an edit from one of the body editors, keyed to the open task. */
+  const stageBody = useCallback(
+    (
+      taskId: string,
+      field: "description" | "technical",
+      body: { markdown: string; json: unknown[] } | null,
+    ) => {
+      const current =
+        pendingBodies.current?.taskId === taskId
+          ? pendingBodies.current
+          : { taskId };
+      const next = { ...current, [field]: body ?? undefined };
+      // Both editors back to unedited: drop the entry so the flush is a no-op.
+      pendingBodies.current =
+        next.description || next.technical ? next : null;
+    },
+    [],
+  );
+
+  const flushBodies = useCallback(async () => {
+    const pending = pendingBodies.current;
+    pendingBodies.current = null;
     if (!pending) return;
     try {
       await api.projects.updateKanbanTask(projectId, boardId, pending.taskId, {
-        // Sent even when empty: a description cleared in the editor has to
-        // clear on the server too, and the markdown must not drift from the
-        // block document it is derived from.
-        description: pending.markdown.trim(),
-        descriptionJson: pending.json,
+        // Sent even when empty: a body cleared in the editor has to clear on
+        // the server too, and the markdown must not drift from the block
+        // document it is derived from. Only edited fields are sent, so an
+        // untouched tab is left exactly as it was.
+        ...(pending.description && {
+          description: pending.description.markdown.trim(),
+          descriptionJson: pending.description.json,
+        }),
+        ...(pending.technical && {
+          technicalNotes: pending.technical.markdown.trim(),
+          technicalNotesJson: pending.technical.json,
+        }),
       });
       await loadBoard();
     } catch {
-      // description autosave stays non-blocking
+      // body autosave stays non-blocking
     }
   }, [projectId, boardId, loadBoard]);
 
@@ -146,7 +176,7 @@ export default function KanbanBoardPage() {
       if (!task) return;
       // Land any unsaved body edit first, so reloading the task below can't
       // show a description older than what is on screen.
-      await flushDescription();
+      await flushBodies();
       setIsSavingAttribute(true);
       try {
         const updated = await api.projects.updateKanbanTask(
@@ -169,7 +199,7 @@ export default function KanbanBoardPage() {
         setIsSavingAttribute(false);
       }
     },
-    [taskDetail, projectId, boardId, loadBoard, flushDescription],
+    [taskDetail, projectId, boardId, loadBoard, flushBodies],
   );
 
   const setTaskIdInUrl = useCallback(
@@ -226,17 +256,17 @@ export default function KanbanBoardPage() {
   // so Back walks from a subtask up to the parent it was opened from.
   const openTaskById = useCallback(
     (taskId: string) => {
-      void flushDescription();
+      void flushBodies();
       setTaskIdInUrl(taskId, "push");
     },
-    [flushDescription, setTaskIdInUrl],
+    [flushBodies, setTaskIdInUrl],
   );
 
   // Replaced: closing shouldn't leave an entry that Back would reopen.
   const closeTask = useCallback(() => {
-    void flushDescription();
+    void flushBodies();
     setTaskIdInUrl(null, "replace");
-  }, [flushDescription, setTaskIdInUrl]);
+  }, [flushBodies, setTaskIdInUrl]);
 
   // The URL is the single source of truth for which task is open, so Back and
   // Forward move between tasks instead of only in and out of the board.
@@ -1031,30 +1061,103 @@ export default function KanbanBoardPage() {
                 ) : (
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
                     <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
-                      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-                        <Bars3BottomLeftIcon
-                          aria-hidden="true"
-                          className="size-3.5"
-                        />
-                        Description
-                      </h3>
-                      <BlockNoteDescription
+                      {/* Two bodies, one at a time: the requirements a
+                          stakeholder reads, and the notes the implementer
+                          needs. Remounted per task so opening one always
+                          lands on the description. */}
+                      <Tabs
                         key={taskDetail.task.id}
-                        initialMarkdown={taskDetail.task.description}
-                        initialJson={taskDetail.task.descriptionJson}
-                        onChange={(markdown, json) => {
-                          const task = taskDetail.task;
-                          // Markdown alone can't tell an edit apart: adding a
-                          // video or file leaves it byte-identical.
-                          const unchanged =
-                            markdown === (task.description ?? "") &&
-                            JSON.stringify(json) ===
-                              JSON.stringify(task.descriptionJson ?? null);
-                          pendingDescription.current = unchanged
-                            ? null
-                            : { taskId: task.id, markdown, json };
-                        }}
-                      />
+                        defaultSelectedKey="description"
+                      >
+                        {/* Two short labels don't need the pill stretched
+                            across the whole pane. */}
+                        <Tabs.List
+                          aria-label="Task content"
+                          className="!w-fit self-start"
+                        >
+                          <Tabs.Tab id="description" className="gap-1.5">
+                            <Tabs.Indicator />
+                            <Bars3BottomLeftIcon
+                              aria-hidden="true"
+                              className="size-3.5"
+                            />
+                            Description
+                          </Tabs.Tab>
+                          <Tabs.Tab id="technical" className="gap-1.5">
+                            <Tabs.Indicator />
+                            <CodeBracketIcon
+                              aria-hidden="true"
+                              className="size-3.5"
+                            />
+                            Technical
+                            {/* Says the tab has something in it without
+                                making anyone open it to find out. */}
+                            {!!taskDetail.task.technicalNotes && (
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 rounded-full bg-current opacity-60"
+                              />
+                            )}
+                          </Tabs.Tab>
+                        </Tabs.List>
+                        {/* Force-mounted: unmounting an editor would lose the
+                            edit it is holding and rehydrate from the stale
+                            server copy on the way back. */}
+                        <Tabs.Panel
+                          id="description"
+                          shouldForceMount
+                          className="pt-4 data-[inert]:hidden"
+                        >
+                          <BlockNoteEditor
+                            initialMarkdown={taskDetail.task.description}
+                            initialJson={taskDetail.task.descriptionJson}
+                            onChange={(markdown, json) => {
+                              const task = taskDetail.task;
+                              // Markdown alone can't tell an edit apart:
+                              // adding a video or file leaves it
+                              // byte-identical.
+                              const unchanged =
+                                markdown === (task.description ?? "") &&
+                                JSON.stringify(json) ===
+                                  JSON.stringify(task.descriptionJson ?? null);
+                              stageBody(
+                                task.id,
+                                "description",
+                                unchanged ? null : { markdown, json },
+                              );
+                            }}
+                          />
+                        </Tabs.Panel>
+                        <Tabs.Panel
+                          id="technical"
+                          shouldForceMount
+                          className="pt-4 data-[inert]:hidden"
+                        >
+                          <p className="mb-3 text-xs text-muted">
+                            Notes for whoever builds this — paths, existing
+                            pieces, constraints. Kept out of the description so
+                            the requirements stay readable.
+                          </p>
+                          <BlockNoteEditor
+                            initialMarkdown={taskDetail.task.technicalNotes}
+                            initialJson={taskDetail.task.technicalNotesJson}
+                            onChange={(markdown, json) => {
+                              const task = taskDetail.task;
+                              const unchanged =
+                                markdown === (task.technicalNotes ?? "") &&
+                                JSON.stringify(json) ===
+                                  JSON.stringify(
+                                    task.technicalNotesJson ?? null,
+                                  );
+                              stageBody(
+                                task.id,
+                                "technical",
+                                unchanged ? null : { markdown, json },
+                              );
+                            }}
+                          />
+                        </Tabs.Panel>
+                      </Tabs>
                       <TaskAttributes
                         members={members}
                         assigneeUserId={taskDetail.task.assigneeUserId}

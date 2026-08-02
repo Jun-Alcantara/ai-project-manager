@@ -74,6 +74,17 @@ export class KanbanTask {
   @Column({ type: 'jsonb', nullable: true })
   descriptionJson: unknown[] | null;
 
+  /**
+   * The implementer-facing half of the ticket, kept out of `description` so the
+   * requirements stay readable to a stakeholder. Same two-representation deal
+   * as the description: markdown for the tools, block document for the editor.
+   */
+  @Column({ type: 'text', nullable: true })
+  technicalNotes: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  technicalNotesJson: unknown[] | null;
+
   @Column({ type: 'double precision' })
   position: number;
 

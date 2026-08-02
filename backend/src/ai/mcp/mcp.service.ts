@@ -114,15 +114,21 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected.
-- update_task: update a task's title or description (requires boardId, taskId, optional title/description)
+- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected.
+- update_task: update a task's title, description, or technical notes (requires boardId, taskId, optional title/description/technicalNotes)
 - move_task: move a task to a different column (requires boardId, taskId, columnId, position)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
 - get_task: get task with its comments, subtasks, and ancestor chain (requires boardId, taskId)
 - create_comment: add a comment to a task (requires boardId, taskId, content)
 
+THE TWO HALVES OF A TASK:
+A task has two separate bodies, shown as tabs in its card. Keep them apart.
+- description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
+- technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
+Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
 DESCRIPTION & COMMENT FORMATTING:
-Task descriptions and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
+Task descriptions, technical notes, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
 
 HEADINGS:
 # H1 (top-level)    ## H2 (section)    ### H3 (subsection)
@@ -189,7 +195,12 @@ BEST PRACTICES:
           description: {
             type: 'string',
             description:
-              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. See DESCRIPTION & COMMENT FORMATTING in the tool description.',
+              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. The stakeholder-facing half — see THE TWO HALVES OF A TASK in the tool description.',
+          },
+          technicalNotes: {
+            type: 'string',
+            description:
+              'The implementer-facing half of the task (optional for create_task, update_task), same markdown support as the description. Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
           },
           content: {
             type: 'string',

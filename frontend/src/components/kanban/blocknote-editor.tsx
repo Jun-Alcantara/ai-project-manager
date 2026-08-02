@@ -7,7 +7,7 @@ import { useCreateBlockNote } from "@blocknote/react";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 
-interface BlockNoteDescriptionProps {
+interface BlockNoteEditorProps {
   /** Markdown fallback, used only when there is no stored block document. */
   initialMarkdown: string | null;
   /** The stored block document. Preferred over the markdown when present. */
@@ -36,11 +36,12 @@ function themeGetServerSnapshot(): "light" | "dark" {
   return "dark";
 }
 
-export function BlockNoteDescription({
+/** The rich-text surface behind both of a task's bodies: description and notes. */
+export function BlockNoteEditor({
   initialMarkdown,
   initialJson,
   onChange,
-}: BlockNoteDescriptionProps) {
+}: BlockNoteEditorProps) {
   const theme = useSyncExternalStore(
     themeSubscribe,
     themeGetSnapshot,
