@@ -15,6 +15,8 @@ interface ProjectInfo {
  */
 export interface AccountSession {
   userId: string;
+  /** Name of the token this session authenticated with — the agent's name. */
+  tokenName?: string | null;
   workspacePath: string | null;
   gitRemote: string | null;
   hostLabel: string | null;
@@ -240,6 +242,7 @@ BEST PRACTICES:
     message: JsonRpcRequest,
     project: ProjectInfo,
     userId: string,
+    agentName?: string | null,
   ): Promise<JsonRpcResponse> {
     switch (message.method) {
       case 'initialize':
@@ -249,7 +252,7 @@ BEST PRACTICES:
       case 'tools/list':
         return this.handleToolsList(message);
       case 'tools/call':
-        return this.handleToolsCall(message, project, userId);
+        return this.handleToolsCall(message, project, userId, agentName);
       default:
         return {
           jsonrpc: '2.0',
@@ -454,7 +457,12 @@ BEST PRACTICES:
               'This directory is not linked to a project yet. Call list_projects, then link_project.',
             );
           }
-          return this.handleToolsCall(request, project, session.userId);
+          return this.handleToolsCall(
+            request,
+            project,
+            session.userId,
+            session.tokenName,
+          );
         }
       }
     } catch (err) {
@@ -529,6 +537,7 @@ BEST PRACTICES:
     request: JsonRpcRequest,
     project: ProjectInfo,
     userId: string,
+    agentName?: string | null,
   ): Promise<JsonRpcResponse> {
     const params = request.params as { name?: string; arguments?: Record<string, unknown> };
 
@@ -560,6 +569,7 @@ BEST PRACTICES:
             args.action as string,
             args,
             userId,
+            agentName,
           );
           text = this.withLink(text, project.id, args.action as string);
           break;

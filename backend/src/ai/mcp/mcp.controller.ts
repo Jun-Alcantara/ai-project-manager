@@ -28,12 +28,15 @@ interface AuthenticatedRequest extends Request {
   project?: { id: string; name: string; description: string | null };
   userId?: string;
   tokenKind?: 'user' | 'project';
+  tokenName?: string;
 }
 
 interface McpSession {
   res: Response;
   project: { id: string; name: string; description: string | null };
   userId: string;
+  /** Name of the token the session authenticated with — the agent's name. */
+  tokenName: string | null;
 }
 
 const sessions = new Map<string, McpSession>();
@@ -126,6 +129,7 @@ export class McpController {
       res,
       project: req.project as McpSession['project'],
       userId: req.userId!,
+      tokenName: req.tokenName ?? null,
     });
 
     const keepalive = setInterval(() => {
@@ -167,6 +171,7 @@ export class McpController {
       { jsonrpc: '2.0', id: body.id, method: body.method, params: body.params },
       session.project,
       session.userId,
+      session.tokenName,
     );
 
     session.res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);

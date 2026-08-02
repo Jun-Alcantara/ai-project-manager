@@ -67,6 +67,8 @@ export interface CommentWithUser {
   id: string;
   taskId: string;
   userId: string | null;
+  /** Set when the comment came from an agent: the name of its MCP token. */
+  agentName: string | null;
   content: string;
   createdAt: Date;
   updatedAt: Date;
@@ -584,6 +586,7 @@ export class KanbanService implements OnModuleInit {
         id: c.id,
         taskId: c.taskId,
         userId: c.userId,
+        agentName: c.agentName,
         content: c.content,
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
@@ -619,6 +622,7 @@ export class KanbanService implements OnModuleInit {
       id: fresh.id,
       taskId: fresh.taskId,
       userId: fresh.userId,
+      agentName: fresh.agentName,
       content: fresh.content,
       createdAt: fresh.createdAt,
       updatedAt: fresh.updatedAt,
@@ -649,6 +653,7 @@ export class KanbanService implements OnModuleInit {
       id: c.id,
       taskId: c.taskId,
       userId: c.userId,
+      agentName: c.agentName,
       content: c.content,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
@@ -825,6 +830,7 @@ export class KanbanService implements OnModuleInit {
     action: string,
     params: Record<string, unknown>,
     userId?: string,
+    agentName?: string | null,
   ): Promise<string> {
     const sanitize = (v: unknown) => (v === '' ? undefined : v);
 
@@ -1038,6 +1044,7 @@ export class KanbanService implements OnModuleInit {
             id: c.id,
             taskId: c.taskId,
             userId: c.userId,
+            agentName: c.agentName,
             content: c.content,
             createdAt: c.createdAt,
             updatedAt: c.updatedAt,
@@ -1058,6 +1065,9 @@ export class KanbanService implements OnModuleInit {
           this.commentRepo.create({
             taskId: task.id,
             userId: userId ?? null,
+            // Every comment on this path came in over MCP, so the token name is
+            // the agent that wrote it.
+            agentName: agentName ?? null,
             content: params.content as string,
           }),
         );
