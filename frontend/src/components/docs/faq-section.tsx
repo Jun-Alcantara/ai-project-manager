@@ -2,6 +2,7 @@
 
 import { Accordion, Button } from "@heroui/react";
 import { ArrowRightIcon } from "@heroicons/react/24/outline";
+import { Container } from "@/components/docs/container";
 
 const scrollTo = (id: string) => {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
@@ -60,52 +61,54 @@ const faqs = [
 
 export function FaqSection() {
   return (
-    <section id="faq" className="flex scroll-mt-4 flex-col gap-6">
-      <header>
-        <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-          Questions people actually ask
-        </h2>
-      </header>
+    <section id="faq" className="scroll-mt-20 py-16 md:py-20">
+      <Container className="flex flex-col gap-6">
+        <header>
+          <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+            Questions people actually ask
+          </h2>
+        </header>
 
-      <div className="rounded-xl border border-border bg-surface px-5 py-2">
-        <Accordion>
-          {faqs.map((faq) => (
-            <Accordion.Item key={faq.id} id={faq.id}>
-              <Accordion.Heading>
-                <Accordion.Trigger>{faq.question}</Accordion.Trigger>
-              </Accordion.Heading>
-              <Accordion.Panel className="text-sm leading-relaxed text-muted">
-                {faq.answer}
-              </Accordion.Panel>
-            </Accordion.Item>
-          ))}
-        </Accordion>
-      </div>
+        <div className="rounded-xl border border-border bg-surface px-5 py-2">
+          <Accordion>
+            {faqs.map((faq) => (
+              <Accordion.Item key={faq.id} id={faq.id}>
+                <Accordion.Heading>
+                  <Accordion.Trigger>{faq.question}</Accordion.Trigger>
+                </Accordion.Heading>
+                <Accordion.Panel className="text-sm leading-relaxed text-muted">
+                  {faq.answer}
+                </Accordion.Panel>
+              </Accordion.Item>
+            ))}
+          </Accordion>
+        </div>
 
-      {/* Closing CTA */}
-      <div className="gradient-border-active mt-2 rounded-2xl p-px">
-        <div className="rounded-[calc(1rem-1px)] bg-surface p-8">
-          <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="max-w-lg">
-              <p className="text-xl font-semibold tracking-tight text-foreground">
-                Put your agent on the board.
-              </p>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                Three commands and one click in the browser, and the next
-                feature you ask for lands as a ticket instead of a scrollback.
-              </p>
+        {/* Closing CTA */}
+        <div className="gradient-border-active mt-2 rounded-2xl p-px">
+          <div className="rounded-[calc(1rem-1px)] bg-surface p-8">
+            <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="max-w-lg">
+                <p className="text-xl font-semibold tracking-tight text-foreground">
+                  Put your agent on the board.
+                </p>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                  Three commands and one click in the browser, and the next
+                  feature you ask for lands as a ticket instead of a scrollback.
+                </p>
+              </div>
+              <Button
+                variant="primary"
+                className="shrink-0 gap-1.5"
+                onPress={() => scrollTo("install")}
+              >
+                Install the plugin
+                <ArrowRightIcon aria-hidden="true" className="size-4" />
+              </Button>
             </div>
-            <Button
-              variant="primary"
-              className="shrink-0 gap-1.5"
-              onPress={() => scrollTo("install")}
-            >
-              Install the plugin
-              <ArrowRightIcon aria-hidden="true" className="size-4" />
-            </Button>
           </div>
         </div>
-      </div>
+      </Container>
     </section>
   );
 }

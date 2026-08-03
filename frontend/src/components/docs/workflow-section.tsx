@@ -1,5 +1,6 @@
 "use client";
 
+import { Container } from "@/components/docs/container";
 import {
   ChatBubbleOvalLeftEllipsisIcon,
   ClipboardDocumentCheckIcon,
@@ -67,66 +68,71 @@ const practices = [
 
 export function WorkflowSection() {
   return (
-    <section id="workflow" className="flex scroll-mt-4 flex-col gap-6">
-      <header>
-        <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-          A workflow worth copying
-        </h2>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-          Start at the board and let the context flow from there. The commands
-          are built to work together, so these habits compound instead of
-          competing.
-        </p>
-      </header>
+    <section
+      id="workflow"
+      className="scroll-mt-20 border-y border-border bg-surface py-16 md:py-20"
+    >
+      <Container className="flex flex-col gap-6">
+        <header>
+          <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+            A workflow worth copying
+          </h2>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
+            Start at the board and let the context flow from there. The commands
+            are built to work together, so these habits compound instead of
+            competing.
+          </p>
+        </header>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {scenarios.map((scenario) => (
-          <div
-            key={scenario.title}
-            className="rounded-xl border border-border bg-surface p-5"
-          >
-            <div className="flex items-center gap-3">
-              <span className="inline-flex shrink-0 rounded-lg bg-surface-secondary p-2">
-                <scenario.icon
-                  aria-hidden="true"
-                  className="size-5 text-accent"
-                />
-              </span>
-              <p className="text-[15px] font-medium leading-snug text-foreground">
-                {scenario.title}
-              </p>
-            </div>
-            <p className="mt-3 text-[13px] leading-relaxed text-muted">
-              {scenario.body}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-2">
-        <h3 className="text-lg font-semibold tracking-tight text-foreground">
-          Habits that make hand-offs painless
-        </h3>
-        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
-          Most of these are enforced by the commands themselves — follow the
-          loop and they happen whether you think about them or not.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {practices.map((practice) => (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {scenarios.map((scenario) => (
             <div
-              key={practice.title}
-              className="rounded-xl border border-border bg-surface p-4"
+              key={scenario.title}
+              className="rounded-xl border border-border bg-surface p-5"
             >
-              <p className="text-sm font-medium text-foreground">
-                {practice.title}
-              </p>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                {practice.description}
+              <div className="flex items-center gap-3">
+                <span className="inline-flex shrink-0 rounded-lg bg-surface-secondary p-2">
+                  <scenario.icon
+                    aria-hidden="true"
+                    className="size-5 text-accent"
+                  />
+                </span>
+                <p className="text-[15px] font-medium leading-snug text-foreground">
+                  {scenario.title}
+                </p>
+              </div>
+              <p className="mt-3 text-[13px] leading-relaxed text-muted">
+                {scenario.body}
               </p>
             </div>
           ))}
         </div>
-      </div>
+
+        <div className="mt-2">
+          <h3 className="text-lg font-semibold tracking-tight text-foreground">
+            Habits that make hand-offs painless
+          </h3>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
+            Most of these are enforced by the commands themselves — follow the
+            loop and they happen whether you think about them or not.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {practices.map((practice) => (
+              <div
+                key={practice.title}
+                className="rounded-xl border border-border bg-surface p-4"
+              >
+                <p className="text-sm font-medium text-foreground">
+                  {practice.title}
+                </p>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  {practice.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Container>
     </section>
   );
 }

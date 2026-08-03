@@ -2,22 +2,17 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Button, Chip, Separator } from "@heroui/react";
+import { Button } from "@heroui/react";
+import { CommandLineIcon } from "@heroicons/react/24/outline";
 import { ThemeToggle } from "@/components/theme-toggle";
-import {
-  ArrowDownTrayIcon,
-  ArrowsRightLeftIcon,
-  CommandLineIcon,
-  QuestionMarkCircleIcon,
-  SparklesIcon,
-} from "@heroicons/react/24/outline";
+import { Container } from "@/components/docs/container";
 
 const navItems = [
-  { id: "overview", label: "Overview", icon: SparklesIcon },
-  { id: "install", label: "Install", icon: ArrowDownTrayIcon },
-  { id: "commands", label: "Commands", icon: CommandLineIcon },
-  { id: "workflow", label: "Workflow", icon: ArrowsRightLeftIcon },
-  { id: "faq", label: "FAQ", icon: QuestionMarkCircleIcon },
+  { id: "overview", label: "Overview" },
+  { id: "install", label: "Install" },
+  { id: "commands", label: "Commands" },
+  { id: "workflow", label: "Workflow" },
+  { id: "faq", label: "FAQ" },
 ];
 
 function Wordmark() {
@@ -29,13 +24,8 @@ function Wordmark() {
           className="size-4 text-accent-foreground"
         />
       </span>
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-semibold text-foreground">
-          AI Project Manager
-        </span>
-        <span className="block truncate text-xs text-muted">
-          Docs & plugin guide
-        </span>
+      <span className="text-sm font-semibold tracking-tight text-foreground">
+        AI Project Manager
       </span>
     </span>
   );
@@ -45,8 +35,8 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
   const [activeId, setActiveId] = useState<string>(navItems[0].id);
 
   useEffect(() => {
-    // Track every section that is in the reading band and highlight the
-    // top-most one, so scrolling up doesn't leave a lower section marked.
+    // Track every section in the reading band and highlight the top-most one,
+    // so scrolling up doesn't leave a lower section marked as current.
     const visible = new Set<string>();
 
     const observer = new IntersectionObserver(
@@ -58,7 +48,7 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
         const topMost = navItems.find((item) => visible.has(item.id));
         if (topMost) setActiveId(topMost.id);
       },
-      { rootMargin: "-10% 0px -60% 0px" },
+      { rootMargin: "-15% 0px -60% 0px" },
     );
 
     navItems.forEach((item) => {
@@ -69,73 +59,102 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-1 bg-background">
-      {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
-        <Link href="/docs" className="px-2 pb-4">
-          <Wordmark />
-        </Link>
-        <Separator />
-        <nav className="mt-4 flex flex-1 flex-col gap-1">
-          {navItems.map((item) => {
-            const isActive = item.id === activeId;
-            return (
+    <div className="flex min-h-screen flex-1 flex-col bg-background">
+      <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
+        <Container className="flex h-16 items-center justify-between gap-4">
+          <Link href="/docs" aria-label="AI Project Manager docs">
+            <Wordmark />
+          </Link>
+
+          <nav className="hidden items-center gap-0.5 md:flex">
+            {navItems.map((item) => {
+              const isActive = item.id === activeId;
+              return (
+                <a
+                  key={item.id}
+                  href={`#${item.id}`}
+                  aria-current={isActive ? "true" : undefined}
+                  className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                    isActive
+                      ? "bg-surface-secondary font-medium text-foreground"
+                      : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  {item.label}
+                </a>
+              );
+            })}
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <ThemeToggle />
+            <Link href="/login" className="hidden sm:block">
+              <Button variant="primary" size="sm">
+                Sign in
+              </Button>
+            </Link>
+          </div>
+        </Container>
+
+        {/* Mobile section nav — scrolls horizontally rather than wrapping */}
+        <div className="border-t border-border md:hidden">
+          <div className="flex gap-1 overflow-x-auto px-5 py-2">
+            {navItems.map((item) => (
               <a
                 key={item.id}
                 href={`#${item.id}`}
-                aria-current={isActive ? "true" : undefined}
-                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                  isActive
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                  item.id === activeId
+                    ? "bg-surface-secondary font-medium text-foreground"
+                    : "text-muted"
                 }`}
               >
-                <item.icon aria-hidden="true" className="size-4" />
                 {item.label}
-              </a>
-            );
-          })}
-        </nav>
-        <Separator />
-        <div className="flex flex-col gap-3 pt-4">
-          <Link href="/login" className="block">
-            <Button variant="outline" size="sm" fullWidth>
-              Sign in to the app
-            </Button>
-          </Link>
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs text-muted">Theme</span>
-            <ThemeToggle />
-          </div>
-        </div>
-      </aside>
-
-      {/* Main content */}
-      <main className="flex-1 overflow-y-auto scroll-smooth">
-        <div className="mx-auto w-full max-w-4xl p-6 md:p-10">
-          {/* Mobile header & nav */}
-          <div className="mb-5 flex items-center justify-between gap-3 md:hidden">
-            <Link href="/docs">
-              <Wordmark />
-            </Link>
-            <ThemeToggle />
-          </div>
-          <div className="mb-8 flex flex-wrap gap-2 md:hidden">
-            {navItems.map((item) => (
-              <a key={item.id} href={`#${item.id}`}>
-                <Chip
-                  color={item.id === activeId ? "accent" : "default"}
-                  className="cursor-pointer"
-                >
-                  {item.label}
-                </Chip>
               </a>
             ))}
           </div>
-
-          {children}
         </div>
-      </main>
+      </header>
+
+      <main className="flex-1">{children}</main>
+
+      <footer className="border-t border-border bg-surface">
+        <Container className="flex flex-col gap-4 py-10 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <Wordmark />
+            <p className="mt-2.5 max-w-md text-[13px] leading-relaxed text-muted">
+              A Claude Code plugin and a shared kanban board, so the work your
+              agent does is visible to the people you do it with.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+            <a
+              href="#install"
+              className="text-muted transition-colors hover:text-foreground"
+            >
+              Install
+            </a>
+            <a
+              href="#commands"
+              className="text-muted transition-colors hover:text-foreground"
+            >
+              Commands
+            </a>
+            <a
+              href="#faq"
+              className="text-muted transition-colors hover:text-foreground"
+            >
+              FAQ
+            </a>
+            <Link
+              href="/login"
+              className="text-muted transition-colors hover:text-foreground"
+            >
+              Sign in
+            </Link>
+          </div>
+        </Container>
+      </footer>
     </div>
   );
 }
