@@ -16,10 +16,12 @@ import {
   type ProjectMemberRole,
 } from '../entities/project-member.entity';
 import { ProjectInvite } from '../entities/project-invite.entity';
+import { Role } from '../entities/role.entity';
 import { User } from '../entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { ProjectsService } from './projects.service';
 import { AuthService, type AuthUserView } from '../auth/auth.service';
+import { RolesService } from '../roles/roles.service';
 import { CreateInviteDto, AcceptInviteDto } from './dto/members.dto';
 
 export interface MemberView {
@@ -45,6 +47,9 @@ export interface InviteView {
   token: string;
   url: string;
   role: ProjectMemberRole;
+  /** Access role a new account gets. Null means the Developer default. */
+  accessRoleId: string | null;
+  accessRoleName: string | null;
   note: string | null;
   email: string | null;
   maxUses: number | null;
@@ -58,6 +63,7 @@ export interface InviteView {
 export interface PublicInviteView {
   token: string;
   role: ProjectMemberRole;
+  accessRoleName: string | null;
   email: string | null;
   project: { id: string; name: string; avatarUrl: string | null };
   invitedBy: { firstName: string; lastName: string } | null;
@@ -73,9 +79,12 @@ export class MembersService {
     private readonly inviteRepo: Repository<ProjectInvite>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(Role)
+    private readonly roleRepo: Repository<Role>,
     private readonly projectsService: ProjectsService,
     private readonly usersService: UsersService,
     private readonly authService: AuthService,
+    private readonly rolesService: RolesService,
     private readonly jwtService: JwtService,
   ) {}
 
@@ -160,6 +169,7 @@ export class MembersService {
 
     const invites = await this.inviteRepo.find({
       where: { projectId },
+      relations: { accessRole: true },
       order: { createdAt: 'DESC' },
     });
 
@@ -173,6 +183,8 @@ export class MembersService {
   ): Promise<InviteView> {
     await this.projectsService.findOneAsOwner(projectId, userId);
 
+    const accessRole = await this.resolveInviteAccessRole(dto.accessRoleId);
+
     const expiresAt =
       dto.expiresInDays != null
         ? new Date(Date.now() + dto.expiresInDays * 24 * 60 * 60 * 1000)
@@ -183,6 +195,7 @@ export class MembersService {
         projectId,
         token: `inv_${randomBytes(24).toString('hex')}`,
         role: dto.role ?? 'member',
+        accessRoleId: accessRole?.id ?? null,
         note: dto.note?.trim() || null,
         email: dto.email?.trim().toLowerCase() || null,
         maxUses: dto.maxUses ?? null,
@@ -193,6 +206,9 @@ export class MembersService {
       }),
     );
 
+    // `save` returns the row, not the relation — attach it so the response can
+    // name the role rather than reporting a null the caller would misread.
+    invite.accessRole = accessRole;
     return this.toInviteView(invite);
   }
 
@@ -232,6 +248,7 @@ export class MembersService {
     return {
       token: invite.token,
       role: invite.role,
+      accessRoleName: invite.accessRole?.name ?? null,
       email: invite.email,
       project: {
         id: project.id,
@@ -276,6 +293,8 @@ export class MembersService {
       firstName: dto.firstName,
       lastName: dto.lastName,
       passwordHash,
+      // Null falls through to the Developer default inside UsersService.
+      roleId: invite.accessRoleId ?? undefined,
     });
 
     await this.addMembership(invite, user.id);
@@ -321,6 +340,30 @@ export class MembersService {
 
   // ---------------------------------------------------------------- helpers
 
+  /**
+   * Validates the access role an invite hands out. Super Admin is refused on
+   * purpose: an invite link can be forwarded, and full access to every project
+   * should be a deliberate act on the Users page, not something that rides
+   * along in a URL.
+   */
+  private async resolveInviteAccessRole(
+    accessRoleId: string | undefined,
+  ): Promise<Role | null> {
+    if (!accessRoleId) return null;
+
+    const role = await this.roleRepo.findOne({ where: { id: accessRoleId } });
+    if (!role) {
+      throw new NotFoundException('Access role not found');
+    }
+    if (this.rolesService.isSuperAdmin(role)) {
+      throw new ForbiddenException(
+        'Super Admin cannot be granted through an invite link. Invite the person, then promote them from the Users page.',
+      );
+    }
+
+    return role;
+  }
+
   private async addMembership(
     invite: ProjectInvite,
     userId: string,
@@ -338,7 +381,10 @@ export class MembersService {
   }
 
   private async loadUsableInvite(token: string): Promise<ProjectInvite> {
-    const invite = await this.inviteRepo.findOne({ where: { token } });
+    const invite = await this.inviteRepo.findOne({
+      where: { token },
+      relations: { accessRole: true },
+    });
     if (!invite) {
       throw new NotFoundException('This invite link is not valid');
     }
@@ -380,6 +426,8 @@ export class MembersService {
       token: invite.token,
       url: `${frontendUrl}/invite/${invite.token}`,
       role: invite.role,
+      accessRoleId: invite.accessRoleId,
+      accessRoleName: invite.accessRole?.name ?? null,
       note: invite.note,
       email: invite.email,
       maxUses: invite.maxUses,

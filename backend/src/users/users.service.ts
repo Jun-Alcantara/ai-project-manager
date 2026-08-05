@@ -32,15 +32,17 @@ export class UsersService {
     firstName: string;
     lastName: string;
     passwordHash: string;
+    /** Set by an invite that names one; otherwise the Developer default. */
+    roleId?: string;
   }): Promise<User> {
     const existing = await this.findByEmail(data.email);
     if (existing) {
       throw new ConflictException('Email already registered');
     }
 
-    // Everyone starts as a Developer. Promotion is a deliberate act by a Super
-    // Admin, never a side effect of signing up or accepting an invite.
-    const roleId = await this.rolesService.getDefaultRoleId();
+    // Plain sign-ups start as a Developer. Reaching Super Admin is always a
+    // deliberate act on the Users page — an invite cannot grant it.
+    const roleId = data.roleId ?? (await this.rolesService.getDefaultRoleId());
 
     const user = this.usersRepository.create({ ...data, roleId });
     return this.usersRepository.save(user);

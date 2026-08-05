@@ -7,12 +7,14 @@ import {
   Avatar,
   Button,
   Card,
+  Checkbox,
   Chip,
   Input,
   Label,
   ListBox,
   Select,
   Spinner,
+  Tabs,
   TextField,
 } from "@heroui/react";
 import {
@@ -21,7 +23,6 @@ import {
   LinkIcon,
   ShieldCheckIcon,
   TrashIcon,
-  UserGroupIcon,
 } from "@heroicons/react/24/outline";
 import {
   api,
@@ -62,6 +63,13 @@ function initials(member: ProjectMember) {
   return `${member.firstName.charAt(0)}${member.lastName.charAt(0)}`.toUpperCase();
 }
 
+/**
+ * Column widths for a person's row, shared by the header and the rows so the
+ * two role controls line up under their labels. Without the labels the pair of
+ * dropdowns is unreadable — they look interchangeable and are not.
+ */
+const PERSON_ROW = "md:grid md:grid-cols-[1fr_11rem_9rem_5rem] md:items-center md:gap-3";
+
 export default function ProjectMembersPage() {
   const params = useParams<{ id: string }>();
   const projectId = params.id;
@@ -78,6 +86,7 @@ export default function ProjectMembersPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [role, setRole] = useState<ProjectMemberRole>("member");
+  const [accessRoleId, setAccessRoleId] = useState<string>("");
   const [expiry, setExpiry] = useState("7");
   const [uses, setUses] = useState("1");
   const [note, setNote] = useState("");
@@ -92,7 +101,15 @@ export default function ProjectMembersPage() {
     [members, user?.id, isSuperAdmin],
   );
 
+  // Super Admin is deliberately absent: an invite link can be forwarded, so
+  // full access has to be granted deliberately from the People tab instead.
+  const invitableRoles = useMemo(
+    () => roles.filter((r) => !r.isSuperAdmin),
+    [roles],
+  );
+
   const currentUserId = user?.id;
+  const activeInvites = invites.filter((i) => i.status === "active").length;
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +125,13 @@ export default function ProjectMembersPage() {
         setMembers(memberList);
         setRoles(roleList);
         setModules(moduleList);
+        setAccessRoleId(
+          (prev) =>
+            prev ||
+            roleList.find((r) => r.key === "developer")?.id ||
+            roleList.find((r) => !r.isSuperAdmin)?.id ||
+            "",
+        );
 
         // Invite links are owner-only, so only fetch them when we are one.
         const viewerIsOwner =
@@ -145,6 +169,7 @@ export default function ProjectMembersPage() {
         expiresInDays: EXPIRY_OPTIONS.find((o) => o.id === expiry)?.days,
         maxUses: USES_OPTIONS.find((o) => o.id === uses)?.maxUses,
       };
+      if (accessRoleId) payload.accessRoleId = accessRoleId;
       if (note.trim()) payload.note = note.trim();
 
       const invite = await api.projects.invites.create(projectId, payload);
@@ -288,11 +313,10 @@ export default function ProjectMembersPage() {
   return (
     <div className="flex flex-col gap-6">
       <header>
-        <h1 className="text-2xl font-semibold text-foreground">
-          User management
-        </h1>
+        <h1 className="text-2xl font-semibold text-foreground">Users</h1>
         <p className="mt-1 text-sm text-muted">
-          Invite people to this project and manage who has access.
+          Who is on this project, what they can open, and the links that let new
+          people in.
         </p>
       </header>
 
@@ -305,234 +329,210 @@ export default function ProjectMembersPage() {
         </Alert>
       )}
 
-      {isOwner && (
-        <Card>
-          <Card.Header>
-            <Card.Title className="flex items-center gap-2">
-              <LinkIcon aria-hidden="true" className="size-5" />
-              Invite link
-            </Card.Title>
-            <Card.Description>
-              Generate a link and send it to someone. They sign up through it and
-              land in this project only.
-            </Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-4">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Select
-                selectedKey={role}
-                onSelectionChange={(key) =>
-                  setRole(String(key) as ProjectMemberRole)
-                }
+      <Tabs defaultSelectedKey="people">
+        <Tabs.List>
+          <Tabs.Tab id="people">People ({members.length})</Tabs.Tab>
+          {isOwner && (
+            <Tabs.Tab id="invites">Invite links ({activeInvites})</Tabs.Tab>
+          )}
+          <Tabs.Tab id="roles">Roles &amp; access</Tabs.Tab>
+        </Tabs.List>
+
+        {/* ------------------------------------------------------------ people */}
+        <Tabs.Panel id="people" className="pt-4">
+          <Card>
+            <Card.Content className="p-0">
+              <div
+                className={`${PERSON_ROW} hidden border-b border-border px-4 py-2.5 text-xs font-medium text-muted`}
               >
-                <Label>Role</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    <ListBox.Item id="member" textValue="Member">
-                      Member
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                    <ListBox.Item id="owner" textValue="Owner">
-                      Owner
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  </ListBox>
-                </Select.Popover>
-              </Select>
+                <span>Person</span>
+                <span>Access role</span>
+                <span>Project role</span>
+                <span />
+              </div>
 
-              <Select
-                selectedKey={expiry}
-                onSelectionChange={(key) => setExpiry(String(key))}
-              >
-                <Label>Expires</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {EXPIRY_OPTIONS.map((option) => (
-                      <ListBox.Item
-                        key={option.id}
-                        id={option.id}
-                        textValue={option.label}
-                      >
-                        {option.label}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-
-              <Select
-                selectedKey={uses}
-                onSelectionChange={(key) => setUses(String(key))}
-              >
-                <Label>Usable by</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {USES_OPTIONS.map((option) => (
-                      <ListBox.Item
-                        key={option.id}
-                        id={option.id}
-                        textValue={option.label}
-                      >
-                        {option.label}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            </div>
-
-            <TextField value={note} onChange={setNote}>
-              <Label>Note (optional)</Label>
-              <Input
-                placeholder="e.g. Designer — Maria"
-                className="border border-border"
-              />
-            </TextField>
-
-            <div>
-              <Button
-                variant="primary"
-                className="gap-1.5"
-                isPending={isCreating}
-                onPress={handleCreateInvite}
-              >
-                <LinkIcon aria-hidden="true" className="size-4" />
-                Generate invite link
-              </Button>
-            </div>
-          </Card.Content>
-        </Card>
-      )}
-
-      {isOwner && (
-        <Card>
-          <Card.Header>
-            <Card.Title>Invite links</Card.Title>
-          </Card.Header>
-          <Card.Content>
-            {invites.length === 0 ? (
-              <p className="text-sm text-muted">
-                No invite links yet. Generate one above.
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {invites.map((invite) => {
-                  const status = STATUS_STYLES[invite.status];
-                  return (
-                    <li
-                      key={invite.id}
-                      className="flex flex-col gap-2 rounded-lg border border-border bg-surface-secondary/40 p-3"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Chip color={status.color} size="sm" variant="soft">
-                          {status.label}
-                        </Chip>
-                        <Chip color="default" size="sm" variant="soft">
-                          {invite.role}
-                        </Chip>
-                        <span className="text-xs text-muted">
-                          {invite.useCount}
-                          {invite.maxUses != null ? `/${invite.maxUses}` : ""}{" "}
-                          used
-                          {invite.expiresAt
-                            ? ` · expires ${new Date(invite.expiresAt).toLocaleDateString()}`
-                            : " · no expiry"}
-                        </span>
-                        {invite.note && (
-                          <span className="text-xs text-muted">
-                            · {invite.note}
-                          </span>
-                        )}
+              <ul className="divide-y divide-border">
+                {members.map((member) => (
+                  <li
+                    key={member.id}
+                    className={`${PERSON_ROW} flex flex-col gap-3 px-4 py-3`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar size="sm">
+                        <Avatar.Fallback>{initials(member)}</Avatar.Fallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {member.firstName} {member.lastName}
+                          {member.userId === user?.id && (
+                            <span className="ml-1 text-xs text-muted">
+                              (you)
+                            </span>
+                          )}
+                        </p>
+                        <p className="truncate text-xs text-muted">
+                          {member.email}
+                        </p>
                       </div>
+                    </div>
 
-                      <div className="flex items-center gap-2">
-                        <code className="min-w-0 flex-1 truncate rounded bg-surface px-2 py-1.5 text-xs text-foreground">
-                          {invite.url}
-                        </code>
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-xs text-muted md:hidden">
+                        Access role
+                      </span>
+                      {isSuperAdmin ? (
+                        <Select
+                          className="min-w-0 flex-1 md:w-full"
+                          aria-label={`Access role for ${member.email}`}
+                          selectedKey={member.globalRoleId ?? undefined}
+                          onSelectionChange={(key) =>
+                            handleAccessRoleChange(member, String(key))
+                          }
+                        >
+                          <Select.Trigger>
+                            <Select.Value />
+                            <Select.Indicator />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              {roles.map((r) => (
+                                <ListBox.Item
+                                  key={r.id}
+                                  id={r.id}
+                                  textValue={r.name}
+                                >
+                                  {r.name}
+                                  <ListBox.ItemIndicator />
+                                </ListBox.Item>
+                              ))}
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
+                      ) : (
+                        <Chip color="accent" size="sm" variant="soft">
+                          {member.globalRoleName ?? "No role"}
+                        </Chip>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-xs text-muted md:hidden">
+                        Project role
+                      </span>
+                      {isOwner ? (
+                        <Select
+                          className="min-w-0 flex-1 md:w-full"
+                          aria-label={`Project role for ${member.email}`}
+                          selectedKey={member.role}
+                          onSelectionChange={(key) =>
+                            handleRoleChange(
+                              member,
+                              String(key) as ProjectMemberRole,
+                            )
+                          }
+                        >
+                          <Select.Trigger>
+                            <Select.Value />
+                            <Select.Indicator />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              <ListBox.Item id="member" textValue="Member">
+                                Member
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                              <ListBox.Item id="owner" textValue="Owner">
+                                Owner
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
+                      ) : (
+                        <Chip color="default" size="sm" variant="soft">
+                          {member.role}
+                        </Chip>
+                      )}
+                    </div>
+
+                    <div className="md:text-right">
+                      {isOwner && member.userId !== user?.id && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="gap-1.5"
-                          onPress={() => handleCopy(invite)}
+                          className="gap-1.5 text-muted hover:text-danger"
+                          onPress={() => handleRemoveMember(member)}
                         >
-                          {copiedId === invite.id ? (
-                            <CheckIcon aria-hidden="true" className="size-4" />
-                          ) : (
-                            <ClipboardIcon
-                              aria-hidden="true"
-                              className="size-4"
-                            />
-                          )}
-                          {copiedId === invite.id ? "Copied" : "Copy"}
+                          <TrashIcon aria-hidden="true" className="size-4" />
+                          <span className="md:hidden">Remove</span>
                         </Button>
-                        {invite.status === "active" && (
-                          <Button
-                            size="sm"
-                            variant="danger-soft"
-                            onPress={() => handleRevoke(invite)}
-                          >
-                            Revoke
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
+                      )}
+                    </div>
+                  </li>
+                ))}
               </ul>
-            )}
-          </Card.Content>
-        </Card>
-      )}
+            </Card.Content>
+          </Card>
 
-      <Card>
-        <Card.Header>
-          <Card.Title className="flex items-center gap-2">
-            <UserGroupIcon aria-hidden="true" className="size-5" />
-            Members ({members.length})
-          </Card.Title>
-        </Card.Header>
-        <Card.Content>
-          <ul className="flex flex-col divide-y divide-border">
-            {members.map((member) => (
-              <li
-                key={member.id}
-                className="flex flex-wrap items-center gap-3 py-3"
-              >
-                <Avatar size="sm">
-                  <Avatar.Fallback>{initials(member)}</Avatar.Fallback>
-                </Avatar>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    {member.firstName} {member.lastName}
-                    {member.userId === user?.id && (
-                      <span className="ml-1 text-xs text-muted">(you)</span>
-                    )}
-                  </p>
-                  <p className="truncate text-xs text-muted">{member.email}</p>
-                </div>
+          <p className="mt-3 text-xs text-muted">
+            <strong className="font-medium text-foreground">Access role</strong>{" "}
+            decides which modules a person can open, and applies to them
+            everywhere.{" "}
+            <strong className="font-medium text-foreground">Project role</strong>{" "}
+            is local to this project — owners can rename it, manage members and
+            issue invites, provided their access role includes those modules.
+          </p>
+        </Tabs.Panel>
 
-                {isOwner ? (
+        {/* ----------------------------------------------------------- invites */}
+        {isOwner && (
+          <Tabs.Panel id="invites" className="flex flex-col gap-4 pt-4">
+            <Card>
+              <Card.Header>
+                <Card.Title className="flex items-center gap-2">
+                  <LinkIcon aria-hidden="true" className="size-5" />
+                  New invite link
+                </Card.Title>
+                <Card.Description>
+                  Send it to someone. They sign up through it and land in this
+                  project only.
+                </Card.Description>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
                   <Select
-                    className="w-36"
-                    selectedKey={member.role}
+                    selectedKey={accessRoleId}
+                    onSelectionChange={(key) => setAccessRoleId(String(key))}
+                  >
+                    <Label>Access role</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {invitableRoles.map((r) => (
+                          <ListBox.Item key={r.id} id={r.id} textValue={r.name}>
+                            {r.name}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                    <p className="mt-1 text-xs text-muted">
+                      Which modules they land with. Only applies to people
+                      creating a new account — anyone who already has one keeps
+                      the role they have.
+                    </p>
+                  </Select>
+
+                  <Select
+                    selectedKey={role}
                     onSelectionChange={(key) =>
-                      handleRoleChange(member, String(key) as ProjectMemberRole)
+                      setRole(String(key) as ProjectMemberRole)
                     }
                   >
+                    <Label>Project role</Label>
                     <Select.Trigger>
                       <Select.Value />
                       <Select.Indicator />
@@ -549,135 +549,258 @@ export default function ProjectMembersPage() {
                         </ListBox.Item>
                       </ListBox>
                     </Select.Popover>
+                    <p className="mt-1 text-xs text-muted">
+                      Owners can manage this project — but only if their access
+                      role includes the matching modules.
+                    </p>
                   </Select>
-                ) : (
-                  <Chip color="default" size="sm" variant="soft">
-                    {member.role}
-                  </Chip>
-                )}
 
-                {isSuperAdmin ? (
                   <Select
-                    className="w-44"
-                    aria-label={`Access role for ${member.email}`}
-                    selectedKey={member.globalRoleId ?? undefined}
-                    onSelectionChange={(key) =>
-                      handleAccessRoleChange(member, String(key))
-                    }
+                    selectedKey={expiry}
+                    onSelectionChange={(key) => setExpiry(String(key))}
                   >
+                    <Label>Expires</Label>
                     <Select.Trigger>
                       <Select.Value />
                       <Select.Indicator />
                     </Select.Trigger>
                     <Select.Popover>
                       <ListBox>
-                        {roles.map((r) => (
-                          <ListBox.Item key={r.id} id={r.id} textValue={r.name}>
-                            {r.name}
+                        {EXPIRY_OPTIONS.map((option) => (
+                          <ListBox.Item
+                            key={option.id}
+                            id={option.id}
+                            textValue={option.label}
+                          >
+                            {option.label}
                             <ListBox.ItemIndicator />
                           </ListBox.Item>
                         ))}
                       </ListBox>
                     </Select.Popover>
                   </Select>
-                ) : (
-                  member.globalRoleName && (
-                    <Chip color="accent" size="sm" variant="soft">
-                      {member.globalRoleName}
-                    </Chip>
-                  )
-                )}
 
-                {isOwner && member.userId !== user?.id && (
-                  <Button
-                    size="sm"
-                    variant="danger-soft"
-                    className="gap-1.5"
-                    onPress={() => handleRemoveMember(member)}
+                  <Select
+                    selectedKey={uses}
+                    onSelectionChange={(key) => setUses(String(key))}
                   >
-                    <TrashIcon aria-hidden="true" className="size-4" />
-                    Remove
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </Card.Content>
-      </Card>
+                    <Label>Usable by</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {USES_OPTIONS.map((option) => (
+                          <ListBox.Item
+                            key={option.id}
+                            id={option.id}
+                            textValue={option.label}
+                          >
+                            {option.label}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                </div>
 
-      <Card>
-        <Card.Header>
-          <Card.Title className="flex items-center gap-2">
-            <ShieldCheckIcon aria-hidden="true" className="size-5" />
-            Roles &amp; permissions
-          </Card.Title>
-          <Card.Description>
-            Which modules each role can open. Roles are account-wide, so a change
-            here applies to that person in every project.
-            {isSuperAdmin
-              ? " Super Admin always has everything and cannot be narrowed."
-              : " Only a Super Admin can change these."}
-          </Card.Description>
-        </Card.Header>
-        <Card.Content>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-sm">
-              <thead>
-                <tr className="border-b border-border">
-                  <th className="py-2 pr-4 text-left font-medium text-foreground">
-                    Module
-                  </th>
-                  {roles.map((role) => (
-                    <th
-                      key={role.id}
-                      className="px-3 py-2 text-center font-medium text-foreground"
-                    >
-                      {role.name}
-                      <span className="block text-xs font-normal text-muted">
-                        {role.userCount}{" "}
-                        {role.userCount === 1 ? "person" : "people"}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {modules.map((module) => (
-                  <tr key={module.key} className="border-b border-border/60">
-                    <td className="py-2.5 pr-4">
-                      <span className="text-foreground">{module.label}</span>
-                      <span className="block text-xs text-muted">
-                        {module.description}
-                      </span>
-                    </td>
-                    {roles.map((role) => {
-                      const granted = role.permissions.includes(module.key);
-                      const locked =
-                        !isSuperAdmin ||
-                        role.isSuperAdmin ||
-                        savingRoleId === role.id;
+                <TextField value={note} onChange={setNote}>
+                  <Label>Note (optional)</Label>
+                  <Input
+                    placeholder="e.g. Designer — Maria"
+                    className="border border-border"
+                  />
+                </TextField>
+
+                <div>
+                  <Button
+                    variant="primary"
+                    className="gap-1.5"
+                    isPending={isCreating}
+                    onPress={handleCreateInvite}
+                  >
+                    <LinkIcon aria-hidden="true" className="size-4" />
+                    Generate link
+                  </Button>
+                </div>
+              </Card.Content>
+            </Card>
+
+            <Card>
+              <Card.Header>
+                <Card.Title>Existing links</Card.Title>
+              </Card.Header>
+              <Card.Content>
+                {invites.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    No invite links yet. Generate one above.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col gap-3">
+                    {invites.map((invite) => {
+                      const status = STATUS_STYLES[invite.status];
                       return (
-                        <td key={role.id} className="px-3 py-2.5 text-center">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-[var(--color-accent)] disabled:opacity-50"
-                            checked={granted}
-                            disabled={locked}
-                            aria-label={`${module.label} for ${role.name}`}
-                            onChange={() =>
-                              handlePermissionToggle(role, module.key)
-                            }
-                          />
-                        </td>
+                        <li
+                          key={invite.id}
+                          className="flex flex-col gap-2 rounded-lg border border-border bg-surface-secondary/40 p-3"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Chip color={status.color} size="sm" variant="soft">
+                              {status.label}
+                            </Chip>
+                            <Chip color="accent" size="sm" variant="soft">
+                              {invite.accessRoleName ?? "Developer"}
+                            </Chip>
+                            <Chip color="default" size="sm" variant="soft">
+                              {invite.role}
+                            </Chip>
+                            <span className="text-xs text-muted">
+                              {invite.useCount}
+                              {invite.maxUses != null
+                                ? `/${invite.maxUses}`
+                                : ""}{" "}
+                              used
+                              {invite.expiresAt
+                                ? ` · expires ${new Date(invite.expiresAt).toLocaleDateString()}`
+                                : " · no expiry"}
+                            </span>
+                            {invite.note && (
+                              <span className="text-xs text-muted">
+                                · {invite.note}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <code className="min-w-0 flex-1 truncate rounded bg-surface px-2 py-1.5 text-xs text-foreground">
+                              {invite.url}
+                            </code>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="gap-1.5"
+                              onPress={() => handleCopy(invite)}
+                            >
+                              {copiedId === invite.id ? (
+                                <CheckIcon
+                                  aria-hidden="true"
+                                  className="size-4"
+                                />
+                              ) : (
+                                <ClipboardIcon
+                                  aria-hidden="true"
+                                  className="size-4"
+                                />
+                              )}
+                              {copiedId === invite.id ? "Copied" : "Copy"}
+                            </Button>
+                            {invite.status === "active" && (
+                              <Button
+                                size="sm"
+                                variant="danger-soft"
+                                onPress={() => handleRevoke(invite)}
+                              >
+                                Revoke
+                              </Button>
+                            )}
+                          </div>
+                        </li>
                       );
                     })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card.Content>
-      </Card>
+                  </ul>
+                )}
+              </Card.Content>
+            </Card>
+          </Tabs.Panel>
+        )}
+
+        {/* ------------------------------------------------------------- roles */}
+        <Tabs.Panel id="roles" className="pt-4">
+          <Card>
+            <Card.Header>
+              <Card.Title className="flex items-center gap-2">
+                <ShieldCheckIcon aria-hidden="true" className="size-5" />
+                Module access by role
+              </Card.Title>
+              <Card.Description>
+                Roles are account-wide, so a change here follows that person into
+                every project.
+                {isSuperAdmin
+                  ? " Super Admin always holds everything and cannot be narrowed."
+                  : " Only a Super Admin can change these."}
+              </Card.Description>
+            </Card.Header>
+            <Card.Content>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[34rem] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-border">
+                      <th className="py-2 pr-4 text-left font-medium text-foreground">
+                        Module
+                      </th>
+                      {roles.map((r) => (
+                        <th
+                          key={r.id}
+                          className="w-32 px-3 py-2 text-center font-medium text-foreground"
+                        >
+                          {r.name}
+                          <span className="block text-xs font-normal text-muted">
+                            {r.userCount}{" "}
+                            {r.userCount === 1 ? "person" : "people"}
+                          </span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {modules.map((module) => (
+                      <tr
+                        key={module.key}
+                        className="border-b border-border/60 last:border-0"
+                      >
+                        <td className="py-3 pr-4 align-top">
+                          <span className="text-foreground">
+                            {module.label}
+                          </span>
+                          <span className="mt-0.5 block max-w-md text-xs text-muted">
+                            {module.description}
+                          </span>
+                        </td>
+                        {roles.map((r) => (
+                          <td key={r.id} className="px-3 py-3 align-top">
+                            <div className="flex justify-center">
+                              <Checkbox
+                                isSelected={r.permissions.includes(module.key)}
+                                isDisabled={
+                                  !isSuperAdmin ||
+                                  r.isSuperAdmin ||
+                                  savingRoleId === r.id
+                                }
+                                aria-label={`${module.label} for ${r.name}`}
+                                onChange={() =>
+                                  handlePermissionToggle(r, module.key)
+                                }
+                              >
+                                <Checkbox.Content>
+                                  <Checkbox.Control>
+                                    <Checkbox.Indicator />
+                                  </Checkbox.Control>
+                                </Checkbox.Content>
+                              </Checkbox>
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card.Content>
+          </Card>
+        </Tabs.Panel>
+      </Tabs>
     </div>
   );
 }

@@ -467,6 +467,9 @@ export interface ProjectInvite {
   /** Full shareable link, built by the backend from FRONTEND_URL. */
   url: string;
   role: ProjectMemberRole;
+  /** Access role a new account gets. Null means the Developer default. */
+  accessRoleId: string | null;
+  accessRoleName: string | null;
   note: string | null;
   email: string | null;
   maxUses: number | null;
@@ -479,6 +482,7 @@ export interface ProjectInvite {
 
 export interface CreateInviteInput {
   role?: ProjectMemberRole;
+  accessRoleId?: string;
   note?: string;
   email?: string;
   maxUses?: number;
@@ -488,6 +492,7 @@ export interface CreateInviteInput {
 export interface PublicInvite {
   token: string;
   role: ProjectMemberRole;
+  accessRoleName: string | null;
   email: string | null;
   project: { id: string; name: string; avatarUrl: string | null };
   invitedBy: { firstName: string; lastName: string } | null;
