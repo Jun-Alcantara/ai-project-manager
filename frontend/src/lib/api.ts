@@ -78,11 +78,49 @@ async function request<T>(
   return res.json();
 }
 
+/**
+ * The modules a role can be granted. Kept in step with `backend/src/common/modules.ts`
+ * — the backend is the authority, and `api.roles.modules()` returns the labels.
+ */
+export type ModuleKey =
+  | "general_settings"
+  | "project_context"
+  | "chat"
+  | "users"
+  | "slack"
+  | "kanban"
+  | "opencode"
+  | "claude_code"
+  | "agent_connection";
+
+export interface ModuleDefinition {
+  key: ModuleKey;
+  label: string;
+  description: string;
+}
+
+export interface Role {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  permissions: ModuleKey[];
+  isSystem: boolean;
+  isSuperAdmin: boolean;
+  userCount: number;
+}
+
 export interface User {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
+  roleId: string | null;
+  roleKey: string | null;
+  roleName: string | null;
+  isSuperAdmin: boolean;
+  /** Advisory — the server enforces these regardless of what the client holds. */
+  permissions: ModuleKey[];
 }
 
 export interface AuthResponse {
@@ -415,6 +453,10 @@ export interface ProjectMember {
   lastName: string;
   role: ProjectMemberRole;
   joinedAt: string;
+  /** Account-wide role — this is what decides module access. */
+  globalRoleId: string | null;
+  globalRoleKey: string | null;
+  globalRoleName: string | null;
 }
 
 export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
@@ -498,6 +540,31 @@ export const api = {
       return request<AuthResponse>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(data),
+      });
+    },
+    /** Re-reads the session, so a role change reaches an already-open tab. */
+    me() {
+      return request<User>("/api/auth/me");
+    },
+  },
+
+  roles: {
+    list() {
+      return request<Role[]>("/api/roles");
+    },
+    modules() {
+      return request<ModuleDefinition[]>("/api/roles/modules");
+    },
+    updatePermissions(roleId: string, permissions: ModuleKey[]) {
+      return request<Role>(`/api/roles/${roleId}/permissions`, {
+        method: "PATCH",
+        body: JSON.stringify({ permissions }),
+      });
+    },
+    assign(userId: string, roleId: string) {
+      return request<void>(`/api/roles/assign/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ roleId }),
       });
     },
   },

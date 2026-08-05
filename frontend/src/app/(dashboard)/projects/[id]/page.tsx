@@ -6,19 +6,20 @@ import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Card, Spinner } from "@heroui/react";
 import {
   ArrowLeftIcon,
-  CommandLineIcon,
   HashtagIcon,
   RectangleStackIcon,
   TrashIcon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
 import { api, type Project } from "@/lib/api";
+import { useAuth } from "@/contexts/auth-context";
 import { ProjectAvatar } from "@/components/project-avatar";
 import { ProjectRepositories } from "@/components/project-repositories";
 
 export default function ProjectDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const { can } = useAuth();
   const projectId = params.id;
 
   const [project, setProject] = useState<Project | null>(null);
@@ -141,6 +142,7 @@ export default function ProjectDetailPage() {
 
           <ProjectRepositories projectId={project.id} />
 
+          {can("users") && (
           <Card className="mt-6">
             <Card.Header>
               <Card.Title>Team</Card.Title>
@@ -164,7 +166,9 @@ export default function ProjectDetailPage() {
               </Link>
             </Card.Content>
           </Card>
+          )}
 
+          {can("slack") && (
           <Card className="mt-6">
             <Card.Header>
               <Card.Title>Integrations</Card.Title>
@@ -186,24 +190,9 @@ export default function ProjectDetailPage() {
                   </p>
                 </div>
               </Link>
-              <Link
-                href={`/projects/${project.id}/settings/mcp`}
-                className="flex items-center gap-3 rounded-lg border border-border bg-surface-secondary/50 p-4 transition-colors hover:bg-surface-secondary"
-              >
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <CommandLineIcon className="size-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    MCP
-                  </p>
-                  <p className="text-xs text-muted">
-                    Connect local coding agents (Claude Code, OpenCode, Codex)
-                  </p>
-                </div>
-              </Link>
             </Card.Content>
           </Card>
+          )}
         </>
       )}
     </div>

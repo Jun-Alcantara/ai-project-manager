@@ -19,6 +19,7 @@ import { ProjectInvite } from '../entities/project-invite.entity';
 import { User } from '../entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { ProjectsService } from './projects.service';
+import { AuthService, type AuthUserView } from '../auth/auth.service';
 import { CreateInviteDto, AcceptInviteDto } from './dto/members.dto';
 
 export interface MemberView {
@@ -29,6 +30,14 @@ export interface MemberView {
   lastName: string;
   role: ProjectMemberRole;
   joinedAt: Date;
+  /**
+   * The account-wide role, which is what actually decides module access. The
+   * `role` above is the older per-project owner/member distinction and still
+   * governs who can remove members or revoke invites.
+   */
+  globalRoleId: string | null;
+  globalRoleKey: string | null;
+  globalRoleName: string | null;
 }
 
 export interface InviteView {
@@ -66,6 +75,7 @@ export class MembersService {
     private readonly projectRepo: Repository<Project>,
     private readonly projectsService: ProjectsService,
     private readonly usersService: UsersService,
+    private readonly authService: AuthService,
     private readonly jwtService: JwtService,
   ) {}
 
@@ -76,7 +86,7 @@ export class MembersService {
 
     const members = await this.memberRepo.find({
       where: { projectId },
-      relations: { user: true },
+      relations: { user: { role: true } },
       order: { createdAt: 'ASC' },
     });
 
@@ -241,7 +251,7 @@ export class MembersService {
     dto: AcceptInviteDto,
   ): Promise<{
     token: string;
-    user: { id: string; email: string; firstName: string; lastName: string };
+    user: AuthUserView;
     projectId: string;
   }> {
     const invite = await this.loadUsableInvite(token);
@@ -272,12 +282,9 @@ export class MembersService {
 
     return {
       token: this.jwtService.sign({ sub: user.id, email: user.email }),
-      user: {
-        id: user.id,
-        email: user.email,
-        firstName: user.firstName,
-        lastName: user.lastName,
-      },
+      // The same shape login returns — the client adopts this session directly,
+      // and without the permissions it would render an empty sidebar.
+      user: await this.authService.me(user.id),
       projectId: invite.projectId,
     };
   }
@@ -393,6 +400,9 @@ export class MembersService {
       lastName: member.user?.lastName ?? '',
       role: member.role,
       joinedAt: member.createdAt,
+      globalRoleId: member.user?.roleId ?? null,
+      globalRoleKey: member.user?.role?.key ?? null,
+      globalRoleName: member.user?.role?.name ?? null,
     };
   }
 }

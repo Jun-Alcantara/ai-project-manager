@@ -10,9 +10,12 @@ import {
 import type { Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { AiService } from './ai.service';
 
 @Controller('api/projects/:projectId/context')
+@RequireModule('project_context')
 export class ProjectContextController {
   constructor(
     private readonly aiService: AiService,
@@ -20,7 +23,7 @@ export class ProjectContextController {
   ) {}
 
   @Get(':docKey')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   getContextDoc(
     @Param('projectId') projectId: string,
     @Param('docKey') docKey: string,

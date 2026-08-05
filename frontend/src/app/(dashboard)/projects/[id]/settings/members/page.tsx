@@ -19,15 +19,19 @@ import {
   CheckIcon,
   ClipboardIcon,
   LinkIcon,
+  ShieldCheckIcon,
   TrashIcon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
 import {
   api,
   type CreateInviteInput,
+  type ModuleDefinition,
+  type ModuleKey,
   type ProjectInvite,
   type ProjectMember,
   type ProjectMemberRole,
+  type Role,
 } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
 
@@ -61,10 +65,13 @@ function initials(member: ProjectMember) {
 export default function ProjectMembersPage() {
   const params = useParams<{ id: string }>();
   const projectId = params.id;
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
 
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [invites, setInvites] = useState<ProjectInvite[]>([]);
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [modules, setModules] = useState<ModuleDefinition[]>([]);
+  const [savingRoleId, setSavingRoleId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -75,9 +82,14 @@ export default function ProjectMembersPage() {
   const [uses, setUses] = useState("1");
   const [note, setNote] = useState("");
 
+  // A Super Admin outranks project ownership — the backend lets them through
+  // the same owner-only endpoints, so the page has to offer the controls.
+  const isSuperAdmin = user?.isSuperAdmin ?? false;
   const isOwner = useMemo(
-    () => members.some((m) => m.userId === user?.id && m.role === "owner"),
-    [members, user?.id],
+    () =>
+      isSuperAdmin ||
+      members.some((m) => m.userId === user?.id && m.role === "owner"),
+    [members, user?.id, isSuperAdmin],
   );
 
   const currentUserId = user?.id;
@@ -87,14 +99,22 @@ export default function ProjectMembersPage() {
 
     async function load() {
       try {
-        const memberList = await api.projects.members.list(projectId);
+        const [memberList, roleList, moduleList] = await Promise.all([
+          api.projects.members.list(projectId),
+          api.roles.list(),
+          api.roles.modules(),
+        ]);
         if (cancelled) return;
         setMembers(memberList);
+        setRoles(roleList);
+        setModules(moduleList);
 
         // Invite links are owner-only, so only fetch them when we are one.
-        const viewerIsOwner = memberList.some(
-          (m) => m.userId === currentUserId && m.role === "owner",
-        );
+        const viewerIsOwner =
+          isSuperAdmin ||
+          memberList.some(
+            (m) => m.userId === currentUserId && m.role === "owner",
+          );
         const inviteList = viewerIsOwner
           ? await api.projects.invites.list(projectId)
           : [];
@@ -114,7 +134,7 @@ export default function ProjectMembersPage() {
     return () => {
       cancelled = true;
     };
-  }, [projectId, currentUserId]);
+  }, [projectId, currentUserId, isSuperAdmin]);
 
   async function handleCreateInvite() {
     setIsCreating(true);
@@ -198,6 +218,62 @@ export default function ProjectMembersPage() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update role");
+    }
+  }
+
+  /** Move a person onto a different access role, account-wide. */
+  async function handleAccessRoleChange(
+    member: ProjectMember,
+    nextRoleId: string,
+  ) {
+    if (member.globalRoleId === nextRoleId) return;
+
+    const previous = members;
+    const nextRole = roles.find((r) => r.id === nextRoleId);
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.userId === member.userId
+          ? {
+              ...m,
+              globalRoleId: nextRoleId,
+              globalRoleKey: nextRole?.key ?? null,
+              globalRoleName: nextRole?.name ?? null,
+            }
+          : m,
+      ),
+    );
+
+    try {
+      await api.roles.assign(member.userId, nextRoleId);
+      setRoles(await api.roles.list());
+      // Demoting yourself changes your own sidebar on the spot.
+      if (member.userId === user?.id) await refresh();
+    } catch (err) {
+      setMembers(previous);
+      setError(
+        err instanceof Error ? err.message : "Failed to change access role",
+      );
+    }
+  }
+
+  /** Tick or untick one module for one role. */
+  async function handlePermissionToggle(role: Role, module: ModuleKey) {
+    const next = role.permissions.includes(module)
+      ? role.permissions.filter((key) => key !== module)
+      : [...role.permissions, module];
+
+    setSavingRoleId(role.id);
+    setError(null);
+    try {
+      const updated = await api.roles.updatePermissions(role.id, next);
+      setRoles((prev) => prev.map((r) => (r.id === role.id ? updated : r)));
+      if (user?.roleId === role.id) await refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update permissions",
+      );
+    } finally {
+      setSavingRoleId(null);
     }
   }
 
@@ -480,6 +556,38 @@ export default function ProjectMembersPage() {
                   </Chip>
                 )}
 
+                {isSuperAdmin ? (
+                  <Select
+                    className="w-44"
+                    aria-label={`Access role for ${member.email}`}
+                    selectedKey={member.globalRoleId ?? undefined}
+                    onSelectionChange={(key) =>
+                      handleAccessRoleChange(member, String(key))
+                    }
+                  >
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {roles.map((r) => (
+                          <ListBox.Item key={r.id} id={r.id} textValue={r.name}>
+                            {r.name}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                ) : (
+                  member.globalRoleName && (
+                    <Chip color="accent" size="sm" variant="soft">
+                      {member.globalRoleName}
+                    </Chip>
+                  )
+                )}
+
                 {isOwner && member.userId !== user?.id && (
                   <Button
                     size="sm"
@@ -494,6 +602,80 @@ export default function ProjectMembersPage() {
               </li>
             ))}
           </ul>
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title className="flex items-center gap-2">
+            <ShieldCheckIcon aria-hidden="true" className="size-5" />
+            Roles &amp; permissions
+          </Card.Title>
+          <Card.Description>
+            Which modules each role can open. Roles are account-wide, so a change
+            here applies to that person in every project.
+            {isSuperAdmin
+              ? " Super Admin always has everything and cannot be narrowed."
+              : " Only a Super Admin can change these."}
+          </Card.Description>
+        </Card.Header>
+        <Card.Content>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-sm">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className="py-2 pr-4 text-left font-medium text-foreground">
+                    Module
+                  </th>
+                  {roles.map((role) => (
+                    <th
+                      key={role.id}
+                      className="px-3 py-2 text-center font-medium text-foreground"
+                    >
+                      {role.name}
+                      <span className="block text-xs font-normal text-muted">
+                        {role.userCount}{" "}
+                        {role.userCount === 1 ? "person" : "people"}
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {modules.map((module) => (
+                  <tr key={module.key} className="border-b border-border/60">
+                    <td className="py-2.5 pr-4">
+                      <span className="text-foreground">{module.label}</span>
+                      <span className="block text-xs text-muted">
+                        {module.description}
+                      </span>
+                    </td>
+                    {roles.map((role) => {
+                      const granted = role.permissions.includes(module.key);
+                      const locked =
+                        !isSuperAdmin ||
+                        role.isSuperAdmin ||
+                        savingRoleId === role.id;
+                      return (
+                        <td key={role.id} className="px-3 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-[var(--color-accent)] disabled:opacity-50"
+                            checked={granted}
+                            disabled={locked}
+                            aria-label={`${module.label} for ${role.name}`}
+                            onChange={() =>
+                              handlePermissionToggle(role, module.key)
+                            }
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card.Content>
       </Card>
     </div>
