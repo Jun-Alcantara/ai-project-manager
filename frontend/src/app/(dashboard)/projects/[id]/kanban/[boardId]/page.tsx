@@ -52,6 +52,7 @@ import {
   type KanbanTaskDetail,
   type ProjectMember,
   type ProjectRepository,
+  type ProjectTaskOption,
 } from "@/lib/api";
 import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
@@ -170,6 +171,9 @@ export default function KanbanBoardPage() {
   }
   // The project's repositories, so a task's branch can link to it on GitHub.
   const [repositories, setRepositories] = useState<ProjectRepository[]>([]);
+  // Every task in the project — a blocker may live on another board, so this
+  // cannot be built from the board that is open.
+  const [projectTasks, setProjectTasks] = useState<ProjectTaskOption[]>([]);
   const [isSavingAttribute, setIsSavingAttribute] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -192,6 +196,14 @@ export default function KanbanBoardPage() {
   const loadBoard = useCallback(async () => {
     const data = await api.projects.getKanbanBoard(projectId, boardId);
     setBoard(data);
+    // Titles and columns move as the board does, and the blocker picker reads
+    // all of them. Not awaited: the board must not wait on a picker's options.
+    api.projects
+      .listProjectTasks(projectId)
+      .then(setProjectTasks)
+      .catch(() => {
+        // the previously loaded options stay usable
+      });
   }, [projectId, boardId]);
 
   // Unsaved body edits, flushed when the modal closes or navigates away. Both
@@ -262,6 +274,7 @@ export default function KanbanBoardPage() {
       assigneeUserId?: string | null;
       dueDate?: string | null;
       branch?: string | null;
+      blockedByTaskId?: string | null;
     }) => {
       const task = taskDetail?.task;
       if (!task) return;
@@ -547,20 +560,28 @@ export default function KanbanBoardPage() {
 
     async function load() {
       try {
-        const [data, project, projectMembers, projectRepositories] =
-          await Promise.all([
-            api.projects.getKanbanBoard(projectId, boardId),
-            api.projects.get(projectId).catch(() => null),
-            // Assignee options are a nice-to-have; don't fail the board over them.
-            api.projects.members.list(projectId).catch(() => []),
-            // Only used to link a branch; without them it stays plain text.
-            api.projects.getRepositories(projectId).catch(() => []),
-          ]);
+        const [
+          data,
+          project,
+          projectMembers,
+          projectRepositories,
+          allProjectTasks,
+        ] = await Promise.all([
+          api.projects.getKanbanBoard(projectId, boardId),
+          api.projects.get(projectId).catch(() => null),
+          // Assignee options are a nice-to-have; don't fail the board over them.
+          api.projects.members.list(projectId).catch(() => []),
+          // Only used to link a branch; without them it stays plain text.
+          api.projects.getRepositories(projectId).catch(() => []),
+          // Blocker options, same deal — the board still works without them.
+          api.projects.listProjectTasks(projectId).catch(() => []),
+        ]);
         if (!cancelled) {
           setBoard(data);
           if (project) setProjectName(project.name);
           setMembers(projectMembers);
           setRepositories(projectRepositories);
+          setProjectTasks(allProjectTasks);
         }
       } catch (err) {
         if (!cancelled) {
@@ -1187,6 +1208,8 @@ export default function KanbanBoardPage() {
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
                     <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
                       <TaskAttributes
+                        projectId={projectId}
+                        taskId={taskDetail.task.id}
                         members={members}
                         assigneeUserId={taskDetail.task.assigneeUserId}
                         onAssigneeChange={(userId) =>
@@ -1198,6 +1221,11 @@ export default function KanbanBoardPage() {
                         }
                         branch={taskDetail.task.branch}
                         repositories={repositories}
+                        blockedBy={taskDetail.task.blockedBy}
+                        projectTasks={projectTasks}
+                        onBlockedByChange={(blockedByTaskId) =>
+                          saveTaskFields({ blockedByTaskId })
+                        }
                         isDisabled={isSavingAttribute}
                       />
                       {/* Two bodies, one at a time: the requirements a

@@ -1,12 +1,15 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
+import Link from "next/link";
 import { CalendarDate, parseDate } from "@internationalized/date";
 import {
   Avatar,
   Button,
   Calendar,
+  ComboBox,
   DatePicker,
+  Input,
   ListBox,
   Select,
 } from "@heroui/react";
@@ -16,15 +19,26 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CodeBracketSquareIcon,
+  NoSymbolIcon,
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import type { ProjectMember, ProjectRepository, Repository } from "@/lib/api";
+import type {
+  KanbanTask,
+  ProjectMember,
+  ProjectRepository,
+  ProjectTaskOption,
+  Repository,
+} from "@/lib/api";
 
 /** Sentinel key: Select can't carry null, and "" collapses to no selection. */
 const UNASSIGNED = "__unassigned__";
 
 interface TaskAttributesProps {
+  /** Used to build the link to a blocker, which may live on another board. */
+  projectId: string;
+  /** The open task — excluded from its own blocker options. */
+  taskId: string;
   members: ProjectMember[];
   assigneeUserId: string | null;
   onAssigneeChange: (userId: string | null) => void;
@@ -36,6 +50,11 @@ interface TaskAttributesProps {
   branch: string | null;
   /** The project's repositories, used to turn the branch into a link. */
   repositories: ProjectRepository[];
+  /** The blocking task, resolved by the server; null when nothing blocks it. */
+  blockedBy: KanbanTask["blockedBy"];
+  /** Every task in the project — a dependency may cross boards. */
+  projectTasks: ProjectTaskOption[];
+  onBlockedByChange: (taskId: string | null) => void;
   isDisabled?: boolean;
 }
 
@@ -88,7 +107,14 @@ function formatDueDate(value: CalendarDate): string {
   );
 }
 
+/** The label a task is picked and searched by: "APRAS-001 · Add the tap reader". */
+function taskLabel(task: Pick<ProjectTaskOption, "reference" | "title">): string {
+  return task.reference ? `${task.reference} · ${task.title}` : task.title;
+}
+
 export function TaskAttributes({
+  projectId,
+  taskId,
   members,
   assigneeUserId,
   onAssigneeChange,
@@ -96,6 +122,9 @@ export function TaskAttributes({
   onDueDateChange,
   branch,
   repositories,
+  blockedBy,
+  projectTasks,
+  onBlockedByChange,
   isDisabled,
 }: TaskAttributesProps) {
   // A repository row without its repository loaded can't produce a URL, and a
@@ -108,6 +137,17 @@ export function TaskAttributes({
     assigneeUserId !== null && members.some((m) => m.userId === assigneeUserId);
   const selectedKey =
     assigneeUserId === null || !isKnownMember ? UNASSIGNED : assigneeUserId;
+
+  // A task can't block itself, and the blocker has to be in the list for the
+  // ComboBox to render its label — one loaded after the task, or since moved
+  // out of view, would otherwise leave the field looking empty.
+  const blockerOptions = useMemo(() => {
+    const options = projectTasks.filter((task) => task.id !== taskId);
+    if (blockedBy && !options.some((task) => task.id === blockedBy.id)) {
+      options.unshift({ ...blockedBy, boardName: "", parentTaskId: null });
+    }
+    return options;
+  }, [projectTasks, taskId, blockedBy]);
 
   // Without a DateField.Group to anchor to, the popover would position itself
   // against the viewport origin, so it is pointed at the trigger by hand.
@@ -290,6 +330,88 @@ export function TaskAttributes({
             )}
           </div>
         )}
+      </AttributeRow>
+
+      {/* A dependency crosses boards, so the options are the project's tasks
+          rather than this board's — and the picker is searchable, since a
+          project of any age has more tasks than a dropdown can list. */}
+      <AttributeRow
+        icon={<NoSymbolIcon aria-hidden="true" className="size-3.5" />}
+        label="Blocked By"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <ComboBox
+            aria-label="Blocked by"
+            className="min-w-0 max-w-[24rem] flex-1"
+            isDisabled={isDisabled}
+            selectedKey={blockedBy?.id ?? null}
+            onSelectionChange={(key) =>
+              onBlockedByChange(key === null ? null : String(key))
+            }
+          >
+            <ComboBox.InputGroup className="w-full">
+              {/* Transparent like the Select and DatePicker beside it: the
+                  field's own chrome would be the only box in the panel. */}
+              <Input
+                placeholder="Nothing is blocking this"
+                className="!bg-transparent !border-transparent !px-2 text-sm hover:!bg-default"
+              />
+              <ComboBox.Trigger />
+            </ComboBox.InputGroup>
+            <ComboBox.Popover>
+              <ListBox
+                items={blockerOptions}
+                renderEmptyState={() => (
+                  <p className="px-3 py-2 text-xs text-muted">
+                    No other tasks in this project.
+                  </p>
+                )}
+              >
+                {(task: ProjectTaskOption) => (
+                  <ListBox.Item id={task.id} textValue={taskLabel(task)}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{taskLabel(task)}</span>
+                      <span className="truncate text-[11px] text-muted">
+                        {[task.boardName, task.columnName]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                )}
+              </ListBox>
+            </ComboBox.Popover>
+          </ComboBox>
+          {blockedBy && (
+            <>
+              {/* A full link, not an in-page open: the blocker may well sit on
+                  another board, and one route handles both cases. */}
+              <Link
+                href={`/projects/${projectId}/kanban/${blockedBy.boardId}?taskId=${blockedBy.id}`}
+                className="flex shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20"
+                title={`Open ${taskLabel(blockedBy)} · ${blockedBy.columnName}`}
+              >
+                Open
+                <ArrowTopRightOnSquareIcon
+                  aria-hidden="true"
+                  className="size-2.5"
+                />
+              </Link>
+              <Button
+                aria-label="Clear the blocker"
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                className="shrink-0 text-muted"
+                isDisabled={isDisabled}
+                onPress={() => onBlockedByChange(null)}
+              >
+                <XMarkIcon aria-hidden="true" className="size-4" />
+              </Button>
+            </>
+          )}
+        </div>
       </AttributeRow>
     </section>
   );

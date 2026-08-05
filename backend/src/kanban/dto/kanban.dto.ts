@@ -108,6 +108,12 @@ export class CreateTaskDto {
   })
   dueDate?: string | null;
 
+  // Any task in the same project, on any board. Null clears the dependency.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  blockedByTaskId?: string | null;
+
   @IsOptional()
   @IsNumber()
   position?: number;
@@ -156,6 +162,12 @@ export class UpdateTaskDto {
     message: 'dueDate must be a calendar date in YYYY-MM-DD format',
   })
   dueDate?: string | null;
+
+  // Any task in the same project, on any board. Null clears the dependency.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  blockedByTaskId?: string | null;
 }
 
 export class MoveTaskDto {

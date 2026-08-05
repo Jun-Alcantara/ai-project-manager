@@ -34,6 +34,19 @@ interface AuthenticatedRequest extends Request {
 export class KanbanController {
   constructor(private readonly kanbanService: KanbanService) {}
 
+  /**
+   * Every task in the project, across every board. Declared before the
+   * `boards/...` routes it does not overlap only for readability — it is what
+   * the "Blocked By" picker reads, and a dependency is not board-scoped.
+   */
+  @Get('tasks')
+  listProjectTasks(
+    @Param('projectId') projectId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listProjectTasks(projectId, req.user.id);
+  }
+
   @Get('boards')
   listBoards(
     @Param('projectId') projectId: string,

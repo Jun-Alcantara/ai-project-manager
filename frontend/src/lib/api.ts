@@ -311,6 +311,18 @@ export interface KanbanTask {
   assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
+  /** The task that has to land first. Any task in the project, any board. */
+  blockedByTaskId: string | null;
+  /** Resolved from blockedByTaskId by the server; null when nothing blocks it. */
+  blockedBy: {
+    id: string;
+    boardId: string;
+    columnId: string;
+    /** The blocker's column — what says whether it is done yet. */
+    columnName: string;
+    reference: string | null;
+    title: string;
+  } | null;
   /** Resolved from assigneeUserId by the server; null when unassigned. */
   assignee: {
     id: string;
@@ -323,6 +335,18 @@ export interface KanbanTask {
   updatedAt: string;
   /** Number of direct subtasks. Present on board and subtask listings. */
   subtaskCount?: number;
+}
+
+/** One option in the "Blocked By" picker: every task in the project, flat. */
+export interface ProjectTaskOption {
+  id: string;
+  boardId: string;
+  boardName: string;
+  columnId: string;
+  columnName: string;
+  parentTaskId: string | null;
+  reference: string | null;
+  title: string;
 }
 
 export interface KanbanBoardDetail extends KanbanBoard {
@@ -740,6 +764,13 @@ export const api = {
       );
     },
 
+    /** Every task in the project, across every board — the blocker picker. */
+    listProjectTasks(projectId: string) {
+      return request<ProjectTaskOption[]>(
+        `/api/projects/${projectId}/kanban/tasks`,
+      );
+    },
+
     updateKanbanBoard(
       projectId: string,
       boardId: string,
@@ -801,6 +832,8 @@ export const api = {
         technicalNotesJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
         position?: number;
       },
     ) {
@@ -826,6 +859,8 @@ export const api = {
         assigneeUserId?: string | null;
         /** YYYY-MM-DD; null clears the deadline. */
         dueDate?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
       },
     ) {
       return request<KanbanTask>(

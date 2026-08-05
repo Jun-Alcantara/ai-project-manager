@@ -39,6 +39,19 @@ export class KanbanTask {
   parentTask: KanbanTask | null;
 
   /**
+   * The task that has to land before this one can start. Any task in the same
+   * project, on any board — a dependency does not respect board boundaries.
+   * Cleared rather than cascaded when the blocker is deleted: losing the
+   * blocker unblocks this task, it does not delete it.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  blockedByTaskId: string | null;
+
+  @ManyToOne(() => KanbanTask, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'blockedByTaskId' })
+  blockedBy: KanbanTask | null;
+
+  /**
    * Project member the task is assigned to. Cleared rather than cascaded when
    * the user is deleted, so the task itself survives losing its assignee.
    */

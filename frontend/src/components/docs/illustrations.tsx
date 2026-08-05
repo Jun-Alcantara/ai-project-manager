@@ -21,9 +21,10 @@ const SANS = "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif";
 function Figure({ x, fill }: { x: number; fill: string }) {
   return (
     <g fill={fill}>
-      <circle cx={x} cy={266} r={19} opacity={0.9} />
+      <circle cx={x} cy={272} r={20} opacity={0.9} />
+      {/* Wider than the monitor, so the shoulders show on either side of it. */}
       <path
-        d={`M${x - 40},352 C${x - 40},318 ${x - 22},302 ${x},302 C${x + 22},302 ${x + 40},318 ${x + 40},352 Z`}
+        d={`M${x - 84},352 C${x - 84},312 ${x - 30},292 ${x},292 C${x + 30},292 ${x + 84},312 ${x + 84},352 Z`}
         opacity={0.75}
       />
     </g>
@@ -35,9 +36,9 @@ function MonitorBack({ x }: { x: number }) {
   return (
     <g>
       <rect
-        x={x - 68}
-        y={290}
-        width={136}
+        x={x - 60}
+        y={292}
+        width={120}
         height={52}
         rx={7}
         fill="var(--surface)"
@@ -46,13 +47,13 @@ function MonitorBack({ x }: { x: number }) {
       />
       <rect
         x={x - 10}
-        y={312}
+        y={314}
         width={20}
         height={4}
         rx={2}
         fill="var(--border)"
       />
-      <rect x={x - 7} y={342} width={14} height={10} fill="var(--border)" />
+      <rect x={x - 7} y={344} width={14} height={8} fill="var(--border)" />
     </g>
   );
 }
@@ -301,7 +302,7 @@ export function CoworkingIllustration({
       <g>
         {/* Mug */}
         <rect
-          x="150"
+          x="96"
           y="330"
           width="24"
           height="22"
@@ -310,18 +311,11 @@ export function CoworkingIllustration({
           opacity="0.7"
         />
         <path
-          d="M174,336 a7,7 0 0 1 0,12"
+          d="M120,336 a7,7 0 0 1 0,12"
           fill="none"
           stroke="var(--danger)"
           strokeWidth="3"
           opacity="0.7"
-        />
-        {/* Laptop, lid open */}
-        <path
-          d="M1020,352 L1032,306 L1086,306 L1074,352 Z"
-          fill="var(--surface)"
-          stroke="var(--border)"
-          strokeWidth="2"
         />
         {/* Potted plant */}
         <path
