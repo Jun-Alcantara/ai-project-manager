@@ -10,7 +10,13 @@ body {
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-:root {
+/*
+ * Field tokens. HeroUI already ships light values on :root and dark values on
+ * `.dark`, so these overrides must stay scoped to dark — putting them on :root
+ * paints inputs, textareas and checkboxes near-black in light mode too.
+ */
+.dark,
+[data-theme="dark"] {
   --field-background: #242427;
   --field-foreground: #f4f4f5;
   --field-placeholder: #8b8b90;
