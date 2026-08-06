@@ -11,9 +11,12 @@ import {
   CpuChipIcon,
   DocumentTextIcon,
   FolderIcon,
+  LinkIcon,
   UserGroupIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
+import type { ModuleKey } from "@/lib/api";
+import { PROJECT_NAV } from "@/lib/modules";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -60,12 +63,27 @@ const defaultNavItems = [
   { href: "/admin/agents", label: "Agents", icon: CpuChipIcon },
 ];
 
+const MODULE_ICONS: Record<
+  ModuleKey,
+  (props: { className?: string }) => React.ReactNode
+> = {
+  general_settings: HomeIcon,
+  project_context: DocumentTextIcon,
+  chat: ChatBubbleLeftRightIcon,
+  users: UserGroupIcon,
+  slack: Cog6ToothIcon,
+  kanban: ViewColumnsIcon,
+  opencode: CommandLineIcon,
+  claude_code: CpuChipIcon,
+  agent_connection: LinkIcon,
+};
+
 export default function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { user, logout } = useAuth();
+  const { user, can, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -82,48 +100,11 @@ export default function DashboardLayout({
 
   const projectMatch = pathname.match(/^\/projects\/([^/]+)/);
   const navItems = projectMatch
-    ? [
-        {
-          href: `/projects/${projectMatch[1]}`,
-          label: "General Settings",
-          icon: HomeIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/project-context`,
-          label: "Project Context",
-          icon: DocumentTextIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/chat`,
-          label: "Chat",
-          icon: ChatBubbleLeftRightIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/settings/members`,
-          label: "Users",
-          icon: UserGroupIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/settings/slack`,
-          label: "Slack",
-          icon: Cog6ToothIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/kanban`,
-          label: "Kanban",
-          icon: ViewColumnsIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/opencode`,
-          label: "Open Code",
-          icon: CommandLineIcon,
-        },
-        {
-          href: `/projects/${projectMatch[1]}/claude-code`,
-          label: "Claude Code",
-          icon: CpuChipIcon,
-        },
-      ]
+    ? PROJECT_NAV.filter((item) => can(item.module)).map((item) => ({
+        href: `/projects/${projectMatch[1]}${item.path}`,
+        label: item.label,
+        icon: MODULE_ICONS[item.module],
+      }))
     : defaultNavItems;
 
   const isActive = (href: string) => {

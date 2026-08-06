@@ -41,9 +41,35 @@ export interface TaskAssignee {
   email: string;
 }
 
-export type TaskView = Omit<KanbanTask, 'assignee'> & {
+/**
+ * The blocking task, summarised. Enough to name it and link to its card
+ * without the client having to fetch the task itself.
+ */
+export interface TaskBlocker {
+  id: string;
+  boardId: string;
+  columnId: string;
+  columnName: string;
+  reference: string | null;
+  title: string;
+}
+
+export type TaskView = Omit<KanbanTask, 'assignee' | 'blockedBy'> & {
   assignee: TaskAssignee | null;
+  blockedBy: TaskBlocker | null;
 };
+
+/** One option in the "Blocked By" picker: every task in the project. */
+export interface ProjectTaskOption {
+  id: string;
+  boardId: string;
+  boardName: string;
+  columnId: string;
+  columnName: string;
+  parentTaskId: string | null;
+  reference: string | null;
+  title: string;
+}
 
 export type TaskWithSubtaskCount = TaskView & { subtaskCount: number };
 
@@ -280,23 +306,66 @@ export class KanbanService implements OnModuleInit {
     );
   }
 
+  /** Summarises the blocker of each task in one round trip, keyed by task id. */
+  private async loadBlockers(
+    tasks: KanbanTask[],
+  ): Promise<Map<string, TaskBlocker>> {
+    const ids = [
+      ...new Set(
+        tasks
+          .map((task) => task.blockedByTaskId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+
+    const blockers = await this.taskRepo.find({ where: { id: In(ids) } });
+    // The column is what says whether the blocker is done, so it is worth the
+    // second query rather than leaving the client to guess.
+    const columns = await this.columnRepo.find({
+      where: { id: In([...new Set(blockers.map((b) => b.columnId))]) },
+    });
+    const columnNames = new Map(columns.map((c) => [c.id, c.name]));
+    return new Map(
+      blockers.map((blocker) => [
+        blocker.id,
+        {
+          id: blocker.id,
+          boardId: blocker.boardId,
+          columnId: blocker.columnId,
+          columnName: columnNames.get(blocker.columnId) ?? '',
+          reference: blocker.reference,
+          title: blocker.title,
+        },
+      ]),
+    );
+  }
+
   private toTaskView(
     task: KanbanTask,
     assignees: Map<string, TaskAssignee>,
+    blockers: Map<string, TaskBlocker>,
   ): TaskView {
-    // Drop the relation property so a full User row can never be serialized.
-    const { assignee: _relation, ...rest } = task;
+    // Drop the relation properties so neither a full User row nor a whole
+    // blocking task can ride along in the response.
+    const { assignee: _assignee, blockedBy: _blockedBy, ...rest } = task;
     return {
       ...rest,
       assignee: task.assigneeUserId
         ? (assignees.get(task.assigneeUserId) ?? null)
         : null,
+      blockedBy: task.blockedByTaskId
+        ? (blockers.get(task.blockedByTaskId) ?? null)
+        : null,
     };
   }
 
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
-    const assignees = await this.loadAssignees(tasks);
-    return tasks.map((task) => this.toTaskView(task, assignees));
+    const [assignees, blockers] = await Promise.all([
+      this.loadAssignees(tasks),
+      this.loadBlockers(tasks),
+    ]);
+    return tasks.map((task) => this.toTaskView(task, assignees, blockers));
   }
 
   /**
@@ -314,6 +383,90 @@ export class KanbanService implements OnModuleInit {
         'Only members of this project can be assigned to a task',
       );
     }
+  }
+
+  /**
+   * A dependency may point at any task in the project, so the check is against
+   * the project rather than the board — but never outside it, or a task could
+   * be held up by something its viewers cannot see.
+   */
+  private async assertBlockerAllowed(
+    projectId: string,
+    taskId: string,
+    blockedByTaskId: string | null | undefined,
+  ): Promise<void> {
+    if (!blockedByTaskId) return;
+    if (blockedByTaskId === taskId) {
+      throw new BadRequestException('A task cannot be blocked by itself');
+    }
+
+    const blocker = await this.taskRepo
+      .createQueryBuilder('task')
+      .innerJoin(KanbanBoard, 'board', 'board.id = task.boardId')
+      .where('board.projectId = :projectId', { projectId })
+      .andWhere('task.id = :blockedByTaskId', { blockedByTaskId })
+      .getOne();
+    if (!blocker) {
+      throw new BadRequestException(
+        'A task can only be blocked by another task in the same project',
+      );
+    }
+
+    // A → B → A leaves both tasks waiting on each other forever, so the whole
+    // chain above the proposed blocker is walked before accepting it. `seen`
+    // starts with the task itself: reaching it again is the cycle. It also
+    // stops an already-corrupt chain from spinning here.
+    const rows: { id: string; blockedByTaskId: string | null }[] =
+      await this.taskRepo.query(
+        `SELECT t.id, t."blockedByTaskId"
+           FROM kanban_tasks t
+           JOIN kanban_boards b ON b.id = t."boardId"
+          WHERE b."projectId" = $1`,
+        [projectId],
+      );
+    const blockedBy = new Map(rows.map((row) => [row.id, row.blockedByTaskId]));
+    const seen = new Set<string>([taskId]);
+    let cursor: string | null = blockedByTaskId;
+    while (cursor) {
+      if (seen.has(cursor)) {
+        throw new BadRequestException(
+          'That would create a circular dependency between tasks',
+        );
+      }
+      seen.add(cursor);
+      cursor = blockedBy.get(cursor) ?? null;
+    }
+  }
+
+  /**
+   * Every task in the project, across every board — what the "Blocked By"
+   * picker offers. Flat and summarised: the picker needs a label and a way to
+   * group, not the bodies.
+   */
+  async listProjectTasks(
+    projectId: string,
+    userId: string,
+  ): Promise<ProjectTaskOption[]> {
+    await this.projectsService.findOne(projectId, userId);
+    return this.taskRepo
+      .createQueryBuilder('task')
+      .innerJoin(KanbanBoard, 'board', 'board.id = task.boardId')
+      .innerJoin(KanbanColumn, 'column', 'column.id = task.columnId')
+      .where('board.projectId = :projectId', { projectId })
+      .orderBy('board.createdAt', 'ASC')
+      .addOrderBy('column.position', 'ASC')
+      .addOrderBy('task.position', 'ASC')
+      .select([
+        'task.id AS id',
+        'task.boardId AS "boardId"',
+        'board.name AS "boardName"',
+        'task.columnId AS "columnId"',
+        'column.name AS "columnName"',
+        'task.parentTaskId AS "parentTaskId"',
+        'task.reference AS reference',
+        'task.title AS title',
+      ])
+      .getRawMany<ProjectTaskOption>();
   }
 
   async listBoards(projectId: string, userId: string): Promise<KanbanBoard[]> {
@@ -473,6 +626,9 @@ export class KanbanService implements OnModuleInit {
       this.assertCanHaveSubtasks(parent);
     }
     await this.assertAssignable(projectId, dto.assigneeUserId);
+    // No id yet, so nothing to self-block or cycle through — only the "same
+    // project" half of the check can apply here.
+    await this.assertBlockerAllowed(projectId, '', dto.blockedByTaskId);
     const position =
       dto.position ??
       (dto.parentTaskId
@@ -492,6 +648,7 @@ export class KanbanService implements OnModuleInit {
         technicalNotesJson: dto.technicalNotesJson ?? null,
         assigneeUserId: dto.assigneeUserId ?? null,
         dueDate: dto.dueDate ?? null,
+        blockedByTaskId: dto.blockedByTaskId ?? null,
         position,
       }),
     );
@@ -508,6 +665,7 @@ export class KanbanService implements OnModuleInit {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     await this.assertAssignable(projectId, dto.assigneeUserId);
+    await this.assertBlockerAllowed(projectId, taskId, dto.blockedByTaskId);
     // ValidationPipe hands back a DTO instance carrying every declared field as
     // an own key, so a PATCH of one field would otherwise assign `undefined`
     // over the rest and blank them out in the response.
@@ -825,6 +983,21 @@ export class KanbanService implements OnModuleInit {
     return this.findTaskByBoard(taskId, boardId);
   }
 
+  /**
+   * Turns a tool's `blockedByReference` into a task id. Undefined means the
+   * caller said nothing about the dependency; an empty string is how it is
+   * cleared, matching how `branch` behaves on this path.
+   */
+  private async resolveBlockerParam(
+    projectId: string,
+    params: Record<string, unknown>,
+  ): Promise<string | null | undefined> {
+    const reference = params.blockedByReference;
+    if (reference === undefined) return undefined;
+    if (typeof reference !== 'string' || !reference.trim()) return null;
+    return (await this.findTaskByReference(projectId, reference)).id;
+  }
+
   async executeToolAction(
     projectId: string,
     action: string,
@@ -947,6 +1120,9 @@ export class KanbanService implements OnModuleInit {
           const parent = await this.findTaskByBoard(parentTaskId, boardId);
           this.assertCanHaveSubtasks(parent);
         }
+        const blockedByTaskId =
+          (await this.resolveBlockerParam(projectId, params)) ?? null;
+        await this.assertBlockerAllowed(projectId, '', blockedByTaskId);
         const position =
           (sanitize(params.position) as number) ??
           (parentTaskId
@@ -959,6 +1135,7 @@ export class KanbanService implements OnModuleInit {
             parentTaskId: parentTaskId ?? null,
             reference: await this.nextReference(projectId),
             branch: (sanitize(params.branch) as string) ?? null,
+            blockedByTaskId,
             title: params.title as string,
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
@@ -974,6 +1151,11 @@ export class KanbanService implements OnModuleInit {
         // An explicit empty string is how a caller clears the branch.
         if (params.branch !== undefined) {
           task.branch = (params.branch as string) || null;
+        }
+        const blocker = await this.resolveBlockerParam(projectId, params);
+        if (blocker !== undefined) {
+          await this.assertBlockerAllowed(projectId, task.id, blocker);
+          task.blockedByTaskId = blocker;
         }
         // Markdown-only writers: the stored block document is stale the moment
         // the text behind it changes, and it is what the editor renders.
@@ -1032,7 +1214,9 @@ export class KanbanService implements OnModuleInit {
           order: { position: 'ASC' },
         });
         return JSON.stringify({
-          task,
+          // The view rather than the row: a bare `blockedByTaskId` uuid tells
+          // the caller nothing about what it is waiting on.
+          task: (await this.toTaskViews([task]))[0],
           board: board ? { id: board.id, name: board.name } : null,
           columns: columns.map((c) => ({ id: c.id, name: c.name })),
           column: columns.find((c) => c.id === task.columnId)?.name ?? null,

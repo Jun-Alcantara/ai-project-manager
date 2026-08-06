@@ -4,8 +4,8 @@ import { useEffect } from "react";
 
 export function ThemeInitializer() {
   useEffect(() => {
-    const stored = localStorage.getItem("theme");
-    const isDark = stored ? stored === "dark" : true;
+    // Light is the default; dark is opt-in.
+    const isDark = localStorage.getItem("theme") === "dark";
     document.documentElement.classList.toggle("dark", isDark);
   }, []);
 

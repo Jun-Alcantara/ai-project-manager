@@ -139,6 +139,15 @@ export default function InvitePage() {
             {inviterName} invited you to collaborate as a{" "}
             <strong>{invite.role}</strong>. This invite gives you access to this
             project only.
+            {/* Only meaningful for a new account — an existing one keeps its
+                own role, so saying otherwise would be a promise we break. */}
+            {!user && invite.accessRoleName && (
+              <>
+                {" "}
+                Your new account will be a{" "}
+                <strong>{invite.accessRoleName}</strong>.
+              </>
+            )}
           </Card.Description>
         </Card.Header>
         <Card.Content>

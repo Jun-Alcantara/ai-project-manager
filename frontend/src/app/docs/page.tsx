@@ -6,12 +6,12 @@ import { FaqSection } from "@/components/docs/faq-section";
 
 export default function DocsPage() {
   return (
-    <div className="flex flex-col gap-20 pb-16">
+    <>
       <OverviewSection />
       <InstallSection />
       <CommandsSection />
       <WorkflowSection />
       <FaqSection />
-    </div>
+    </>
   );
 }

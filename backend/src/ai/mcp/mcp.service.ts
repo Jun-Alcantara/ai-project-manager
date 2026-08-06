@@ -117,7 +117,7 @@ Actions:
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
 - create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
-- update_task: update a task's title, description, technical notes, or branch (identify the task, plus optional title/description/technicalNotes/branch)
+- update_task: update a task's title, description, technical notes, branch, or blocker (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
 - get_task: get task with its comments, subtasks, ancestor chain, and the board and columns it lives on (identify the task)
@@ -131,6 +131,9 @@ Every task has a reference, assigned at creation from the project's initials and
 
 THE BRANCH FIELD:
 branch holds the git branch the work for this task lives on. Set it when you cut the branch; clear it by passing an empty string. It is a plain branch name (feature/apras-001-rfid-tap), not a URL and not a remote.
+
+BLOCKERS:
+blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Clear it by passing an empty string. A task cannot block itself, and a chain that would loop back on itself is rejected.
 
 THE TWO HALVES OF A TASK:
 A task has two separate bodies, shown as tabs in its card. Keep them apart.
@@ -225,6 +228,11 @@ BEST PRACTICES:
             type: 'string',
             description:
               'Git branch the work for this task lives on (optional for create_task, update_task). A plain branch name; pass an empty string to clear it.',
+          },
+          blockedByReference: {
+            type: 'string',
+            description:
+              'Reference of the task that blocks this one, e.g. "APRAS-001" (optional for create_task, update_task). Any task in the project, on any board. Pass an empty string to clear it.',
           },
           content: {
             type: 'string',

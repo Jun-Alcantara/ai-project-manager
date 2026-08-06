@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../../roles/module-access.guard';
+import { RequireModule } from '../../roles/require-module.decorator';
 import { TokenService } from './token.service';
 import { CreateTokenDto } from './dto/create-token.dto';
 
@@ -26,7 +28,8 @@ interface AuthenticatedRequest extends Request {
  * UUID up front.
  */
 @Controller('api/mcp/tokens')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@RequireModule('agent_connection')
 export class UserTokenController {
   constructor(private readonly tokenService: TokenService) {}
 

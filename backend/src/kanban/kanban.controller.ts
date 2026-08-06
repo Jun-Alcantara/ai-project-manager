@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { KanbanService } from './kanban.service';
 import {
   CreateBoardDto,
@@ -30,9 +32,23 @@ interface AuthenticatedRequest extends Request {
 }
 
 @Controller('api/projects/:projectId/kanban')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@RequireModule('kanban')
 export class KanbanController {
   constructor(private readonly kanbanService: KanbanService) {}
+
+  /**
+   * Every task in the project, across every board. Declared before the
+   * `boards/...` routes it does not overlap only for readability — it is what
+   * the "Blocked By" picker reads, and a dependency is not board-scoped.
+   */
+  @Get('tasks')
+  listProjectTasks(
+    @Param('projectId') projectId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listProjectTasks(projectId, req.user.id);
+  }
 
   @Get('boards')
   listBoards(

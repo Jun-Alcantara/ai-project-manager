@@ -18,13 +18,20 @@ import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { SetProjectRepositoriesDto } from './dto/set-project-repositories.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 
 interface AuthenticatedRequest extends Request {
   user: { id: string; email: string };
 }
 
+/**
+ * Only the routes that change a project are behind General Settings. Reading
+ * one is how every other module renders its header, so it stays open to any
+ * member — `findOne` already refuses non-members.
+ */
 @Controller('api/projects')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
 export class ProjectsController {
   constructor(private readonly projectsService: ProjectsService) {}
 
@@ -43,6 +50,7 @@ export class ProjectsController {
     return this.projectsService.create(dto, req.user.id);
   }
 
+  @RequireModule('general_settings')
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -52,6 +60,7 @@ export class ProjectsController {
     return this.projectsService.update(id, dto, req.user.id);
   }
 
+  @RequireModule('general_settings')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
@@ -63,6 +72,7 @@ export class ProjectsController {
     return this.projectsService.getRepositories(id, req.user.id);
   }
 
+  @RequireModule('general_settings')
   @Put(':id/repositories')
   setRepositories(
     @Param('id') id: string,
@@ -72,6 +82,7 @@ export class ProjectsController {
     return this.projectsService.setRepositories(id, dto, req.user.id);
   }
 
+  @RequireModule('general_settings')
   @Delete(':id/repositories')
   @HttpCode(HttpStatus.NO_CONTENT)
   clearRepositories(@Param('id') id: string, @Req() req: AuthenticatedRequest) {

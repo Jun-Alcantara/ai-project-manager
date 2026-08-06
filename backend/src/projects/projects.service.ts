@@ -18,6 +18,7 @@ import { Repository as RepoEntity } from '../entities/repository.entity';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { SetProjectRepositoriesDto } from './dto/set-project-repositories.dto';
+import { RolesService } from '../roles/roles.service';
 
 @Injectable()
 export class ProjectsService implements OnModuleInit {
@@ -32,6 +33,7 @@ export class ProjectsService implements OnModuleInit {
     private readonly repositoryRepo: Repository<RepoEntity>,
     @InjectRepository(ProjectMember)
     private readonly memberRepo: Repository<ProjectMember>,
+    private readonly rolesService: RolesService,
   ) {}
 
   /**
@@ -97,9 +99,22 @@ export class ProjectsService implements OnModuleInit {
     return member?.role ?? null;
   }
 
-  /** Access check for owner-only operations. */
+  /**
+   * Access check for owner-only operations. A Super Admin passes without being
+   * a project owner — the global role is the higher authority, and requiring
+   * both would mean an admin cannot fix a project they were invited into.
+   */
   async findOneAsOwner(id: string, userId: string): Promise<Project> {
     const project = await this.findOne(id, userId);
+
+    if (
+      this.rolesService.isSuperAdmin(
+        await this.rolesService.loadUserRole(userId),
+      )
+    ) {
+      return project;
+    }
+
     const role = await this.getRole(id, userId);
     if (role !== 'owner') {
       throw new ForbiddenException(

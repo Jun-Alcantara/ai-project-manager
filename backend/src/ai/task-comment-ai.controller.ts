@@ -1,6 +1,8 @@
 import { Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { TaskCommentAiService } from './task-comment-ai.service';
 
 interface AuthenticatedRequest extends Request {
@@ -12,7 +14,8 @@ interface AuthenticatedRequest extends Request {
  * this is part of a task's comment thread, not a chat session.
  */
 @Controller('api/projects/:projectId/kanban')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@RequireModule('kanban')
 export class TaskCommentAiController {
   constructor(private readonly taskCommentAi: TaskCommentAiService) {}
 

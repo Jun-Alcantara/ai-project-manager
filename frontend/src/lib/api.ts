@@ -78,11 +78,49 @@ async function request<T>(
   return res.json();
 }
 
+/**
+ * The modules a role can be granted. Kept in step with `backend/src/common/modules.ts`
+ * — the backend is the authority, and `api.roles.modules()` returns the labels.
+ */
+export type ModuleKey =
+  | "general_settings"
+  | "project_context"
+  | "chat"
+  | "users"
+  | "slack"
+  | "kanban"
+  | "opencode"
+  | "claude_code"
+  | "agent_connection";
+
+export interface ModuleDefinition {
+  key: ModuleKey;
+  label: string;
+  description: string;
+}
+
+export interface Role {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  permissions: ModuleKey[];
+  isSystem: boolean;
+  isSuperAdmin: boolean;
+  userCount: number;
+}
+
 export interface User {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
+  roleId: string | null;
+  roleKey: string | null;
+  roleName: string | null;
+  isSuperAdmin: boolean;
+  /** Advisory — the server enforces these regardless of what the client holds. */
+  permissions: ModuleKey[];
 }
 
 export interface AuthResponse {
@@ -311,6 +349,18 @@ export interface KanbanTask {
   assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
+  /** The task that has to land first. Any task in the project, any board. */
+  blockedByTaskId: string | null;
+  /** Resolved from blockedByTaskId by the server; null when nothing blocks it. */
+  blockedBy: {
+    id: string;
+    boardId: string;
+    columnId: string;
+    /** The blocker's column — what says whether it is done yet. */
+    columnName: string;
+    reference: string | null;
+    title: string;
+  } | null;
   /** Resolved from assigneeUserId by the server; null when unassigned. */
   assignee: {
     id: string;
@@ -323,6 +373,18 @@ export interface KanbanTask {
   updatedAt: string;
   /** Number of direct subtasks. Present on board and subtask listings. */
   subtaskCount?: number;
+}
+
+/** One option in the "Blocked By" picker: every task in the project, flat. */
+export interface ProjectTaskOption {
+  id: string;
+  boardId: string;
+  boardName: string;
+  columnId: string;
+  columnName: string;
+  parentTaskId: string | null;
+  reference: string | null;
+  title: string;
 }
 
 export interface KanbanBoardDetail extends KanbanBoard {
@@ -391,6 +453,10 @@ export interface ProjectMember {
   lastName: string;
   role: ProjectMemberRole;
   joinedAt: string;
+  /** Account-wide role — this is what decides module access. */
+  globalRoleId: string | null;
+  globalRoleKey: string | null;
+  globalRoleName: string | null;
 }
 
 export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
@@ -401,6 +467,9 @@ export interface ProjectInvite {
   /** Full shareable link, built by the backend from FRONTEND_URL. */
   url: string;
   role: ProjectMemberRole;
+  /** Access role a new account gets. Null means the Developer default. */
+  accessRoleId: string | null;
+  accessRoleName: string | null;
   note: string | null;
   email: string | null;
   maxUses: number | null;
@@ -413,6 +482,7 @@ export interface ProjectInvite {
 
 export interface CreateInviteInput {
   role?: ProjectMemberRole;
+  accessRoleId?: string;
   note?: string;
   email?: string;
   maxUses?: number;
@@ -422,6 +492,7 @@ export interface CreateInviteInput {
 export interface PublicInvite {
   token: string;
   role: ProjectMemberRole;
+  accessRoleName: string | null;
   email: string | null;
   project: { id: string; name: string; avatarUrl: string | null };
   invitedBy: { firstName: string; lastName: string } | null;
@@ -474,6 +545,31 @@ export const api = {
       return request<AuthResponse>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(data),
+      });
+    },
+    /** Re-reads the session, so a role change reaches an already-open tab. */
+    me() {
+      return request<User>("/api/auth/me");
+    },
+  },
+
+  roles: {
+    list() {
+      return request<Role[]>("/api/roles");
+    },
+    modules() {
+      return request<ModuleDefinition[]>("/api/roles/modules");
+    },
+    updatePermissions(roleId: string, permissions: ModuleKey[]) {
+      return request<Role>(`/api/roles/${roleId}/permissions`, {
+        method: "PATCH",
+        body: JSON.stringify({ permissions }),
+      });
+    },
+    assign(userId: string, roleId: string) {
+      return request<void>(`/api/roles/assign/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ roleId }),
       });
     },
   },
@@ -740,6 +836,13 @@ export const api = {
       );
     },
 
+    /** Every task in the project, across every board — the blocker picker. */
+    listProjectTasks(projectId: string) {
+      return request<ProjectTaskOption[]>(
+        `/api/projects/${projectId}/kanban/tasks`,
+      );
+    },
+
     updateKanbanBoard(
       projectId: string,
       boardId: string,
@@ -801,6 +904,8 @@ export const api = {
         technicalNotesJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
         position?: number;
       },
     ) {
@@ -826,6 +931,8 @@ export const api = {
         assigneeUserId?: string | null;
         /** YYYY-MM-DD; null clears the deadline. */
         dueDate?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
       },
     ) {
       return request<KanbanTask>(

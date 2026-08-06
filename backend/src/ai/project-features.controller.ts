@@ -10,9 +10,12 @@ import {
 import type { Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { AiService } from './ai.service';
 
 @Controller('api/projects/:projectId/features')
+@RequireModule('project_context')
 export class ProjectFeaturesController {
   constructor(
     private readonly aiService: AiService,
@@ -20,7 +23,7 @@ export class ProjectFeaturesController {
   ) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   getFeatures(@Param('projectId') projectId: string) {
     return this.aiService.getProjectFeatures(projectId);
   }

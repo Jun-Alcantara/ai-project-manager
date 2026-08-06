@@ -3,14 +3,23 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useCallback,
 } from "react";
-import { api, type User } from "@/lib/api";
+import { api, type ModuleKey, type User } from "@/lib/api";
 
 type AuthState = {
   user: User | null;
   isLoading: boolean;
+  /**
+   * Whether the signed-in user's role grants a module. Drives what the sidebar
+   * shows; the server enforces the same rule on every request, so a stale
+   * cached user can hide a module but never unlock one.
+   */
+  can: (module: ModuleKey) => boolean;
+  /** Pull the session again — after a role or permission change lands. */
+  refresh: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (data: {
     firstName: string;
@@ -98,9 +107,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   }, []);
 
+  const refresh = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token) return;
+    try {
+      const fresh = await api.auth.me();
+      saveAuth(token, fresh);
+      setUser(fresh);
+    } catch {
+      // A dead session is already handled by the 401 path in `request`; a
+      // transient failure should leave the cached user in place rather than
+      // signing someone out mid-task.
+    }
+  }, []);
+
+  // The cached user predates the current permissions whenever an admin has
+  // changed a role since this tab last loaded. One read on mount settles that.
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) return;
+
+    let cancelled = false;
+    api.auth
+      .me()
+      .then((fresh) => {
+        if (cancelled) return;
+        saveAuth(token, fresh);
+        setUser(fresh);
+      })
+      .catch(() => {
+        // A dead session is already handled by the 401 path in `request`; a
+        // transient failure should leave the cached user in place rather than
+        // signing someone out mid-task.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const can = useCallback(
+    (module: ModuleKey) => user?.permissions?.includes(module) ?? false,
+    [user],
+  );
+
   return (
     <AuthContext.Provider
-      value={{ user, isLoading: false, login, register, setSession, logout }}
+      value={{
+        user,
+        isLoading: false,
+        can,
+        refresh,
+        login,
+        register,
+        setSession,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>
