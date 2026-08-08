@@ -22,8 +22,8 @@ import {
 } from './task-chunker';
 import {
   EmbeddingProviderError,
-  GeminiEmbeddingProvider,
-} from './gemini-embedding.provider';
+  EmbeddingProvider,
+} from './embedding.provider';
 
 /** What the button and the task detail need to render. */
 export interface TaskEmbeddingStateView {
@@ -99,7 +99,7 @@ export class TaskEmbeddingService implements OnModuleInit {
     private readonly stateRepo: Repository<TaskEmbeddingState>,
     private readonly dataSource: DataSource,
     private readonly projectsService: ProjectsService,
-    private readonly provider: GeminiEmbeddingProvider,
+    private readonly provider: EmbeddingProvider,
   ) {}
 
   /**

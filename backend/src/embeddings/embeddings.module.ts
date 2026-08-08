@@ -8,7 +8,7 @@ import {
   TaskEmbeddingState,
 } from '../entities';
 import { ProjectsModule } from '../projects/projects.module';
-import { GeminiEmbeddingProvider } from './gemini-embedding.provider';
+import { EmbeddingProvider } from './embedding.provider';
 import { TaskEmbeddingService } from './task-embedding.service';
 
 /**
@@ -26,7 +26,7 @@ import { TaskEmbeddingService } from './task-embedding.service';
     ]),
     ProjectsModule,
   ],
-  providers: [GeminiEmbeddingProvider, TaskEmbeddingService],
+  providers: [EmbeddingProvider, TaskEmbeddingService],
   exports: [TaskEmbeddingService],
 })
 export class EmbeddingsModule {}
