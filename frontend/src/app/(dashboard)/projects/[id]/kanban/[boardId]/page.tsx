@@ -24,6 +24,7 @@ import {
 import {
   Alert,
   Button,
+  Chip,
   FieldError,
   Input,
   Label,
@@ -36,6 +37,7 @@ import {
   Bars3BottomLeftIcon,
   CheckIcon,
   ChevronLeftIcon,
+  CircleStackIcon,
   CodeBracketIcon,
   PencilIcon,
   PencilSquareIcon,
@@ -153,6 +155,12 @@ export default function KanbanBoardPage() {
   );
   // Guards against an earlier fetch resolving after a faster later one.
   const taskRequestRef = useRef(0);
+
+  // Semantic-search indexing for the open task. Triggered by hand, never on
+  // save, so the button is the only thing that spends an API call.
+  const [isEmbedding, setIsEmbedding] = useState(false);
+  const [embedError, setEmbedError] = useState<string | null>(null);
+  const embedding = taskDetail?.embedding ?? null;
 
   // Assignable people. Loaded once for the board rather than per task modal.
   const [members, setMembers] = useState<ProjectMember[]>([]);
@@ -306,6 +314,41 @@ export default function KanbanBoardPage() {
     [taskDetail, projectId, boardId, loadBoard, flushBodies],
   );
 
+  /**
+   * Index the open task for semantic search. Flushes any open editor first so
+   * what gets embedded is what is on screen, not the last saved version.
+   */
+  const handleEmbedTask = useCallback(async () => {
+    const task = taskDetail?.task;
+    if (!task) return;
+    await flushBodies();
+    setIsEmbedding(true);
+    setEmbedError(null);
+    try {
+      const state = await api.projects.embedKanbanTask(
+        projectId,
+        boardId,
+        task.id,
+      );
+      // Guarded the same way as saveTaskFields: a slow response must not land
+      // on whichever task the user has since opened.
+      setTaskDetail((current) =>
+        current && current.task.id === task.id
+          ? { ...current, embedding: state }
+          : current,
+      );
+      if (state.status === "failed") setEmbedError(state.error);
+    } catch (err) {
+      // The page-level Alert sits behind a 90vh modal, so this has to surface
+      // inside the modal itself.
+      setEmbedError(
+        err instanceof Error ? err.message : "Failed to index the task",
+      );
+    } finally {
+      setIsEmbedding(false);
+    }
+  }, [taskDetail, projectId, boardId, flushBodies]);
+
   const setTaskIdInUrl = useCallback(
     (taskId: string | null, mode: "push" | "replace") => {
       const params = new URLSearchParams(searchParams.toString());
@@ -333,6 +376,7 @@ export default function KanbanBoardPage() {
       setTaskDetail(null);
       setIsTaskLoading(true);
       setFormError(null);
+      setEmbedError(null);
       try {
         const detail = await api.projects.getKanbanTask(
           projectId,
@@ -809,6 +853,40 @@ export default function KanbanBoardPage() {
   const ancestors = taskDetail?.ancestors ?? [];
   const parentTask = ancestors.length ? ancestors[ancestors.length - 1] : null;
 
+  // Nothing is shown for a task that has never been indexed — the button
+  // already reads "Embed", so a chip would only repeat it.
+  const embeddingChip = !embedding
+    ? null
+    : embedding.status === "failed"
+      ? {
+          // Not "not indexed": a failed *re*-embed leaves the previous index in
+          // place and still searchable, so the honest claim is that the last
+          // attempt failed.
+          color: "danger" as const,
+          label: "Index failed",
+          title: embedding.error ?? "The last indexing attempt failed",
+        }
+      : embedding.isStale
+        ? {
+            color: "warning" as const,
+            label: "Stale",
+            title:
+              "This task changed after it was indexed. Re-embed to bring search up to date.",
+          }
+        : embedding.status === "ready"
+          ? {
+              color: "success" as const,
+              label: "Indexed",
+              title: `${embedding.chunkCount} passage${
+                embedding.chunkCount === 1 ? "" : "s"
+              } searchable`,
+            }
+          : {
+              color: "default" as const,
+              label: "Indexing…",
+              title: "Indexing in progress",
+            };
+
   return (
     <div className="flex h-full flex-col gap-4">
       <header className="flex items-start justify-between gap-4">
@@ -1151,7 +1229,7 @@ export default function KanbanBoardPage() {
           <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 {/* Sized to 1rem — the `text-xs` line-height beside it — so
                     the caret can't grow the header. */}
                 {parentTask && (
@@ -1196,7 +1274,53 @@ export default function KanbanBoardPage() {
                     {openTask?.title ?? "Loading…"}
                   </span>
                 </nav>
+                {/* Right-hand action cluster. `pr-8` keeps it clear of the
+                    close trigger, which floats over the header. */}
+                {taskDetail && (
+                  <div className="ml-auto flex shrink-0 items-center gap-2 pr-8">
+                    {embeddingChip && (
+                      <Chip
+                        color={embeddingChip.color}
+                        size="sm"
+                        variant="soft"
+                        title={embeddingChip.title}
+                      >
+                        {embeddingChip.label}
+                      </Chip>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1.5 text-xs text-muted"
+                      isPending={isEmbedding}
+                      onPress={handleEmbedTask}
+                    >
+                      {({ isPending }: { isPending: boolean }) => (
+                        <>
+                          {isPending ? (
+                            <Spinner color="current" size="sm" />
+                          ) : (
+                            <CircleStackIcon
+                              aria-hidden="true"
+                              className="size-3.5"
+                            />
+                          )}
+                          {isPending
+                            ? "Indexing…"
+                            : embedding
+                              ? "Re-embed"
+                              : "Embed"}
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                )}
               </div>
+              {embedError && (
+                <p className="rounded-lg border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
+                  {embedError}
+                </p>
+              )}
             </Modal.Header>
             <div className="relative flex-1 min-h-0 overflow-hidden">
               <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px h-full">

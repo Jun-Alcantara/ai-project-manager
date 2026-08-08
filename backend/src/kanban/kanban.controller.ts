@@ -16,6 +16,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ModuleAccessGuard } from '../roles/module-access.guard';
 import { RequireModule } from '../roles/require-module.decorator';
 import { KanbanService } from './kanban.service';
+import { TaskEmbeddingService } from '../embeddings/task-embedding.service';
 import {
   CreateBoardDto,
   UpdateBoardDto,
@@ -35,7 +36,10 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard, ModuleAccessGuard)
 @RequireModule('kanban')
 export class KanbanController {
-  constructor(private readonly kanbanService: KanbanService) {}
+  constructor(
+    private readonly kanbanService: KanbanService,
+    private readonly taskEmbeddings: TaskEmbeddingService,
+  ) {}
 
   /**
    * Every task in the project, across every board. Declared before the
@@ -212,6 +216,27 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.getTask(projectId, boardId, taskId, req.user.id);
+  }
+
+  /**
+   * Index this task for semantic search. Deliberately explicit rather than a
+   * hook on save: embedding costs an API call, so the user decides when it
+   * happens. Runs inline and returns the finished state — there is nothing to
+   * poll.
+   */
+  @Post('boards/:boardId/tasks/:taskId/embed')
+  embedTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.taskEmbeddings.embedTask(
+      projectId,
+      boardId,
+      taskId,
+      req.user.id,
+    );
   }
 
   @Post('boards/:boardId/tasks/:taskId/comments')

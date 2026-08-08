@@ -15,6 +15,10 @@ import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
+  TaskEmbeddingService,
+  type TaskEmbeddingStateView,
+} from '../embeddings/task-embedding.service';
+import {
   CreateBoardDto,
   UpdateBoardDto,
   CreateColumnDto,
@@ -87,6 +91,12 @@ export interface TaskWithDetails {
   comments: CommentWithUser[];
   subtasks: TaskWithSubtaskCount[];
   ancestors: TaskAncestor[];
+  /**
+   * Semantic-search indexing state, so the card knows whether to offer Embed or
+   * Re-embed without a second request. Null when the task has never been
+   * indexed.
+   */
+  embedding: TaskEmbeddingStateView | null;
 }
 
 export interface CommentWithUser {
@@ -119,6 +129,7 @@ export class KanbanService implements OnModuleInit {
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly projectsService: ProjectsService,
+    private readonly taskEmbeddings: TaskEmbeddingService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -740,6 +751,7 @@ export class KanbanService implements OnModuleInit {
       task: (await this.toTaskViews([task]))[0],
       subtasks,
       ancestors: this.buildAncestors(boardTasks, task),
+      embedding: await this.taskEmbeddings.getState(taskId),
       comments: comments.map((c) => ({
         id: c.id,
         taskId: c.taskId,

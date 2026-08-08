@@ -403,12 +403,27 @@ export interface KanbanComment {
   user: { id: string; firstName: string; lastName: string } | null;
 }
 
+/**
+ * Whether a task has been indexed for semantic search. Indexing is manual, so
+ * `isStale` is how a task edited after indexing announces itself rather than
+ * being silently re-embedded.
+ */
+export interface TaskEmbeddingState {
+  status: "processing" | "ready" | "failed";
+  chunkCount: number;
+  embeddedAt: string | null;
+  isStale: boolean;
+  error: string | null;
+}
+
 export interface KanbanTaskDetail {
   task: KanbanTask;
   comments: KanbanComment[];
   subtasks: KanbanTask[];
   /** Parent chain, root-first, for the modal breadcrumb. */
   ancestors: { id: string; title: string }[];
+  /** Null when the task has never been indexed. */
+  embedding: TaskEmbeddingState | null;
 }
 
 /** A pending request from a CLI/editor to be granted an account token. */
@@ -963,6 +978,17 @@ export const api = {
     getKanbanTask(projectId: string, boardId: string, taskId: string) {
       return request<KanbanTaskDetail>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
+      );
+    },
+
+    /**
+     * Index a task for semantic search. Runs to completion server-side, so the
+     * response is the final state — there is nothing to poll.
+     */
+    embedKanbanTask(projectId: string, boardId: string, taskId: string) {
+      return request<TaskEmbeddingState>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/embed`,
+        { method: "POST" },
       );
     },
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { KanbanService } from '../../kanban/kanban.service';
+import { TaskEmbeddingService } from '../../embeddings/task-embedding.service';
 import { WorkspaceLinksService } from './workspace-links.service';
 
 interface ProjectInfo {
@@ -52,6 +53,7 @@ interface McpTool {
 export class McpService {
   constructor(
     private readonly kanbanService: KanbanService,
+    private readonly taskEmbeddings: TaskEmbeddingService,
     private readonly workspaceLinks: WorkspaceLinksService,
   ) {}
 
@@ -242,6 +244,48 @@ BEST PRACTICES:
           position: { type: 'number', description: 'Column or task position' },
         },
         required: ['action'],
+      },
+    },
+    {
+      name: 'search_tasks',
+      description: `Find tasks by meaning rather than by exact wording. Search this before enumerating boards with kanban_manage get_board — it returns the specific passage that matched, so you can decide which tickets are worth reading in full.
+
+Each result carries the task's \`reference\`, so the follow-up is \`kanban_manage\` with action \`get_task\` and that reference.
+
+Written for natural language: describe the concept you are looking for ("how do we avoid refetching the whole board", "the decision about token storage") rather than guessing keywords. Matches are made against the title, the description, the technical notes, and comments; \`sourceType\` on each result says which.
+
+Two things to read carefully in the response:
+- \`indexedTaskCount\` — only tasks a human has indexed from the web UI are searchable. When this is 0 the project has nothing indexed at all, which is NOT the same as "no such task exists"; a \`hint\` explaining that comes back with it. Say so rather than reporting the task is missing.
+- \`stale: true\` on a result — that ticket was edited after it was indexed, so the passage may be out of date. Pull the current version with get_task before relying on it.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'What to look for, in natural language. Describe the concept, not keywords.',
+          },
+          limit: {
+            type: 'number',
+            description: 'Maximum results to return. Default 8, maximum 25.',
+          },
+          boardId: {
+            type: 'string',
+            description:
+              'Restrict the search to one board. Omit to search every board in the project.',
+          },
+          includeComments: {
+            type: 'boolean',
+            description:
+              'Whether to search comment threads as well as the ticket bodies. Default true.',
+          },
+          minScore: {
+            type: 'number',
+            description:
+              'Cosine similarity floor between 0 and 1. Default 0.3. Raise it if results are too loose, lower it if a search you expect to match comes back empty.',
+          },
+        },
+        required: ['query'],
       },
     },
   ];
@@ -580,6 +624,20 @@ BEST PRACTICES:
             agentName,
           );
           text = this.withLink(text, project.id, args.action as string);
+          break;
+
+        case 'search_tasks':
+          text = JSON.stringify(
+            await this.taskEmbeddings.search(project.id, {
+              query: args.query as string,
+              limit: args.limit as number | undefined,
+              boardId: args.boardId as string | undefined,
+              includeComments: args.includeComments as boolean | undefined,
+              minScore: args.minScore as number | undefined,
+            }),
+            null,
+            2,
+          );
           break;
 
         default:

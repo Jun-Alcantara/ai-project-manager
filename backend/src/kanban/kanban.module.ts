@@ -7,6 +7,7 @@ import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
+import { EmbeddingsModule } from '../embeddings/embeddings.module';
 import { KanbanController } from './kanban.controller';
 import { KanbanService } from './kanban.service';
 
@@ -21,6 +22,7 @@ import { KanbanService } from './kanban.service';
       User,
     ]),
     ProjectsModule,
+    EmbeddingsModule,
   ],
   controllers: [KanbanController],
   providers: [KanbanService],

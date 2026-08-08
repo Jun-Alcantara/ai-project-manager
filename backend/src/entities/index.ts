@@ -21,6 +21,14 @@ export { KanbanBoard } from './kanban-board.entity';
 export { KanbanColumn } from './kanban-column.entity';
 export { KanbanTask } from './kanban-task.entity';
 export { KanbanTaskComment } from './kanban-task-comment.entity';
+export {
+  TaskEmbeddingChunk,
+  type EmbeddingSourceType,
+} from './task-embedding-chunk.entity';
+export {
+  TaskEmbeddingState,
+  type TaskEmbeddingStatus,
+} from './task-embedding-state.entity';
 export { SlackWorkspace } from './slack-workspace.entity';
 export { ProjectApiToken } from './project-api-token.entity';
 export { UserApiToken } from './user-api-token.entity';
