@@ -15,6 +15,8 @@ interface ProjectInfo {
  */
 export interface AccountSession {
   userId: string;
+  /** Name of the token this session authenticated with — the agent's name. */
+  tokenName?: string | null;
   workspacePath: string | null;
   gitRemote: string | null;
   hostLabel: string | null;
@@ -114,19 +116,37 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected.
-- update_task: update a task's title or description (requires boardId, taskId, optional title/description)
-- move_task: move a task to a different column (requires boardId, taskId, columnId, position)
+- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
+- update_task: update a task's title, description, technical notes, branch, or blocker (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
+- move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
-- get_task: get task with its comments, subtasks, ancestor chain, and attached context documents (requires boardId, taskId)
-- create_comment: add a comment to a task (requires boardId, taskId, content)
+- get_task: get task with its comments, subtasks, ancestor chain, attached context documents, and the board and columns it lives on (identify the task)
+- create_comment: add a comment to a task (identify the task, plus content)
 - attach_document: write a markdown context document onto a task, optionally announcing it with a comment (requires boardId, taskId, title, content; optional slug, comment, expectedVersion). See CONTEXT DOCUMENTS below.
 - list_documents: list a task's context documents without their bodies (requires boardId, taskId)
 - get_document: read one context document in full (requires boardId, and either documentId or both taskId and slug)
 - delete_document: permanently delete a context document and its version history (requires boardId, documentId)
 
+IDENTIFYING A TASK:
+update_task, move_task, get_task and create_comment take the task either way:
+- reference: the human-readable id shown on the card, e.g. "APRAS-001". Found anywhere in the project, so no boardId is needed. Use this when the user quoted an id.
+- taskId + boardId: the uuids, as returned by get_board.
+Every task has a reference, assigned at creation from the project's initials and a running number. It never changes and is never reused, so it is safe to put in a branch name or a commit message.
+
+THE BRANCH FIELD:
+branch holds the git branch the work for this task lives on. Set it when you cut the branch; clear it by passing an empty string. It is a plain branch name (feature/apras-001-rfid-tap), not a URL and not a remote.
+
+BLOCKERS:
+blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Clear it by passing an empty string. A task cannot block itself, and a chain that would loop back on itself is rejected.
+
+THE TWO HALVES OF A TASK:
+A task has two separate bodies, shown as tabs in its card. Keep them apart.
+- description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
+- technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
+Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
 DESCRIPTION & COMMENT FORMATTING:
-Task descriptions and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
+Task descriptions, technical notes, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
 
 HEADINGS:
 # H1 (top-level)    ## H2 (section)    ### H3 (subsection)
@@ -205,7 +225,15 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
           },
           boardId: { type: 'string', description: 'Board ID' },
           columnId: { type: 'string', description: 'Column ID' },
-          taskId: { type: 'string', description: 'Task ID' },
+          taskId: {
+            type: 'string',
+            description: 'Task ID (uuid) — pair it with boardId',
+          },
+          reference: {
+            type: 'string',
+            description:
+              'Human-readable task id, e.g. "APRAS-001". An alternative to taskId for get_task, update_task, move_task and create_comment; it is resolved across the whole project, so no boardId is needed.',
+          },
           documentId: { type: 'string', description: 'Context document ID' },
           parentTaskId: {
             type: 'string',
@@ -221,7 +249,22 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
           description: {
             type: 'string',
             description:
-              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. See DESCRIPTION & COMMENT FORMATTING in the tool description.',
+              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. The stakeholder-facing half — see THE TWO HALVES OF A TASK in the tool description.',
+          },
+          technicalNotes: {
+            type: 'string',
+            description:
+              'The implementer-facing half of the task (optional for create_task, update_task), same markdown support as the description. Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+          },
+          branch: {
+            type: 'string',
+            description:
+              'Git branch the work for this task lives on (optional for create_task, update_task). A plain branch name; pass an empty string to clear it.',
+          },
+          blockedByReference: {
+            type: 'string',
+            description:
+              'Reference of the task that blocks this one, e.g. "APRAS-001" (optional for create_task, update_task). Any task in the project, on any board. Pass an empty string to clear it.',
           },
           content: {
             type: 'string',
@@ -254,6 +297,7 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
     message: JsonRpcRequest,
     project: ProjectInfo,
     userId: string,
+    agentName?: string | null,
   ): Promise<JsonRpcResponse> {
     switch (message.method) {
       case 'initialize':
@@ -263,7 +307,7 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
       case 'tools/list':
         return this.handleToolsList(message);
       case 'tools/call':
-        return this.handleToolsCall(message, project, userId);
+        return this.handleToolsCall(message, project, userId, agentName);
       default:
         return {
           jsonrpc: '2.0',
@@ -468,7 +512,12 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
               'This directory is not linked to a project yet. Call list_projects, then link_project.',
             );
           }
-          return this.handleToolsCall(request, project, session.userId);
+          return this.handleToolsCall(
+            request,
+            project,
+            session.userId,
+            session.tokenName,
+          );
         }
       }
     } catch (err) {
@@ -484,6 +533,36 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
     } catch {
       return value;
     }
+  }
+
+  /**
+   * Attach a `_link` to the boards and tasks this action just created, so the
+   * caller can hand the user a URL instead of a UUID. Only create_board and
+   * create_task return something a link can point at; every other action is
+   * passed through untouched. A task links to its card via the `taskId` query
+   * param the board page reads.
+   */
+  private withLink(text: string, projectId: string, action: string): string {
+    if (action !== 'create_board' && action !== 'create_task') return text;
+
+    const parsed = this.safeParse(text) as Record<string, unknown> | string;
+    if (typeof parsed !== 'object' || parsed === null) return text;
+    if ('error' in parsed) return text;
+
+    const frontendUrl = (
+      process.env.FRONTEND_URL ?? 'http://localhost:3000'
+    ).replace(/\/$/, '');
+
+    const boardId =
+      action === 'create_board' ? parsed.id : parsed.boardId;
+    if (typeof boardId !== 'string' || !boardId) return text;
+
+    let link = `${frontendUrl}/projects/${projectId}/kanban/${boardId}`;
+    if (action === 'create_task' && typeof parsed.id === 'string') {
+      link += `?taskId=${parsed.id}`;
+    }
+
+    return JSON.stringify({ ...parsed, _link: link }, null, 2);
   }
 
   private handleInitialize(request: JsonRpcRequest): JsonRpcResponse {
@@ -513,6 +592,7 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
     request: JsonRpcRequest,
     project: ProjectInfo,
     userId: string,
+    agentName?: string | null,
   ): Promise<JsonRpcResponse> {
     const params = request.params as { name?: string; arguments?: Record<string, unknown> };
 
@@ -544,7 +624,9 @@ If \`expectedVersion\` does not match what is stored, the call is rejected and t
             args.action as string,
             args,
             userId,
+            agentName,
           );
+          text = this.withLink(text, project.id, args.action as string);
           break;
 
         default:

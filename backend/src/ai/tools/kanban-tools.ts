@@ -17,19 +17,37 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
-- update_task: update a task's title or description — same formatting support as create_task (requires boardId, taskId, optional title/description)
-- move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (requires boardId, taskId, columnId, position)
+- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
+- update_task: update a task's title, description, technical notes, branch, or blocker — same formatting support as create_task (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
+- move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (identify the task, plus columnId and optional position; omitting position puts it at the bottom)
 - delete_task: delete a task (requires boardId, taskId)
-- get_task: get task with all its comments and attached context documents (requires boardId, taskId)
-- create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (requires boardId, taskId, content)
+- get_task: get task with all its comments and attached context documents, plus the board and columns it lives on (identify the task)
+- create_comment: add a comment to a task — comments use the same BlockNote rich-text editor, supports the same markdown formatting as task descriptions (identify the task, plus content)
 - attach_document: write a markdown context document onto a task, optionally announcing it with a comment (requires boardId, taskId, title, content; optional slug, comment, expectedVersion). See CONTEXT DOCUMENTS below.
 - list_documents: list a task's context documents without their bodies (requires boardId, taskId)
 - get_document: read one context document in full (requires boardId, and either documentId or both taskId and slug)
 - delete_document: permanently delete a context document and its version history (requires boardId, documentId)
 
+IDENTIFYING A TASK:
+update_task, move_task, get_task and create_comment take the task either way:
+- reference: the human-readable id shown on the card, e.g. "APRAS-001". Resolved anywhere in the project, so no boardId is needed. Use it when the user quoted an id.
+- taskId + boardId: the uuids, as returned by get_board.
+Every task has a reference, assigned at creation from the project's initials and a running number. It never changes and is never reused, so it is safe in a branch name or a commit message.
+
+THE BRANCH FIELD:
+branch holds the git branch the work for this task lives on — a plain branch name like feature/apras-001-rfid-tap, not a URL. Pass an empty string to clear it.
+
+BLOCKERS:
+blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Pass an empty string to clear it. A task cannot block itself, and a chain that would loop back on itself is rejected.
+
+THE TWO HALVES OF A TASK:
+A task has two separate bodies, shown as tabs in its card. Keep them apart.
+- description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
+- technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
+Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
 DESCRIPTION & COMMENT FORMATTING:
-Task descriptions and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
+Task descriptions, technical notes, and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
 
 HEADINGS:
 # H1 (top-level)    ## H2 (section)    ### H3 (subsection)
@@ -117,7 +135,12 @@ Each document is filed under a \`slug\` unique within its task, e.g. "implementa
         taskId: {
           type: 'string',
           description:
-            'Task ID (required for update_task, move_task, delete_task, get_task, create_comment)',
+            'Task ID as a uuid (required for delete_task; for update_task, move_task, get_task and create_comment either this with boardId, or reference)',
+        },
+        reference: {
+          type: 'string',
+          description:
+            'Human-readable task id, e.g. "APRAS-001". An alternative to taskId for update_task, move_task, get_task and create_comment; resolved across the whole project, so no boardId is needed.',
         },
         parentTaskId: {
           type: 'string',
@@ -137,7 +160,22 @@ Each document is filed under a \`slug\` unique within its task, e.g. "implementa
         description: {
           type: 'string',
           description:
-            'Description content in markdown (optional for create_board, update_board, create_task, update_task)',
+            'Description content in markdown (optional for create_board, update_board, create_task, update_task). For a task this is the stakeholder-facing half — see THE TWO HALVES OF A TASK above.',
+        },
+        technicalNotes: {
+          type: 'string',
+          description:
+            'The implementer-facing half of a task in markdown (optional for create_task, update_task). Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+        },
+        branch: {
+          type: 'string',
+          description:
+            'Git branch the work for this task lives on (optional for create_task, update_task). Pass an empty string to clear it.',
+        },
+        blockedByReference: {
+          type: 'string',
+          description:
+            'Reference of the task that blocks this one, e.g. "APRAS-001" (optional for create_task, update_task). Any task in the project, on any board. Pass an empty string to clear it.',
         },
         content: {
           type: 'string',
@@ -186,21 +224,31 @@ Each document is filed under a \`slug\` unique within its task, e.g. "implementa
       try {
         // Params are hand-listed, so anything missing here is silently dropped
         // before it reaches the service. Add new fields in both places.
-        return await kanbanService.executeToolAction(projectId, action, {
-          boardId: input.boardId,
-          columnId: input.columnId,
-          taskId: input.taskId,
-          parentTaskId: input.parentTaskId,
-          name: input.name,
-          title: input.title,
-          description: input.description,
-          content: input.content,
-          documentId: input.documentId,
-          slug: input.slug,
-          comment: input.comment,
-          expectedVersion: input.expectedVersion,
-          position: input.position,
-        });
+        const result = await kanbanService.executeToolAction(
+          projectId,
+          action,
+          {
+            boardId: input.boardId,
+            columnId: input.columnId,
+            taskId: input.taskId,
+            reference: input.reference,
+            parentTaskId: input.parentTaskId,
+            name: input.name,
+            title: input.title,
+            description: input.description,
+            technicalNotes: input.technicalNotes,
+            branch: input.branch,
+            blockedByReference: input.blockedByReference,
+            content: input.content,
+            documentId: input.documentId,
+            slug: input.slug,
+            comment: input.comment,
+            expectedVersion: input.expectedVersion,
+            position: input.position,
+          },
+        );
+
+        return result;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error';
         return JSON.stringify({ error: message });

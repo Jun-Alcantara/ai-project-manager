@@ -13,9 +13,12 @@ import {
 import type { Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { SlackService } from './slack.service';
 
 @Controller('api/projects/:projectId/slack')
+@RequireModule('slack')
 export class SlackProjectController {
   constructor(
     private readonly slackService: SlackService,
@@ -50,13 +53,13 @@ export class SlackProjectController {
   }
 
   @Get('workspaces')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async listWorkspaces(@Param('projectId') projectId: string) {
     return this.slackService.getWorkspaces(projectId);
   }
 
   @Delete('workspaces/:id')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async disconnectWorkspace(
     @Param('projectId') projectId: string,

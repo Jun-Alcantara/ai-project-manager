@@ -54,7 +54,7 @@ function getSnapshot(): "light" | "dark" {
 }
 
 function getServerSnapshot(): "light" | "dark" {
-  return "dark";
+  return "light";
 }
 
 export function ThemeToggle() {

@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
+import { RolesModule } from './roles/roles.module';
 import { UsersModule } from './users/users.module';
 import { GitHubModule } from './github/github.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -34,6 +35,9 @@ import { UploadsModule } from './uploads/uploads.module';
         synchronize: configService.get<boolean>('DB_SYNCHRONIZE', true),
       }),
     }),
+    // Before AuthModule and UsersModule — both depend on RolesService, and the
+    // seeding in its onModuleInit has to have run before the first request.
+    RolesModule,
     AuthModule,
     UsersModule,
     GitHubModule,

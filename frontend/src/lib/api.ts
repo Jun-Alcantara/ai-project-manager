@@ -78,11 +78,49 @@ async function request<T>(
   return res.json();
 }
 
+/**
+ * The modules a role can be granted. Kept in step with `backend/src/common/modules.ts`
+ * — the backend is the authority, and `api.roles.modules()` returns the labels.
+ */
+export type ModuleKey =
+  | "general_settings"
+  | "project_context"
+  | "chat"
+  | "users"
+  | "slack"
+  | "kanban"
+  | "opencode"
+  | "claude_code"
+  | "agent_connection";
+
+export interface ModuleDefinition {
+  key: ModuleKey;
+  label: string;
+  description: string;
+}
+
+export interface Role {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  permissions: ModuleKey[];
+  isSystem: boolean;
+  isSuperAdmin: boolean;
+  userCount: number;
+}
+
 export interface User {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
+  roleId: string | null;
+  roleKey: string | null;
+  roleName: string | null;
+  isSuperAdmin: boolean;
+  /** Advisory — the server enforces these regardless of what the client holds. */
+  permissions: ModuleKey[];
 }
 
 export interface AuthResponse {
@@ -286,6 +324,13 @@ export interface KanbanTask {
   boardId: string;
   columnId: string;
   parentTaskId: string | null;
+  /**
+   * Human-readable id, unique within the project (APRAS-001). Null only for
+   * tasks that predate references and have yet to be backfilled.
+   */
+  reference: string | null;
+  /** Git branch the work for this task lives on. */
+  branch: string | null;
   title: string;
   /** Lossy markdown rendering — what the AI and MCP tools read. */
   description: string | null;
@@ -294,9 +339,28 @@ export interface KanbanTask {
    * null when a markdown-only writer last touched the task.
    */
   descriptionJson: unknown[] | null;
+  /**
+   * The implementer-facing half of the ticket — paths, existing pieces, gotchas
+   * — kept out of the description so the requirements stay stakeholder-readable.
+   */
+  technicalNotes: string | null;
+  /** Block document for `technicalNotes`, same precedence as descriptionJson. */
+  technicalNotesJson: unknown[] | null;
   assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
+  /** The task that has to land first. Any task in the project, any board. */
+  blockedByTaskId: string | null;
+  /** Resolved from blockedByTaskId by the server; null when nothing blocks it. */
+  blockedBy: {
+    id: string;
+    boardId: string;
+    columnId: string;
+    /** The blocker's column — what says whether it is done yet. */
+    columnName: string;
+    reference: string | null;
+    title: string;
+  } | null;
   /** Resolved from assigneeUserId by the server; null when unassigned. */
   assignee: {
     id: string;
@@ -311,6 +375,18 @@ export interface KanbanTask {
   subtaskCount?: number;
 }
 
+/** One option in the "Blocked By" picker: every task in the project, flat. */
+export interface ProjectTaskOption {
+  id: string;
+  boardId: string;
+  boardName: string;
+  columnId: string;
+  columnName: string;
+  parentTaskId: string | null;
+  reference: string | null;
+  title: string;
+}
+
 export interface KanbanBoardDetail extends KanbanBoard {
   columns: (KanbanColumn & { tasks: KanbanTask[] })[];
 }
@@ -319,6 +395,8 @@ export interface KanbanComment {
   id: string;
   taskId: string;
   userId: string | null;
+  /** Set when the comment came from an agent: the name of the MCP token used. */
+  agentName: string | null;
   content: string;
   createdAt: string;
   updatedAt: string;
@@ -411,6 +489,10 @@ export interface ProjectMember {
   lastName: string;
   role: ProjectMemberRole;
   joinedAt: string;
+  /** Account-wide role — this is what decides module access. */
+  globalRoleId: string | null;
+  globalRoleKey: string | null;
+  globalRoleName: string | null;
 }
 
 export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
@@ -421,6 +503,9 @@ export interface ProjectInvite {
   /** Full shareable link, built by the backend from FRONTEND_URL. */
   url: string;
   role: ProjectMemberRole;
+  /** Access role a new account gets. Null means the Developer default. */
+  accessRoleId: string | null;
+  accessRoleName: string | null;
   note: string | null;
   email: string | null;
   maxUses: number | null;
@@ -433,6 +518,7 @@ export interface ProjectInvite {
 
 export interface CreateInviteInput {
   role?: ProjectMemberRole;
+  accessRoleId?: string;
   note?: string;
   email?: string;
   maxUses?: number;
@@ -442,6 +528,7 @@ export interface CreateInviteInput {
 export interface PublicInvite {
   token: string;
   role: ProjectMemberRole;
+  accessRoleName: string | null;
   email: string | null;
   project: { id: string; name: string; avatarUrl: string | null };
   invitedBy: { firstName: string; lastName: string } | null;
@@ -494,6 +581,31 @@ export const api = {
       return request<AuthResponse>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify(data),
+      });
+    },
+    /** Re-reads the session, so a role change reaches an already-open tab. */
+    me() {
+      return request<User>("/api/auth/me");
+    },
+  },
+
+  roles: {
+    list() {
+      return request<Role[]>("/api/roles");
+    },
+    modules() {
+      return request<ModuleDefinition[]>("/api/roles/modules");
+    },
+    updatePermissions(roleId: string, permissions: ModuleKey[]) {
+      return request<Role>(`/api/roles/${roleId}/permissions`, {
+        method: "PATCH",
+        body: JSON.stringify({ permissions }),
+      });
+    },
+    assign(userId: string, roleId: string) {
+      return request<void>(`/api/roles/assign/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ roleId }),
       });
     },
   },
@@ -760,6 +872,13 @@ export const api = {
       );
     },
 
+    /** Every task in the project, across every board — the blocker picker. */
+    listProjectTasks(projectId: string) {
+      return request<ProjectTaskOption[]>(
+        `/api/projects/${projectId}/kanban/tasks`,
+      );
+    },
+
     updateKanbanBoard(
       projectId: string,
       boardId: string,
@@ -817,6 +936,12 @@ export const api = {
         title: string;
         description?: string;
         descriptionJson?: unknown[];
+        technicalNotes?: string;
+        technicalNotesJson?: unknown[];
+        /** Plain git branch name; null clears it. */
+        branch?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
         position?: number;
       },
     ) {
@@ -834,10 +959,16 @@ export const api = {
         title?: string;
         description?: string;
         descriptionJson?: unknown[];
+        technicalNotes?: string;
+        technicalNotesJson?: unknown[];
+        /** Plain git branch name; null clears it. */
+        branch?: string | null;
         /** null unassigns. */
         assigneeUserId?: string | null;
         /** YYYY-MM-DD; null clears the deadline. */
         dueDate?: string | null;
+        /** Task that must land first; null clears the dependency. */
+        blockedByTaskId?: string | null;
       },
     ) {
       return request<KanbanTask>(
@@ -880,6 +1011,18 @@ export const api = {
       return request<KanbanComment>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
         { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    /**
+     * Asks the AI to answer the newest comment on the task, which has to
+     * mention `@ai`. Resolves with the comment it posted — the request stays
+     * open for the whole run, which is as long as the AI takes to read code.
+     */
+    requestKanbanAiReply(projectId: string, boardId: string, taskId: string) {
+      return request<KanbanComment>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/ai-reply`,
+        { method: "POST" },
       );
     },
 

@@ -13,6 +13,8 @@ import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../../roles/module-access.guard';
+import { RequireModule } from '../../roles/require-module.decorator';
 import { WorkspaceLink } from '../../entities/workspace-link.entity';
 import { User } from '../../entities/user.entity';
 import { WorkspaceLinksService } from './workspace-links.service';
@@ -29,7 +31,8 @@ interface AuthenticatedRequest extends Request {
  * private data of whoever made it.
  */
 @Controller('api/projects/:projectId/workspace-links')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@RequireModule('agent_connection')
 export class WorkspaceLinksController {
   constructor(
     private readonly workspaceLinks: WorkspaceLinksService,

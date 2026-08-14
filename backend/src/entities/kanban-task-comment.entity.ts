@@ -33,6 +33,14 @@ export class KanbanTaskComment {
   @JoinColumn({ name: 'userId' })
   user: User | null;
 
+  /**
+   * The name of the MCP token the comment was posted through, when it came from
+   * an agent rather than the web app. Denormalized rather than a token FK: the
+   * attribution has to survive the token being revoked and deleted.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  agentName: string | null;
+
   @Column({ type: 'text' })
   content: string;
 

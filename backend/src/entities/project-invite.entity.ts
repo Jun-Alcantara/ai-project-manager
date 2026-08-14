@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { Project } from './project.entity';
 import { User } from './user.entity';
+import { Role } from './role.entity';
 import type { ProjectMemberRole } from './project-member.entity';
 
 /**
@@ -34,9 +35,25 @@ export class ProjectInvite {
   @Column()
   token: string;
 
-  /** Role granted to whoever accepts this invite. */
+  /** Project standing granted to whoever accepts: owner or plain member. */
   @Column({ type: 'varchar', default: 'member' })
   role: ProjectMemberRole;
+
+  /**
+   * Access role granted to a person who registers through this link, deciding
+   * which modules they can open. Null falls back to the Developer default.
+   *
+   * Only applied to brand-new accounts — someone who already has an account
+   * keeps the role they have, because clicking a link should never quietly
+   * change what the rest of their projects look like. Cleared rather than
+   * cascaded if the role is deleted, which puts the invite back on the default.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  accessRoleId: string | null;
+
+  @ManyToOne(() => Role, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'accessRoleId' })
+  accessRole: Role | null;
 
   /** Optional label so the owner remembers who a link was sent to. */
   @Column({ type: 'varchar', nullable: true })

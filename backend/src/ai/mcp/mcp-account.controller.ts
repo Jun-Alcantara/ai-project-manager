@@ -17,6 +17,7 @@ import { normalizeWorkspacePath } from './workspace-links.service';
 interface AuthenticatedRequest extends Request {
   userId?: string;
   tokenKind?: 'user' | 'project';
+  tokenName?: string;
 }
 
 interface Session extends AccountSession {
@@ -63,6 +64,7 @@ export class McpAccountController {
     this.sessions.set(sessionId, {
       res,
       userId: req.userId!,
+      tokenName: req.tokenName ?? null,
       workspacePath: workspace ? normalizeWorkspacePath(workspace) || null : null,
       gitRemote: remote?.trim() || null,
       hostLabel: host?.trim() || null,

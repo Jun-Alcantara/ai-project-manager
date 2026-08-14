@@ -10,7 +10,13 @@ body {
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-:root {
+/*
+ * Field tokens. HeroUI already ships light values on :root and dark values on
+ * `.dark`, so these overrides must stay scoped to dark — putting them on :root
+ * paints inputs, textareas and checkboxes near-black in light mode too.
+ */
+.dark,
+[data-theme="dark"] {
   --field-background: #242427;
   --field-foreground: #f4f4f5;
   --field-placeholder: #8b8b90;
@@ -59,6 +65,60 @@ body {
 .gradient-border-hover:hover::before {
   opacity: 1;
   animation: gradient-border-spin 3s linear infinite;
+}
+
+/*
+ * Blueprint grids. `currentColor` drives the line colour, so a wrapper picks
+ * the weight with a text colour and the pattern follows the theme for free.
+ */
+.bg-grid {
+  background-image:
+    linear-gradient(to right, currentColor 1px, transparent 1px),
+    linear-gradient(to bottom, currentColor 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.bg-grid-sm {
+  background-image:
+    linear-gradient(to right, currentColor 1px, transparent 1px),
+    linear-gradient(to bottom, currentColor 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.bg-dots {
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Fades a pattern out towards the edges so it never collides with text. */
+.mask-fade-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 12%,
+    #000 68%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 12%,
+    #000 68%,
+    transparent
+  );
+}
+
+.mask-fade-radial {
+  -webkit-mask-image: radial-gradient(
+    ellipse 70% 60% at 50% 40%,
+    #000 40%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 70% 60% at 50% 40%,
+    #000 40%,
+    transparent 100%
+  );
 }
 
 .gradient-border-active {

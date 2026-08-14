@@ -14,10 +14,16 @@ import {
   HttpCode,
   HttpStatus,
   UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
+import { RolesService } from '../roles/roles.service';
+import type { ModuleKey } from '../common/modules';
+import { MODULES } from '../common/modules';
 import { AiService } from './ai.service';
 import { AgentsService } from './agents/agents.service';
 import {
@@ -29,15 +35,49 @@ import {
 } from './dto/chat.dto';
 
 @Controller('api/projects/:projectId')
+@RequireModule('chat')
 export class ChatController {
   constructor(
     private readonly aiService: AiService,
     private readonly agentsService: AgentsService,
     private readonly jwtService: JwtService,
+    private readonly rolesService: RolesService,
   ) {}
 
+  /**
+   * SSE endpoints authenticate off a query parameter — EventSource cannot send
+   * an Authorization header — so they miss the guards entirely. They get the
+   * same two checks by hand: the token is real, and the role behind it may open
+   * this module. Each stream names its own module, since Chat, OpenCode and
+   * Claude Code are three separate grants that happen to share a controller.
+   */
+  private async authorizeStream(
+    token: string,
+    module: ModuleKey,
+  ): Promise<void> {
+    if (!token) {
+      throw new UnauthorizedException('Token query parameter is required');
+    }
+
+    let payload: { sub: string };
+    try {
+      payload = this.jwtService.verify<{ sub: string }>(token);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    const role = await this.rolesService.loadUserRole(payload.sub);
+    if (!this.rolesService.permissionsFor(role).includes(module)) {
+      const label =
+        MODULES.find((entry) => entry.key === module)?.label ?? module;
+      throw new ForbiddenException(
+        `Your role does not have access to ${label}.`,
+      );
+    }
+  }
+
   @Post('chat/sessions')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async createSession(
     @Param('projectId') projectId: string,
     @Body() dto: CreateSessionDto,
@@ -46,13 +86,13 @@ export class ChatController {
   }
 
   @Get('chat/agents')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async listAgents(@Param('projectId') projectId: string) {
     return this.aiService.listAgents(projectId);
   }
 
   @Post('chat/agents')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.CREATED)
   async createAgent(
     @Param('projectId') projectId: string,
@@ -70,7 +110,7 @@ export class ChatController {
   }
 
   @Put('chat/agents/:agentId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async updateAgent(
     @Param('projectId') projectId: string,
     @Param('agentId') agentId: string,
@@ -80,7 +120,7 @@ export class ChatController {
   }
 
   @Delete('chat/agents/:agentId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteAgent(
     @Param('projectId') projectId: string,
@@ -90,13 +130,13 @@ export class ChatController {
   }
 
   @Get('chat/sessions')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async listSessions(@Param('projectId') projectId: string) {
     return this.aiService.getSessions(projectId);
   }
 
   @Patch('chat/sessions/:sessionId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async updateSession(
     @Param('projectId') projectId: string,
     @Param('sessionId') sessionId: string,
@@ -106,7 +146,7 @@ export class ChatController {
   }
 
   @Get('chat/sessions/:sessionId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async getSession(
     @Param('projectId') projectId: string,
     @Param('sessionId') sessionId: string,
@@ -125,15 +165,7 @@ export class ChatController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    if (!token) {
-      throw new UnauthorizedException('Token query parameter is required');
-    }
-
-    try {
-      this.jwtService.verify(token);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token');
-    }
+    await this.authorizeStream(token, 'chat');
 
     if (!sessionId || !message) {
       res.status(400).json({ error: 'sessionId and message are required' });
@@ -183,7 +215,7 @@ export class ChatController {
   }
 
   @Post('files')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.OK)
   saveFile(@Param('projectId') projectId: string, @Body() dto: SaveFileDto) {
     return this.aiService.saveFile(projectId, dto.path, dto.content);
@@ -196,15 +228,7 @@ export class ChatController {
     @Query('token') token: string,
     @Res() res: Response,
   ) {
-    if (!token) {
-      throw new UnauthorizedException('Token query parameter is required');
-    }
-
-    try {
-      this.jwtService.verify(token);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token');
-    }
+    await this.authorizeStream(token, 'opencode');
 
     if (!message) {
       res.status(400).json({ error: 'message is required' });
@@ -246,15 +270,7 @@ export class ChatController {
     @Query('token') token: string,
     @Res() res: Response,
   ) {
-    if (!token) {
-      throw new UnauthorizedException('Token query parameter is required');
-    }
-
-    try {
-      this.jwtService.verify(token);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token');
-    }
+    await this.authorizeStream(token, 'claude_code');
 
     if (!message) {
       res.status(400).json({ error: 'message is required' });

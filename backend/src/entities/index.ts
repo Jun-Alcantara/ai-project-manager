@@ -1,4 +1,9 @@
 export { User } from './user.entity';
+export {
+  Role,
+  SUPER_ADMIN_ROLE_KEY,
+  DEVELOPER_ROLE_KEY,
+} from './role.entity';
 export { GitHubAccount } from './github-account.entity';
 export { Repository } from './repository.entity';
 export { Project } from './project.entity';

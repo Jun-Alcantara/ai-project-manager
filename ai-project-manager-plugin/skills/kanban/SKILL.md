@@ -32,17 +32,17 @@ Use the `kanban_manage` MCP tool to manage kanban boards for the linked project 
 
 | Action        | Requires                                        | Description                         |
 | ------------- | ----------------------------------------------- | ----------------------------------- |
-| `create_task`   | `boardId`, `columnId`, `title`, optional `description`, `position`, `parentTaskId` | Create task in a column — pass `parentTaskId` to nest it as a subtask |
-| `update_task`   | `boardId`, `taskId`                                 | Update task title or description  |
-| `move_task`     | `boardId`, `taskId`, `columnId`, `position`           | Move task to different column     |
+| `create_task`   | `boardId`, `columnId`, `title`, optional `description`, `technicalNotes`, `branch`, `position`, `parentTaskId` | Create task in a column — pass `parentTaskId` to nest it as a subtask |
+| `update_task`   | task identity                                     | Update task title, description, technical notes, or branch |
+| `move_task`     | task identity, `columnId`, optional `position`      | Move task to different column — bottom of it if `position` is omitted |
 | `delete_task`   | `boardId`, `taskId`                                 | Delete a task                     |
-| `get_task`      | `boardId`, `taskId`                                 | Get task with its comments        |
+| `get_task`      | task identity                                     | Get task with its comments, subtasks, and the board and columns it lives on |
 
 ### Comments
 
 | Action           | Requires                                | Description          |
 | ---------------- | --------------------------------------- | -------------------- |
-| `create_comment`   | `boardId`, `taskId`, `content`              | Add comment to task  |
+| `create_comment`   | task identity, `content`                  | Add comment to task  |
 
 There is no separate action for reading or deleting comments — use `get_task`,
 which returns the task with all of its comments.
@@ -72,9 +72,46 @@ replaces the whole document** — call `get_document` first, merge into what is
 there, and send the complete merged text back with the `expectedVersion` you
 read. Previous versions are kept, but recovering one is a manual step.
 
+## Identifying a task
+
+Where the table above says *task identity*, the task can be named either way:
+
+| Pass                  | When                                                        |
+| --------------------- | ----------------------------------------------------------- |
+| `reference`           | The user quoted an id like `APRAS-001`. Resolved across every board in the project, so no `boardId` is needed. |
+| `taskId` + `boardId`  | You are working from uuids returned by `get_board`.          |
+
+Every task has a `reference`, assigned at creation from the project's initials
+and a running number — "Academe Portal - RFID Attendance System" gives
+`APRAS-001`, `APRAS-002`, and so on. It never changes and is never reused, so
+it is safe to put in a branch name or a commit message. Show it whenever you
+list tasks for a human; they cannot quote a uuid back at you.
+
+## The branch field
+
+`branch` holds the git branch the work for a task lives on — a plain branch
+name like `feature/apras-001-rfid-tap`, not a URL and not a remote. Set it when
+the branch is cut, and pass an empty string to clear it. The
+`/thedevelofurr:implement` command writes it automatically.
+
+## The two halves of a task
+
+A task carries two separate bodies, shown as tabs on its card:
+
+| Field            | Written for                     | Contains                                                          |
+| ---------------- | ------------------------------- | ----------------------------------------------------------------- |
+| `description`    | whoever decides it gets built   | What must be true and why. No code, no class or table names, no framework vocabulary, no file paths. |
+| `technicalNotes` | whoever builds it               | The files and modules involved, what already exists to reuse, constraints and gotchas. |
+
+Every path in `technicalNotes` is **relative to the project root** —
+`src/kanban/kanban.service.ts`, never `/home/someone/projects/…`. Whoever reads
+the ticket has the repo checked out somewhere else, and an absolute path leaks
+one machine's layout. The same goes for localhost URLs and personal directory
+names.
+
 ## Writing descriptions and comments
 
-Task descriptions and comments are displayed in a **BlockNote** rich-text
+Task bodies and comments are displayed in a **BlockNote** rich-text
 editor. Send them as GitHub-Flavored Markdown — BlockNote parses that markdown
 into blocks, so anything outside the supported syntax (raw HTML, footnotes,
 nested tables, LaTeX) is dropped or flattened into plain text.
@@ -129,7 +166,7 @@ Call `kanban_manage` with `action: "create_board"`, `name`, and optional `descri
 
 ### Creating a task
 
-Call `kanban_manage` with `action: "create_task"`, `boardId`, `columnId`, and `title`. The `description` is optional — see [Writing descriptions and comments](#writing-descriptions-and-comments) for the format.
+Call `kanban_manage` with `action: "create_task"`, `boardId`, `columnId`, and `title`. The `description` and `technicalNotes` are optional — see [The two halves of a task](#the-two-halves-of-a-task) for which goes where, and [Writing descriptions and comments](#writing-descriptions-and-comments) for the format. Send both in the one call rather than patching notes on afterwards.
 
 ### Moving a task
 
@@ -143,23 +180,29 @@ When showing a board, format it as a structured table:
 # Board: Sprint 1
 
 ## To Do
-- [ ] Task title 1
-- [ ] Task title 2
+- [ ] APRAS-001  Task title 1
+- [ ] APRAS-004  Task title 2
 
 ## In Progress
-- [ ] Task title 3
+- [ ] APRAS-002  Task title 3
 
 ## Done
-- [x] Task title 4
+- [x] APRAS-003  Task title 4
 ```
 
-Include task IDs when referencing specific tasks for future operations.
+Lead with the reference — it is the id a person can quote back at you, and the
+one that ends up in branch names and commit messages.
 
 ## Tips
 
 - Always run `diagnostics` first if the project link might not be set up
+- Show the `reference` whenever you list tasks, and accept one wherever the user
+  gives you one — `get_task`, `update_task`, `move_task` and `create_comment`
+  all take it in place of `taskId`
 - Board and column names are user-defined, don't assume naming conventions
-- Task descriptions and comments render in a BlockNote editor — write them as
+- Task bodies and comments render in a BlockNote editor — write them as
   GitHub-Flavored Markdown, see [Writing descriptions and comments](#writing-descriptions-and-comments)
+- Keep the technical detail out of `description` and in `technicalNotes`, with
+  every path relative to the project root
 - When creating a task at a specific position, examine the current board first to pick the right index
 - Deleting a board deletes all columns and tasks — warn the user before deleting

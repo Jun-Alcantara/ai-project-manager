@@ -8,12 +8,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../roles/module-access.guard';
+import { RequireModule } from '../roles/require-module.decorator';
 import { FeatureDocumentationService } from './feature-documentation.service';
 import * as path from 'path';
 import * as fs from 'fs';
 
 @Controller('api/projects/:projectId/features/document')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, ModuleAccessGuard)
+@RequireModule('project_context')
 export class FeatureDocumentationController {
   constructor(private readonly docService: FeatureDocumentationService) {}
 

@@ -4,6 +4,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   MinLength,
@@ -14,6 +15,11 @@ export class CreateInviteDto {
   @IsOptional()
   @IsIn(['member', 'owner'])
   role?: ProjectMemberRole;
+
+  /** Access role for people who register through the link. Omit for Developer. */
+  @IsOptional()
+  @IsUUID()
+  accessRoleId?: string;
 
   /** Free-text reminder of who the link was sent to. */
   @IsOptional()

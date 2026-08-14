@@ -62,6 +62,9 @@ export class McpAuthGuard implements CanActivate {
     request.userId = resolved.userId;
     request.tokenKind = resolved.kind;
     request.tokenId = resolved.tokenId;
+    // Carried through to anything the caller writes, so a comment posted by an
+    // agent can say which agent it was.
+    request.tokenName = resolved.tokenName;
     // Only set for legacy project-scoped tokens; the account-scoped endpoint
     // uses it as a ceiling on what the session may reach.
     request.tokenProjectId =

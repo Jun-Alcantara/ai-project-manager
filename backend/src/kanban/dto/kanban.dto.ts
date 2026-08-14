@@ -79,6 +79,21 @@ export class CreateTaskDto {
   @IsArray()
   descriptionJson?: unknown[];
 
+  @IsOptional()
+  @IsString()
+  technicalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  technicalNotesJson?: unknown[];
+
+  // Null clears the branch.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(200)
+  branch?: string | null;
+
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -92,6 +107,12 @@ export class CreateTaskDto {
     message: 'dueDate must be a calendar date in YYYY-MM-DD format',
   })
   dueDate?: string | null;
+
+  // Any task in the same project, on any board. Null clears the dependency.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  blockedByTaskId?: string | null;
 
   @IsOptional()
   @IsNumber()
@@ -113,6 +134,21 @@ export class UpdateTaskDto {
   @IsArray()
   descriptionJson?: unknown[];
 
+  @IsOptional()
+  @IsString()
+  technicalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  technicalNotesJson?: unknown[];
+
+  // Null clears the branch.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(200)
+  branch?: string | null;
+
   // Null is meaningful — it unassigns — so it has to pass validation.
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -126,6 +162,12 @@ export class UpdateTaskDto {
     message: 'dueDate must be a calendar date in YYYY-MM-DD format',
   })
   dueDate?: string | null;
+
+  // Any task in the same project, on any board. Null clears the dependency.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  blockedByTaskId?: string | null;
 }
 
 export class MoveTaskDto {

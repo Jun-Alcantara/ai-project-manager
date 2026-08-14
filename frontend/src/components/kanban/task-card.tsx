@@ -7,12 +7,15 @@ import {
 
 export function KanbanTaskCard({
   title,
+  reference = null,
   hasDescription = false,
   subtaskCount = 0,
   isDragging = false,
   onClick,
 }: {
   title: string;
+  /** Human-readable task id (APRAS-001); null on tasks predating references. */
+  reference?: string | null;
   hasDescription?: boolean;
   subtaskCount?: number;
   isDragging?: boolean;
@@ -30,8 +33,13 @@ export function KanbanTaskCard({
       <p className="text-sm font-medium leading-snug text-foreground">
         {title}
       </p>
-      {(hasDescription || subtaskCount > 0) && (
+      {(reference || hasDescription || subtaskCount > 0) && (
         <div className="mt-2 flex items-center gap-2 text-muted">
+          {reference && (
+            <span className="font-mono text-[10px] tracking-tight">
+              {reference}
+            </span>
+          )}
           {hasDescription && (
             <Bars3BottomLeftIcon aria-hidden="true" className="size-3.5" />
           )}

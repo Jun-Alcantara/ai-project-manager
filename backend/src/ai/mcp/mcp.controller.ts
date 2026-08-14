@@ -17,6 +17,8 @@ import { randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { ModuleAccessGuard } from '../../roles/module-access.guard';
+import { RequireModule } from '../../roles/require-module.decorator';
 import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { McpService } from './mcp.service';
@@ -28,17 +30,21 @@ interface AuthenticatedRequest extends Request {
   project?: { id: string; name: string; description: string | null };
   userId?: string;
   tokenKind?: 'user' | 'project';
+  tokenName?: string;
 }
 
 interface McpSession {
   res: Response;
   project: { id: string; name: string; description: string | null };
   userId: string;
+  /** Name of the token the session authenticated with — the agent's name. */
+  tokenName: string | null;
 }
 
 const sessions = new Map<string, McpSession>();
 
 @Controller('api/projects/:projectId/mcp')
+@RequireModule('agent_connection')
 export class McpController {
   constructor(
     @InjectRepository(ProjectApiToken)
@@ -47,7 +53,7 @@ export class McpController {
   ) {}
 
   @Get('tokens')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   async listTokens(
     @Param('projectId') projectId: string,
     @Req() req: AuthenticatedRequest,
@@ -66,7 +72,7 @@ export class McpController {
   }
 
   @Post('tokens')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.CREATED)
   async createToken(
     @Param('projectId') projectId: string,
@@ -94,7 +100,7 @@ export class McpController {
   }
 
   @Delete('tokens/:tokenId')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async revokeToken(
     @Param('projectId') projectId: string,
@@ -126,6 +132,7 @@ export class McpController {
       res,
       project: req.project as McpSession['project'],
       userId: req.userId!,
+      tokenName: req.tokenName ?? null,
     });
 
     const keepalive = setInterval(() => {
@@ -167,6 +174,7 @@ export class McpController {
       { jsonrpc: '2.0', id: body.id, method: body.method, params: body.params },
       session.project,
       session.userId,
+      session.tokenName,
     );
 
     session.res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);

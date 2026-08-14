@@ -7,7 +7,7 @@ import { useCreateBlockNote } from "@blocknote/react";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 
-interface BlockNoteDescriptionProps {
+interface BlockNoteEditorProps {
   /** Markdown fallback, used only when there is no stored block document. */
   initialMarkdown: string | null;
   /** The stored block document. Preferred over the markdown when present. */
@@ -17,6 +17,12 @@ interface BlockNoteDescriptionProps {
    * lossless one to persist, the markdown is what the AI and MCP tools read.
    */
   onChange: (markdown: string, json: unknown[]) => void;
+  /**
+   * False renders the same document as a read-only preview: BlockNote drops its
+   * toolbars, side menu and slash menu on its own, so the content is all that
+   * is left. Defaults to an editable surface.
+   */
+  editable?: boolean;
 }
 
 function themeSubscribe(callback: () => void) {
@@ -36,11 +42,13 @@ function themeGetServerSnapshot(): "light" | "dark" {
   return "dark";
 }
 
-export function BlockNoteDescription({
+/** The rich-text surface behind both of a task's bodies: description and notes. */
+export function BlockNoteEditor({
   initialMarkdown,
   initialJson,
   onChange,
-}: BlockNoteDescriptionProps) {
+  editable = true,
+}: BlockNoteEditorProps) {
   const theme = useSyncExternalStore(
     themeSubscribe,
     themeGetSnapshot,
@@ -91,16 +99,23 @@ export function BlockNoteDescription({
     // (file panel, toolbars) render inside this div rather than in a portal,
     // so focusing on bubbled clicks would dismiss them mid-interaction.
     <div
-      className="w-full shrink-0 cursor-text min-h-[12rem]"
+      className={`w-full shrink-0 ${editable ? "cursor-text min-h-[12rem]" : ""}`}
       onClick={(event) => {
+        if (!editable) return;
         if (event.target === event.currentTarget) editor?.focus();
       }}
     >
       <BlockNoteView
         editor={editor}
+        editable={editable}
         theme={theme}
         onChange={handleChange}
-        className="[&_.bn-editor]:!bg-transparent"
+        // BlockNote reserves ~54px of inline padding for the drag handles it
+        // shows on hover. Nothing hovers a preview, so the gutter is dropped
+        // and the text lines up with everything else in the pane.
+        className={`[&_.bn-editor]:!bg-transparent ${
+          editable ? "" : "[&_.bn-editor]:!px-0"
+        }`}
         formattingToolbar
         linkToolbar
         slashMenu

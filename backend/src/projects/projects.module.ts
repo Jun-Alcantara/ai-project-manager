@@ -6,6 +6,7 @@ import { Project } from '../entities/project.entity';
 import { ProjectRepository } from '../entities/project-repository.entity';
 import { ProjectMember } from '../entities/project-member.entity';
 import { ProjectInvite } from '../entities/project-invite.entity';
+import { Role } from '../entities/role.entity';
 import { Repository as RepoEntity } from '../entities/repository.entity';
 import { ProjectsService } from './projects.service';
 import { ProjectsController } from './projects.controller';
@@ -26,6 +27,7 @@ import { GitHubModule } from '../github/github.module';
       ProjectMember,
       ProjectInvite,
       RepoEntity,
+      Role,
     ]),
     AuthModule,
     UsersModule,
