@@ -3,12 +3,15 @@
 > See also: [DESIGN.md](./DESIGN.md) — component design workflow. Always check `/component-showcase` before building new UI.
 
 ## Repo layout
-Multi-app repo, no root manifest/workspace tooling. Each app is standalone — run commands **inside** the app dir, not root. Not a git repo yet.
+Multi-app repo, no root manifest/workspace tooling. Each app is standalone — run commands **inside** the app dir, not root.
 
 ```
-aiproject-manager/
-├─ frontend/   Next.js web app (port 3000)
-├─ backend/    NestJS API (port 3001)
+ai-project-manager/
+├─ frontend/                    Next.js web app (port 3000)
+├─ backend/                     NestJS API (port 3001)
+├─ ai-project-manager-plugin/   Claude Code plugin — git subtree, see below
+├─ docs/                        Longer-form docs (plugin.md, kanban.md, user-management.md)
+├─ .claude-plugin/              Root marketplace for local plugin dev installs
 ├─ AGENTS.md
 └─ DESIGN.md
 ```
@@ -45,6 +48,36 @@ ai/                AI engine, agents, tools, chat, feature documentation
 entities/          TypeORM entities: user, github-account, repository, project, agent, chat-session,
                    chat-message, tool-call (+ index.ts barrel)
 ```
+
+## Claude Code plugin — `ai-project-manager-plugin/` is a git subtree
+
+That directory is the **same files** as the public repo
+[`Jun-Alcantara/cloud-context`](https://github.com/Jun-Alcantara/cloud-context), whose root *is* the
+plugin. They are joined by `git subtree`, not copied. Edit it here; never edit it downstream.
+
+```
+git remote add cloud-context git@github.com:Jun-Alcantara/cloud-context.git   # once per clone
+git subtree push --prefix=ai-project-manager-plugin cloud-context main         # to ship
+```
+
+To ship an edit: bump `version` in `ai-project-manager-plugin/.claude-plugin/plugin.json` **and the
+two hard-coded literals in `mcp-server.js`**, commit to `main`, `subtree push`, then
+`/plugin marketplace update junalcantara` and restart Claude Code. The version bump is what the
+update checks — an edit without one appears to do nothing.
+
+**Gotchas when verifying the link:**
+- There are **no `git-subtree-dir` markers** in either history — `subtree push`/`split` only writes
+  them with `--rejoin`. `git log --grep=git-subtree-dir` returns nothing; that is expected and does
+  **not** mean the subtree is missing. The linkage is the `cloud-context` remote plus this doc.
+- `cloud-context/main` shares **no common ancestor** with `main` — `subtree split` mints new SHAs.
+  Commit *messages* match; hashes never will. `git merge-base` reporting nothing is normal.
+- Confirm sync by comparing trees, not history:
+  `git diff main:ai-project-manager-plugin cloud-context/main^{tree}` — empty means in sync.
+- **Push only from an up-to-date `main`.** A stale branch will try to publish an older plugin tree;
+  it gets rejected as non-fast-forward rather than destroying anything, but check
+  `git status -sb` first.
+
+Full details — architecture, token resolution, local dev install — in [docs/plugin.md](./docs/plugin.md).
 
 ## How frontend & backend connect
 - Frontend talks to backend **only** through `frontend/src/lib/api.ts`. Base URL from `NEXT_PUBLIC_API_URL` (`frontend/.env.local`, default `http://localhost:3001`). Add new endpoints there, not ad-hoc `fetch`.
