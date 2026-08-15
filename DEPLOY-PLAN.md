@@ -286,35 +286,63 @@ It will prompt for every `sync: false` var. Have these ready:
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (bucket and region are pinned
   in the blueprint)
 - GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
-- `FRONTEND_URL` and `NEXT_PUBLIC_API_URL` — see 6.4, these are chicken-and-egg
+- `FRONTEND_URL`, `PUBLIC_API_URL`, `GITHUB_CALLBACK_URL` — these need URLs
+  that do not exist yet. Put the expected values in (see 6.4) and correct them
+  after the first deploy if Render assigns different hostnames.
 
-### 6.3 Enable pgvector
+### 6.3 pgvector — automatic, but check the logs
 
-Once Postgres is up, connect with the external connection string from its
-dashboard page and run:
+No manual step. `1755000000000-EnablePgvector` runs `CREATE EXTENSION IF NOT
+EXISTS vector` as the first migration on the backend's first boot, before the
+schema migration that needs the `vector` type.
 
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-Do this before the backend's first successful boot, or semantic search
-degrades silently (the service logs a warning and carries on).
+The app's user owns its Render database, so this should succeed. If the first
+deploy's logs show `permission denied to create extension "vector"`, boot fails
+outright — connect with the external connection string from the database's
+dashboard page, run the statement by hand, and redeploy.
 
 ### 6.4 Resolve the URL cycle
 
-Neither service knows the other's URL until both exist. First deploy will be
-partly broken; that's expected.
+Neither service knows the other's URL until both exist, so the first deploy is
+partly broken by design.
 
-1. Let both services deploy once and note their assigned URLs
-   (`https://apm-backend.onrender.com`, `https://apm-frontend.onrender.com`).
-2. Set backend `FRONTEND_URL` to the frontend URL **with scheme** — it's the
-   CORS origin (`backend/src/main.ts:14`).
-3. Set frontend `NEXT_PUBLIC_API_URL` to the backend URL with scheme. This one
-   is baked into the client bundle at build time
-   (`frontend/Dockerfile`), so it needs a **rebuild**, not a restart. If it's
-   ever unset the app silently falls back to `http://localhost:3001`
-   (`frontend/src/lib/api.ts:1`).
-4. Redeploy both.
+Render derives the hostname from the service name, so unless the names are
+already taken globally these will be:
+
+- backend: `https://apm-backend.onrender.com`
+- frontend: `https://apm-frontend.onrender.com`
+
+Confirm both on the service pages before relying on them — a name collision
+gets a random suffix appended.
+
+Then set, on the **backend**:
+
+| Variable | Value |
+|---|---|
+| `FRONTEND_URL` | `https://apm-frontend.onrender.com` |
+| `PUBLIC_API_URL` | `https://apm-backend.onrender.com` |
+| `GITHUB_CALLBACK_URL` | `https://apm-backend.onrender.com/api/auth/github/callback` |
+
+And on the **frontend**:
+
+| Variable | Value |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | `https://apm-backend.onrender.com` |
+
+All four need the scheme. Render's `fromService property: host` returns a bare
+hostname, which is why none of them are wired automatically.
+
+Two that behave differently from the rest:
+
+- `NEXT_PUBLIC_API_URL` is inlined into the client bundle at build time, so
+  changing it needs a **rebuild**, not a restart. Unset, the app silently falls
+  back to `http://localhost:3001` (`frontend/src/lib/api.ts:1`) instead of
+  failing loudly.
+- `PUBLIC_API_URL` is baked into attachment URLs, which are stored inside task
+  descriptions. Get it right the first time — changing it later orphans every
+  attachment uploaded before the change.
+
+Then redeploy both. The frontend must be a full redeploy, not a restart.
 
 ### 6.5 Update OAuth callbacks
 
@@ -351,5 +379,5 @@ partly broken; that's expected.
   yet.
 - A browser disconnect mid-agent-run kills the run. That's the thing a worker
   would fix.
-- Costs roughly $57/mo of Render, plus Anthropic API usage, which will dominate.
-  Set a spend limit on the API key.
+- Costs roughly $16/mo of Render on the starter/basic-256mb plans, plus
+  DeepSeek API usage, which will dominate. Set a spend limit on the key.
