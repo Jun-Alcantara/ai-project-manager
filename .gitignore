@@ -19,3 +19,6 @@ dist/
 .claude/worktrees/
 coverage/
 *.log
+
+# The Linode export: password hashes, encrypted git tokens, real user emails.
+backend/scripts/linode-migration/stage-data.sql
