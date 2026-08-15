@@ -42,6 +42,7 @@ import {
   PencilIcon,
   PencilSquareIcon,
   PlusIcon,
+  ShareIcon,
   SparklesIcon,
   TrashIcon,
   ViewColumnsIcon,
@@ -161,6 +162,11 @@ export default function KanbanBoardPage() {
   const [isEmbedding, setIsEmbedding] = useState(false);
   const [embedError, setEmbedError] = useState<string | null>(null);
   const embedding = taskDetail?.embedding ?? null;
+
+  // Share: the deep link is just the current URL, which already carries
+  // ?taskId. Flips to a confirmation for a beat, the same as the other
+  // copy-link controls in the app.
+  const [isLinkCopied, setIsLinkCopied] = useState(false);
 
   // Assignable people. Loaded once for the board rather than per task modal.
   const [members, setMembers] = useState<ProjectMember[]>([]);
@@ -377,6 +383,7 @@ export default function KanbanBoardPage() {
       setIsTaskLoading(true);
       setFormError(null);
       setEmbedError(null);
+      setIsLinkCopied(false);
       try {
         const detail = await api.projects.getKanbanTask(
           projectId,
@@ -415,6 +422,24 @@ export default function KanbanBoardPage() {
     void flushBodies();
     setTaskIdInUrl(null, "replace");
   }, [flushBodies, setTaskIdInUrl]);
+
+  // Built from the open task rather than read off window.location: the URL is
+  // a render behind while the router settles, and sharing the previous task's
+  // link is worse than sharing none.
+  const handleShareTask = useCallback(async () => {
+    if (!openTaskId) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("taskId", openTaskId);
+    const url = `${window.location.origin}${pathname}?${params.toString()}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setIsLinkCopied(true);
+      setTimeout(() => setIsLinkCopied(false), 2000);
+    } catch {
+      // Clipboard can be blocked (e.g. a non-secure origin). The same link is
+      // in the address bar, so there is nothing to recover here.
+    }
+  }, [openTaskId, pathname, searchParams]);
 
   // The URL is the single source of truth for which task is open, so Back and
   // Forward move between tasks instead of only in and out of the board.
@@ -1288,6 +1313,22 @@ export default function KanbanBoardPage() {
                         {embeddingChip.label}
                       </Chip>
                     )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1.5 text-xs text-muted"
+                      aria-label={
+                        isLinkCopied ? "Link copied" : "Copy link to this task"
+                      }
+                      onPress={handleShareTask}
+                    >
+                      {isLinkCopied ? (
+                        <CheckIcon aria-hidden="true" className="size-3.5" />
+                      ) : (
+                        <ShareIcon aria-hidden="true" className="size-3.5" />
+                      )}
+                      {isLinkCopied ? "Copied" : "Share"}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
