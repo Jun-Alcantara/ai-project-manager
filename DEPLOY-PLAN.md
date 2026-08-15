@@ -1,4 +1,6 @@
-# Deploy plan — Render
+# Deploy plan — Render ✅ COMPLETE
+
+Live at **https://aijoe.onrender.com**, API at **https://aijoe-api.onrender.com**.
 
 Target: backend (Nest) + frontend (Next) + Postgres on Render, uploads on S3,
 AI agents running in-process via the Anthropic SDK.
@@ -361,6 +363,28 @@ Super Admin is unassigned until that user registers.`, which is expected.
   them and only the Slack pages fail if used. To enable later: uncomment,
   set them in the dashboard, and point `SLACK_REDIRECT_URI` at
   `https://aijoe-api.onrender.com/api/slack/oauth/callback`.
+
+---
+
+## Phase 8 — Migrate the Linode data ✅ DONE
+
+Users, roles, projects, kanban, repositories and the git account moved off the
+old Linode host. Scripts and the full account are in
+`backend/scripts/linode-migration/`.
+
+Left behind on purpose: chat sessions and messages, tool calls, the Slack
+workspace, device authorizations.
+
+Consequences worth remembering:
+
+- **Logins use the Linode passwords.** The migration keeps the source's user
+  rows, ids included; keeping the freshly-registered Render row instead would
+  have orphaned everything pointing at the old user id.
+- **`ENCRYPTION_KEY` on Render must stay the Linode value** for as long as the
+  migrated git tokens matter. Rotating it silently breaks every stored
+  credential — decryption throws on the auth tag.
+- Attachment URLs inside migrated tickets were checked: the three `/uploads/`
+  references are prose in descriptions, not live attachments. Nothing orphaned.
 
 ---
 
