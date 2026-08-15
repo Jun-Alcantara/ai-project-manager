@@ -114,8 +114,9 @@ services:
       # first deploy: https://apm-backend.onrender.com
       - key: PUBLIC_API_URL
         sync: false
+      # The account granted super-admin on first boot.
       - key: SUPER_ADMIN_EMAIL
-        sync: false
+        value: junalcantara.dev@gmail.com
       # The agents use the Anthropic SDK against an Anthropic-compatible
       # endpoint. This deployment points it at DeepSeek, so the key below must
       # be a DeepSeek key.
@@ -149,14 +150,22 @@ services:
         sync: false
       - key: GITHUB_CALLBACK_URL
         sync: false
-      - key: SLACK_CLIENT_ID
-        sync: false
-      - key: SLACK_CLIENT_SECRET
-        sync: false
-      - key: SLACK_SIGNING_SECRET
-        sync: false
-      - key: SLACK_REDIRECT_URI
-        sync: false
+      # Slack is deliberately not wired for the first deploy. Nothing reads
+      # these at boot — SlackService and the signing guard both look them up
+      # per request — so the app starts and runs fine without them, and the
+      # Slack pages simply fail when used.
+      #
+      # To turn it on later, uncomment these, set them in the dashboard, and
+      # point SLACK_REDIRECT_URI at
+      # https://apm-backend.onrender.com/api/slack/oauth/callback
+      # - key: SLACK_CLIENT_ID
+      #   sync: false
+      # - key: SLACK_CLIENT_SECRET
+      #   sync: false
+      # - key: SLACK_SIGNING_SECRET
+      #   sync: false
+      # - key: SLACK_REDIRECT_URI
+      #   sync: false
 
   # --------------------------------------------------------------- frontend
   - type: web

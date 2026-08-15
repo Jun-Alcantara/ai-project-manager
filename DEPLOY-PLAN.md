@@ -279,12 +279,10 @@ It will prompt for every `sync: false` var. Have these ready:
   pinned in the blueprint, so they are not prompted for)
 - `ENCRYPTION_KEY` — **exactly 32 characters**; `generateValue` produces a
   longer string, so set this by hand
-- `SUPER_ADMIN_EMAIL`
 - `GEMINI_API_KEY`
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (bucket and region are pinned
   in the blueprint)
 - GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
-- Slack (optional at first): `SLACK_*`
 - `FRONTEND_URL` and `NEXT_PUBLIC_API_URL` — see 6.4, these are chicken-and-egg
 
 ### 6.3 Enable pgvector
@@ -319,8 +317,11 @@ partly broken; that's expected.
 
 - GitHub OAuth app → callback `https://apm-backend.onrender.com/api/auth/github/callback`,
   and set `GITHUB_CALLBACK_URL` to match.
-- Slack app → redirect `https://apm-backend.onrender.com/api/slack/oauth/callback`,
-  matching `SLACK_REDIRECT_URI`.
+- Slack is switched off for this deploy — the `SLACK_*` vars are commented out
+  in `render.yaml`. Nothing reads them at boot, so the app runs fine without
+  them and only the Slack pages fail if used. To enable later: uncomment,
+  set them in the dashboard, and point `SLACK_REDIRECT_URI` at
+  `https://apm-backend.onrender.com/api/slack/oauth/callback`.
 
 ---
 
