@@ -279,7 +279,10 @@ It will prompt for every `sync: false` var. Have these ready:
   pinned in the blueprint, so they are not prompted for)
 - `ENCRYPTION_KEY` — **exactly 32 characters**; `generateValue` produces a
   longer string, so set this by hand
-- `GEMINI_API_KEY`
+- `EMBEDDING_API_KEY` — a Gemini key (`AIza…`). This drives kanban semantic
+  search only; the chat agents use the DeepSeek key above. An OpenAI `sk-…`
+  key works too, but then `EMBEDDING_MODEL` must change to
+  `text-embedding-3-small`
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (bucket and region are pinned
   in the blueprint)
 - GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`

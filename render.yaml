@@ -126,10 +126,21 @@ services:
         value: deepseek-v4-pro
       - key: ANTHROPIC_API_KEY
         sync: false
-      - key: GEMINI_API_KEY
+      # Embeddings only — this powers kanban semantic search, nothing else.
+      # The chat agents use ANTHROPIC_API_KEY above. EmbeddingProvider infers
+      # the vendor from the key's shape: an `sk-...` key is treated as OpenAI,
+      # anything else as Gemini.
+      #
+      # A Gemini key (AIza...) works with EMBEDDING_MODEL as pinned below. To
+      # use OpenAI instead, paste an sk-... key here AND change EMBEDDING_MODEL
+      # to text-embedding-3-small — the two vendors' vectors are not
+      # comparable, so switching later means re-embedding every ticket.
+      - key: EMBEDDING_API_KEY
         sync: false
       - key: EMBEDDING_MODEL
         value: gemini-embedding-001
+      # Capped at 1536 rather than Gemini's native 3072: pgvector's HNSW index
+      # only covers the `vector` type up to 2000 dimensions.
       - key: EMBEDDING_DIMENSIONS
         value: "1536"
       # Attachment storage. The bucket stays private — the API hands out a
