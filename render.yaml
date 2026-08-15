@@ -13,9 +13,12 @@ databases:
     databaseName: ai_project_manager
     user: apm
     region: oregon
-    # 256mb is too small once pgvector is doing HNSW lookups alongside the
-    # ordinary workload. Storage is billed separately from the instance size.
-    plan: basic-1gb
+    # Starting small deliberately, to prove the deploy out. Expect this to be
+    # tight once pgvector is doing HNSW lookups alongside the ordinary
+    # workload — upgrade to basic-1gb when search or writes start crawling.
+    # Postgres plans can be raised but never lowered, so small is the safe
+    # direction to start from. Storage is billed separately from instance size.
+    plan: basic-256mb
 
 services:
   # ---------------------------------------------------------------- backend
@@ -23,9 +26,12 @@ services:
     name: apm-backend
     runtime: docker
     region: oregon
-    # Not starter. A `git clone` and an agent tool-loop in the same 512MB
-    # instance will OOM; standard is 2GB.
-    plan: standard
+    # Starting on starter (512MB) to prove the deploy out. This is the first
+    # thing to raise if something misbehaves: a `git clone` and an agent
+    # tool-loop in the same 512MB instance is where an OOM will come from.
+    # Symptom to watch for is the instance restarting mid-clone or mid-chat
+    # rather than a clean error. `plan: standard` is 2GB.
+    plan: starter
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     healthCheckPath: /

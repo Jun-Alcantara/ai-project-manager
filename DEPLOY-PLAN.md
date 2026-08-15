@@ -133,8 +133,8 @@ inside Render's ~100s idle cut-off. No change needed.
 
 | Field | Was | Now |
 |---|---|---|
-| backend `plan` | `starter` | `standard` (2 GB) |
-| database `plan` | `basic-256mb` | `basic-1gb` |
+| backend `plan` | `starter` | `starter` — kept small on purpose, see below |
+| database `plan` | `basic-256mb` | `basic-256mb` — same |
 | disk `sizeGB` | 5 | 10 |
 | `DB_SYNCHRONIZE` | `"true"` | `"false"` |
 | `UPLOADS_DIR` | `/data/uploads` | removed — S3 now |
@@ -147,6 +147,21 @@ Added: `region: oregon` on all three resources, `DB_MIGRATIONS_RUN`, `DB_SSL`,
 `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 35 backend env vars, 17 of them prompted on first deploy. YAML parses.
+
+**Starting small on purpose.** Backend on `starter` (512 MB) and Postgres on
+`basic-256mb`, to prove the deploy out before paying for it. Roughly $16/mo of
+Render instead of $57.
+
+Both are raise-only in practice — Render Postgres plans can be upgraded but not
+downgraded — so this is the safe direction to start from. What to watch:
+
+- **Backend OOM.** A `git clone` plus an agent tool-loop in 512 MB is the
+  likely failure. The symptom is the instance restarting mid-clone or mid-chat
+  rather than returning a clean error. Fix is `plan: standard`.
+- **Postgres.** 256 MB gets tight once pgvector runs HNSW lookups alongside
+  ordinary queries. Symptom is search and writes crawling. Fix is `basic-1gb`.
+
+The disk stays at 10 GB — disks can grow but never shrink, and it's ~$2.50/mo.
 
 **Region.** All three resources must sit in the same region — the backend
 reaches Postgres over Render's private network and that does not span regions.
