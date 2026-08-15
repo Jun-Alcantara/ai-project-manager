@@ -180,15 +180,22 @@ orphans every attachment uploaded before the change.
 
 ---
 
-## Phase 4 — Get it onto GitHub
+## Phase 4 — Get it onto GitHub ✅ DONE
 
 1. ✅ Phase 1 committed as `37176fce`.
 2. ✅ Phases 2 and 3 committed as `8eb518e6` — deliberately mixed with the
    uncommitted multi-provider git-accounts work, which shared five files.
-3. Merge `feat/role-based-module-permissions` into `main`. Render's blueprint
-   tracks a branch — `main` is the sane choice.
-4. Push. Confirm `origin` is `git@github.com:Jun-Alcantara/ai-project-manager.git`
-   and not the `cloud-context` remote.
+3. ✅ Merged. `origin/main` already carried a `chore(deploy): containerize...`
+   commit made in a separate worktree, which had committed the Dockerfiles and
+   render.yaml that this branch also added. That produced add/add conflicts on
+   `backend/Dockerfile` and `render.yaml`; both resolved in favour of this
+   branch, whose versions are a superset. The only env vars dropped relative to
+   main were `DEEPSEEK_API_KEY` (renamed to `ANTHROPIC_API_KEY`) and
+   `UPLOADS_DIR` (S3 now) — both deliberate.
+4. ✅ Pushed to `git@github.com:Jun-Alcantara/ai-project-manager.git`.
+   `main` is at `00da82c9`. Both apps build at that commit.
+
+**Render should track `main`.**
 
 ---
 
