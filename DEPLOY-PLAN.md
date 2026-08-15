@@ -260,7 +260,7 @@ a chat, a ticket, or this file.
 
 ---
 
-## Phase 6 — Render
+## Phase 6 — Render ✅ DONE — live at https://aijoe.onrender.com
 
 ### 6.1 Connect GitHub
 
@@ -340,6 +340,17 @@ Two behave differently from ordinary env vars:
 - `PUBLIC_API_URL` is baked into attachment URLs stored inside task
   descriptions. Changing it later orphans every attachment uploaded before the
   change.
+
+### 6.6 Claim Super Admin
+
+`SUPER_ADMIN_EMAIL` does not create an account — `RolesService.seedSystemRoles()`
+(`backend/src/roles/roles.service.ts:97`) promotes an account that already
+exists. On a fresh database the first boot logs `No account found for … —
+Super Admin is unassigned until that user registers.`, which is expected.
+
+1. Register at the frontend with `junalcantara.dev@gmail.com`. Lands on Developer.
+2. Restart `aijoe-api` — the promotion only runs in `onModuleInit`.
+3. Log out, log back in.
 
 ### 6.5 Update OAuth callbacks
 
