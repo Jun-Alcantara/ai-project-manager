@@ -13,7 +13,7 @@
 # network, and that does not span regions. Change them together or not at all.
 
 databases:
-  - name: apm-postgres
+  - name: aijoe-postgres
     databaseName: ai_project_manager
     user: apm
     region: singapore
@@ -27,7 +27,7 @@ databases:
 services:
   # ---------------------------------------------------------------- backend
   - type: web
-    name: apm-backend
+    name: aijoe-api
     runtime: docker
     region: singapore
     # Starting on starter (512MB) to prove the deploy out. This is the first
@@ -51,7 +51,7 @@ services:
     # that spawns them, so splitting a worker out would mean a queue and a
     # stream relay.
     disk:
-      name: apm-data
+      name: aijoe-data
       mountPath: /data
       sizeGB: 10
     envVars:
@@ -59,23 +59,23 @@ services:
         value: production
       - key: DB_HOST
         fromDatabase:
-          name: apm-postgres
+          name: aijoe-postgres
           property: host
       - key: DB_PORT
         fromDatabase:
-          name: apm-postgres
+          name: aijoe-postgres
           property: port
       - key: DB_USERNAME
         fromDatabase:
-          name: apm-postgres
+          name: aijoe-postgres
           property: user
       - key: DB_PASSWORD
         fromDatabase:
-          name: apm-postgres
+          name: aijoe-postgres
           property: password
       - key: DB_DATABASE
         fromDatabase:
-          name: apm-postgres
+          name: aijoe-postgres
           property: database
       # Schema comes from src/migrations, applied at boot. Leave synchronize
       # off: with it on, an entity edit silently drops a column in production.
@@ -105,13 +105,13 @@ services:
         sync: false
       # Used as the CORS origin (main.ts:12), so it needs the scheme. Render's
       # `fromService property: host` returns a bare hostname, so set this by
-      # hand after the first deploy: https://apm-frontend.onrender.com
+      # hand after the first deploy: https://aijoe.onrender.com
       - key: FRONTEND_URL
         sync: false
       # This service's own absolute URL. It is baked into attachment URLs,
       # which are stored inside task descriptions — changing it later orphans
       # every attachment uploaded before the change. Set it once, after the
-      # first deploy: https://apm-backend.onrender.com
+      # first deploy: https://aijoe-api.onrender.com
       - key: PUBLIC_API_URL
         sync: false
       # The account granted super-admin on first boot.
@@ -168,7 +168,7 @@ services:
       #
       # To turn it on later, uncomment these, set them in the dashboard, and
       # point SLACK_REDIRECT_URI at
-      # https://apm-backend.onrender.com/api/slack/oauth/callback
+      # https://aijoe-api.onrender.com/api/slack/oauth/callback
       # - key: SLACK_CLIENT_ID
       #   sync: false
       # - key: SLACK_CLIENT_SECRET
@@ -180,7 +180,7 @@ services:
 
   # --------------------------------------------------------------- frontend
   - type: web
-    name: apm-frontend
+    name: aijoe
     runtime: docker
     region: singapore
     plan: starter
@@ -192,7 +192,7 @@ services:
       # Inlined into the client bundle at build time — Render passes service env
       # vars to `docker build` as build args, which the Dockerfile's matching
       # ARG picks up. Needs the scheme, so set it by hand after the backend's
-      # first deploy: https://apm-backend.onrender.com
+      # first deploy: https://aijoe-api.onrender.com
       #
       # Changing it later requires a rebuild, not just a restart. And if it is
       # ever unset the app silently falls back to http://localhost:3001

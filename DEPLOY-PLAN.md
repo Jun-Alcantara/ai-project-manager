@@ -270,8 +270,8 @@ Dashboard → authorize the Render GitHub App and grant it access to the
 ### 6.2 Deploy the blueprint
 
 **New → Blueprint**, point at the repo, pick the `main` branch. Render reads
-`render.yaml` and proposes: `apm-postgres`, `apm-backend` (with disk), and
-`apm-frontend`.
+`render.yaml` and proposes: `aijoe-postgres`, `aijoe-api` (with disk), and
+`aijoe`.
 
 It will prompt for every `sync: false` var. Have these ready:
 
@@ -309,25 +309,29 @@ partly broken by design.
 Render derives the hostname from the service name, so unless the names are
 already taken globally these will be:
 
-- backend: `https://apm-backend.onrender.com`
-- frontend: `https://apm-frontend.onrender.com`
+- backend: `https://aijoe-api.onrender.com`
+- frontend: `https://aijoe.onrender.com`
 
-Confirm both on the service pages before relying on them — a name collision
-gets a random suffix appended.
+Confirm both on the service pages before relying on them. `.onrender.com`
+hostnames are globally unique across all Render users, so a short name like
+`aijoe` may already be taken — Render will say so when the blueprint is
+created. If it is, pick another name **before** the first deploy: renaming a
+service afterwards makes Render destroy and recreate it rather than rename in
+place, and `PUBLIC_API_URL` is baked into stored attachment URLs.
 
 Then set, on the **backend**:
 
 | Variable | Value |
 |---|---|
-| `FRONTEND_URL` | `https://apm-frontend.onrender.com` |
-| `PUBLIC_API_URL` | `https://apm-backend.onrender.com` |
-| `GITHUB_CALLBACK_URL` | `https://apm-backend.onrender.com/api/auth/github/callback` |
+| `FRONTEND_URL` | `https://aijoe.onrender.com` |
+| `PUBLIC_API_URL` | `https://aijoe-api.onrender.com` |
+| `GITHUB_CALLBACK_URL` | `https://aijoe-api.onrender.com/api/auth/github/callback` |
 
 And on the **frontend**:
 
 | Variable | Value |
 |---|---|
-| `NEXT_PUBLIC_API_URL` | `https://apm-backend.onrender.com` |
+| `NEXT_PUBLIC_API_URL` | `https://aijoe-api.onrender.com` |
 
 All four need the scheme. Render's `fromService property: host` returns a bare
 hostname, which is why none of them are wired automatically.
@@ -346,13 +350,13 @@ Then redeploy both. The frontend must be a full redeploy, not a restart.
 
 ### 6.5 Update OAuth callbacks
 
-- GitHub OAuth app → callback `https://apm-backend.onrender.com/api/auth/github/callback`,
+- GitHub OAuth app → callback `https://aijoe-api.onrender.com/api/auth/github/callback`,
   and set `GITHUB_CALLBACK_URL` to match.
 - Slack is switched off for this deploy — the `SLACK_*` vars are commented out
   in `render.yaml`. Nothing reads them at boot, so the app runs fine without
   them and only the Slack pages fail if used. To enable later: uncomment,
   set them in the dashboard, and point `SLACK_REDIRECT_URI` at
-  `https://apm-backend.onrender.com/api/slack/oauth/callback`.
+  `https://aijoe-api.onrender.com/api/slack/oauth/callback`.
 
 ---
 
