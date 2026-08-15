@@ -201,14 +201,62 @@ orphans every attachment uploaded before the change.
 
 ## Phase 5 — AWS setup (before touching Render)
 
-1. Create the S3 bucket in **ap-southeast-1 (Singapore)**, matching the Render
-   region. Co-locating it with the backend keeps both the upload PUT and the
-   redirect GET on one hop; a Sydney bucket would only help if the browser
-   fetched objects without going through the API first, which it does not.
-2. Block all public access; the app serves presigned URLs.
-3. CORS rule allowing `PUT`/`GET` from the frontend origin.
-4. IAM user scoped to `s3:GetObject`/`PutObject`/`DeleteObject` on that bucket
-   only. Save the access key pair for Phase 6.
+### 5.1 Bucket
+
+Create one bucket in **ap-southeast-1 (Singapore)**, matching the Render region.
+Name it something like `apm-attachments-prod` — bucket names are globally
+unique, so expect the obvious ones to be taken.
+
+Defaults are correct for everything else:
+
+- **Block all public access: ON.** The bucket is private. The API signs a
+  15-minute URL per request; objects are never publicly readable.
+- **Versioning: off.** Attachments are write-once under a UUID key, never
+  overwritten, so versioning only adds cost.
+- **Encryption: SSE-S3**, the default. Nothing here needs KMS.
+
+### 5.2 CORS — not needed
+
+Earlier drafts of this plan said to add one. That was wrong for how the code
+actually works.
+
+The browser never talks to S3 directly. Uploads go browser → API → S3 as a
+server-side `PutObject`. Downloads are a `<img>`/`<video>` tag pointed at
+`/api/uploads/<key>`, which 302s to a signed URL — and tag-driven loads are not
+subject to CORS.
+
+Add a GET-only rule later if the frontend ever `fetch()`es an attachment URL
+instead of rendering it in a tag.
+
+### 5.3 IAM user
+
+Create a user with **no console access**, programmatic keys only, and attach
+this inline policy. Substitute the real bucket name in both places.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AttachmentObjectAccess",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME/uploads/*"
+    }
+  ]
+}
+```
+
+Deliberately narrow:
+
+- Scoped to `uploads/*`, the only prefix `UploadsService.objectKey()` writes.
+- No `s3:ListBucket` — the code never enumerates, and without it a leaked key
+  cannot even discover what exists.
+- No `s3:DeleteObject` — nothing deletes attachments yet. Add it when that
+  ships, not before.
+
+Save the access key pair straight into Render in Phase 6. Do not paste it into
+a chat, a ticket, or this file.
 
 ---
 
