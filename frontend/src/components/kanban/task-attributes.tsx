@@ -81,9 +81,9 @@ function branchUrl(repository: Repository, branch: string): string {
  */
 const VALUE_CONTROL_BASE =
   "!h-auto min-h-7 !w-fit !max-w-full gap-1.5 !rounded-md !border-transparent " +
-  "!bg-transparent !pl-2 !py-0.5 text-sm !text-current !shadow-none " +
-  "transition-colors hover:!bg-default data-[focused]:!bg-default " +
-  "data-[pressed]:!bg-default";
+  "!bg-transparent !pl-2 !py-0.5 !font-sans text-sm !font-normal !leading-5 " +
+  "!text-foreground !shadow-none transition-colors hover:!bg-default " +
+  "data-[focused]:!bg-default data-[pressed]:!bg-default";
 
 /** For controls whose indicator sits in the flex row, like the DatePicker. */
 const VALUE_CONTROL = `${VALUE_CONTROL_BASE} !pr-2`;
@@ -95,15 +95,27 @@ const VALUE_CONTROL = `${VALUE_CONTROL_BASE} !pr-2`;
  */
 const VALUE_CONTROL_INSET_INDICATOR = `${VALUE_CONTROL_BASE} !pr-7`;
 
-/** Muted like the label, so the affordance never outweighs the value. */
-const VALUE_INDICATOR = "shrink-0 !text-muted";
+/**
+ * Chevrons, calendar glyphs and clear buttons are what made these rows read as
+ * form controls rather than facts. They stay out of the way until the pointer
+ * is on the row, so at rest each line is a label and its value.
+ *
+ * Opacity rather than `hidden`: the space stays reserved, so nothing shifts as
+ * they appear. Below `md` they are always shown — there is no hover on a
+ * touch screen, and an invisible-but-tappable control is worse than a visible
+ * one.
+ */
+const VALUE_AFFORDANCE =
+  "shrink-0 !text-muted opacity-0 transition-opacity group-hover:opacity-100 " +
+  "group-focus-within:opacity-100 max-md:opacity-100";
 
 /**
  * A value that has no editor behind it. Matches the metrics of VALUE_CONTROL
  * so the column edge holds, but takes no hover fill — nothing happens on
  * click, and pretending otherwise is worse than looking inert.
  */
-const VALUE_STATIC = "inline-flex min-h-7 items-center px-2 py-0.5 text-sm";
+const VALUE_STATIC =
+  "inline-flex min-h-7 items-center px-2 py-0.5 font-sans text-sm font-normal leading-5";
 
 /**
  * One attribute per line, on a two-column grid: the labels share one edge and
@@ -126,8 +138,9 @@ function AttributeRow({
         {label}
       </span>
       {/* Every control carries its own 8px of padding, so the column is pulled
-          back by the same amount to line the text up with the grid edge. */}
-      <div className="-ml-2 flex min-w-0 items-center">{children}</div>
+          back by the same amount to line the text up with the grid edge.
+          `group` is what lets the row's affordances wait for a hover. */}
+      <div className="group -ml-2 flex min-w-0 items-center">{children}</div>
     </div>
   );
 }
@@ -216,7 +229,7 @@ export function TaskAttributes({
         >
           <Select.Trigger className={VALUE_CONTROL_INSET_INDICATOR}>
             <Select.Value />
-            <Select.Indicator className={VALUE_INDICATOR} />
+            <Select.Indicator className={VALUE_AFFORDANCE} />
           </Select.Trigger>
           <Select.Popover>
             <ListBox>
@@ -271,7 +284,7 @@ export function TaskAttributes({
               ) : (
                 <span className="text-muted">Set a deadline</span>
               )}
-              <DatePicker.TriggerIndicator className={VALUE_INDICATOR} />
+              <DatePicker.TriggerIndicator className={VALUE_AFFORDANCE} />
             </DatePicker.Trigger>
             <DatePicker.Popover triggerRef={dueTriggerRef}>
               <Calendar>
@@ -301,7 +314,7 @@ export function TaskAttributes({
               variant="ghost"
               size="sm"
               isIconOnly
-              className="text-muted"
+              className={VALUE_AFFORDANCE}
               isDisabled={isDisabled}
               onPress={() => onDueDateChange(null)}
             >
@@ -330,7 +343,7 @@ export function TaskAttributes({
                 href={branchUrl(linkable[0].repository, branch)}
                 target="_blank"
                 rel="noreferrer noopener"
-                className={`${VALUE_STATIC} min-w-0 gap-1.5 rounded-md font-mono text-accent transition-colors hover:bg-default`}
+                className={`${VALUE_STATIC} min-w-0 gap-1.5 rounded-md text-accent transition-colors hover:bg-default`}
                 title={`${linkable[0].repository.fullName} · ${branch}`}
               >
                 <span className="truncate">{branch}</span>
@@ -341,7 +354,7 @@ export function TaskAttributes({
               </a>
             ) : (
               <>
-                <span className={`${VALUE_STATIC} min-w-0 font-mono`}>
+                <span className={`${VALUE_STATIC} min-w-0 text-foreground`}>
                   <span className="truncate">{branch}</span>
                 </span>
                 {linkable.map(({ id, role, repository }) => (
@@ -400,9 +413,9 @@ export function TaskAttributes({
                   there pushes the text under the Open chip beside it. */}
               <Input
                 placeholder="Nothing is blocking this"
-                className="!h-auto !min-h-0 w-full min-w-0 max-w-full !border-transparent !bg-transparent !px-0 !py-0 text-sm !shadow-none placeholder:!text-muted md:w-[13rem] md:min-w-[10rem] md:[field-sizing:content]"
+                className="!h-auto !min-h-0 w-full min-w-0 max-w-full !border-transparent !bg-transparent !px-0 !py-0 !font-sans text-sm !font-normal !leading-5 !text-foreground !shadow-none placeholder:!text-muted md:w-[13rem] md:min-w-[10rem] md:[field-sizing:content]"
               />
-              <ComboBox.Trigger className={VALUE_INDICATOR} />
+              <ComboBox.Trigger className={VALUE_AFFORDANCE} />
             </ComboBox.InputGroup>
             <ComboBox.Popover>
               <ListBox
@@ -449,7 +462,7 @@ export function TaskAttributes({
                 variant="ghost"
                 size="sm"
                 isIconOnly
-                className="shrink-0 text-muted"
+                className={VALUE_AFFORDANCE}
                 isDisabled={isDisabled}
                 onPress={() => onBlockedByChange(null)}
               >
