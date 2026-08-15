@@ -129,23 +129,33 @@ inside Render's ~100s idle cut-off. No change needed.
 
 ---
 
-## Phase 3 — Update `render.yaml`
+## Phase 3 — Update `render.yaml` ✅ DONE
 
-The blueprint at the repo root is structurally right; these values need to
-change:
-
-| Field | Now | Change to |
+| Field | Was | Now |
 |---|---|---|
-| backend `plan` | `starter` | `standard` — 512 MB will OOM on a clone + agent loop |
+| backend `plan` | `starter` | `standard` (2 GB) |
 | database `plan` | `basic-256mb` | `basic-1gb` |
-| `DB_SYNCHRONIZE` | `"true"` | `"false"` |
 | disk `sizeGB` | 5 | 10 |
-| `UPLOADS_DIR` | `/data/uploads` | remove |
-| `DEEPSEEK_API_KEY` | `sync: false` | replaced by `ANTHROPIC_API_KEY` (`sync: false`) — set it to your DeepSeek key |
+| `DB_SYNCHRONIZE` | `"true"` | `"false"` |
+| `UPLOADS_DIR` | `/data/uploads` | removed — S3 now |
+| `DEEPSEEK_API_KEY` | `sync: false` | `ANTHROPIC_API_KEY` (`sync: false`), still your DeepSeek key |
 | `ANTHROPIC_BASE_URL` | `sync: false` | pinned to `https://api.deepseek.com/anthropic` |
 | `AI_MODEL` | `sync: false` | pinned to `deepseek-v4-pro` |
-| — | — | add `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
-| — | — | add `region:` to every service so they share a private network |
+
+Added: `region: oregon` on all three resources, `DB_MIGRATIONS_RUN`, `DB_SSL`,
+`WORKSPACE_MAX_GB`, `WORKSPACE_RETENTION_DAYS`, `PUBLIC_API_URL`, `S3_BUCKET`,
+`S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
+
+35 backend env vars, 17 of them prompted on first deploy. YAML parses.
+
+**Region.** All three resources must sit in the same region — the backend
+reaches Postgres over Render's private network and that does not span regions.
+`oregon` is Render's default and has every plan type. Change all three together
+if your users are closer to `singapore` or `frankfurt`.
+
+**`PUBLIC_API_URL` is the one to get right the first time.** It is baked into
+attachment URLs, which are stored inside task descriptions. Changing it later
+orphans every attachment uploaded before the change.
 
 `healthCheckPath: /` is correct — `AppController.getHello()`
 (`backend/src/app.controller.ts:21`) is an unauthenticated `GET /`.
@@ -154,10 +164,11 @@ change:
 
 ## Phase 4 — Get it onto GitHub
 
-1. Commit Phase 1 on its own.
-2. Commit Phase 2 + 3 (can be several commits).
+1. ✅ Phase 1 committed as `37176fce`.
+2. ✅ Phases 2 and 3 committed as `8eb518e6` — deliberately mixed with the
+   uncommitted multi-provider git-accounts work, which shared five files.
 3. Merge `feat/role-based-module-permissions` into `main`. Render's blueprint
-   will track a branch — `main` is the sane choice.
+   tracks a branch — `main` is the sane choice.
 4. Push. Confirm `origin` is `git@github.com:Jun-Alcantara/ai-project-manager.git`
    and not the `cloud-context` remote.
 

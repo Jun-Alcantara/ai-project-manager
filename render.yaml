@@ -3,28 +3,47 @@
 #
 # Secrets (API keys, OAuth credentials) are deliberately marked `sync: false`
 # so they are never committed here — Render prompts for them on first deploy.
+#
+# Every resource is pinned to the same region. They must match: the backend
+# reaches Postgres over Render's private network, which does not span regions.
+# Change all three together if your users are closer to singapore/frankfurt.
 
 databases:
   - name: apm-postgres
     databaseName: ai_project_manager
     user: apm
-    plan: basic-256mb
+    region: oregon
+    # 256mb is too small once pgvector is doing HNSW lookups alongside the
+    # ordinary workload. Storage is billed separately from the instance size.
+    plan: basic-1gb
 
 services:
   # ---------------------------------------------------------------- backend
   - type: web
     name: apm-backend
     runtime: docker
-    plan: starter
+    region: oregon
+    # Not starter. A `git clone` and an agent tool-loop in the same 512MB
+    # instance will OOM; standard is 2GB.
+    plan: standard
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     healthCheckPath: /
-    # Uploads are served off disk (main.ts:27), so they must survive redeploys.
-    # Without this every attachment is lost on each deploy.
+    # Cloned project workspaces live here and must survive a redeploy —
+    # re-cloning every repository on every deploy would be brutal.
+    #
+    # Attachments are NOT on this disk any more; they are in S3. This is
+    # workspaces only.
+    #
+    # Note the disk pins this service to a single instance and rules out
+    # zero-downtime deploys: Render stops the old instance before starting the
+    # new one. Accepted deliberately — agent runs stream SSE from the process
+    # that spawns them, so splitting a worker out would mean a queue and a
+    # stream relay.
     disk:
       name: apm-data
       mountPath: /data
-      sizeGB: 5
+      sizeGB: 10
     envVars:
       - key: NODE_ENV
         value: production
@@ -48,14 +67,24 @@ services:
         fromDatabase:
           name: apm-postgres
           property: database
-      # Schema is created from the entities on boot. Fine to start with; turn
-      # this off and switch to migrations once there is real data to lose.
+      # Schema comes from src/migrations, applied at boot. Leave synchronize
+      # off: with it on, an entity edit silently drops a column in production.
       - key: DB_SYNCHRONIZE
+        value: "false"
+      - key: DB_MIGRATIONS_RUN
         value: "true"
-      - key: UPLOADS_DIR
-        value: /data/uploads
+      # Private-network connections to Render Postgres do not need SSL. Only
+      # turn this on if you point the service at an external database.
+      - key: DB_SSL
+        value: "false"
       - key: WORKSPACE_ROOT
         value: /data/workspaces
+      # Keep the eviction budget under the disk size above, so a sweep runs
+      # before the disk itself fills.
+      - key: WORKSPACE_MAX_GB
+        value: "8"
+      - key: WORKSPACE_RETENTION_DAYS
+        value: "14"
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN
@@ -64,16 +93,22 @@ services:
       # string, so set this one by hand.
       - key: ENCRYPTION_KEY
         sync: false
-      # Used as the CORS origin (main.ts:14), so it needs the scheme. Render's
+      # Used as the CORS origin (main.ts:12), so it needs the scheme. Render's
       # `fromService property: host` returns a bare hostname, so set this by
       # hand after the first deploy: https://apm-frontend.onrender.com
       - key: FRONTEND_URL
+        sync: false
+      # This service's own absolute URL. It is baked into attachment URLs,
+      # which are stored inside task descriptions — changing it later orphans
+      # every attachment uploaded before the change. Set it once, after the
+      # first deploy: https://apm-backend.onrender.com
+      - key: PUBLIC_API_URL
         sync: false
       - key: SUPER_ADMIN_EMAIL
         sync: false
       # The agents use the Anthropic SDK against an Anthropic-compatible
       # endpoint. This deployment points it at DeepSeek, so the key below must
-      # be a DeepSeek key. Drop ANTHROPIC_BASE_URL to talk to Anthropic itself.
+      # be a DeepSeek key.
       - key: ANTHROPIC_BASE_URL
         value: https://api.deepseek.com/anthropic
       - key: AI_MODEL
@@ -86,6 +121,16 @@ services:
         value: gemini-embedding-001
       - key: EMBEDDING_DIMENSIONS
         value: "1536"
+      # Attachment storage. The bucket stays private — the API hands out a
+      # short-lived signed URL per request rather than exposing objects.
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
       - key: GITHUB_CLIENT_ID
         sync: false
       - key: GITHUB_CLIENT_SECRET
@@ -105,6 +150,7 @@ services:
   - type: web
     name: apm-frontend
     runtime: docker
+    region: oregon
     plan: starter
     dockerfilePath: ./frontend/Dockerfile
     dockerContext: ./frontend

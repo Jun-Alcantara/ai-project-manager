@@ -36,8 +36,12 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 
-# Render mounts its persistent disk here; these are the fallback paths so the
-# image also runs standalone. Owned by `node` because we drop privileges below.
+# Render mounts its persistent disk at /data; these are the fallback paths so
+# the image also runs standalone. Owned by `node` because we drop privileges
+# below.
+#
+# Workspaces genuinely need the disk. UPLOADS_DIR is only the fallback for when
+# S3_BUCKET is unset — with a bucket configured, attachments never touch disk.
 RUN mkdir -p /data/uploads /data/workspaces && chown -R node:node /data
 ENV UPLOADS_DIR=/data/uploads
 ENV WORKSPACE_ROOT=/data/workspaces
