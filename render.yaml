@@ -133,10 +133,12 @@ services:
         value: "1536"
       # Attachment storage. The bucket stays private — the API hands out a
       # short-lived signed URL per request rather than exposing objects.
+      # Bucket and region are not secrets, so they are pinned here; only the
+      # IAM key pair is prompted for.
       - key: S3_BUCKET
-        sync: false
+        value: apm-attachments-prod
       - key: S3_REGION
-        sync: false
+        value: ap-southeast-1
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY

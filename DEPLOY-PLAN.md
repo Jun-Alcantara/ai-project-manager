@@ -203,9 +203,9 @@ orphans every attachment uploaded before the change.
 
 ### 5.1 Bucket
 
-Create one bucket in **ap-southeast-1 (Singapore)**, matching the Render region.
-Name it something like `apm-attachments-prod` — bucket names are globally
-unique, so expect the obvious ones to be taken.
+✅ Created: **`apm-attachments-prod`** in **ap-southeast-1 (Singapore)**,
+global namespace, matching the Render region. Both values are pinned in
+`render.yaml`, so only the IAM key pair is prompted for at deploy time.
 
 Defaults are correct for everything else:
 
@@ -281,7 +281,8 @@ It will prompt for every `sync: false` var. Have these ready:
   longer string, so set this by hand
 - `SUPER_ADMIN_EMAIL`
 - `GEMINI_API_KEY`
-- `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (bucket and region are pinned
+  in the blueprint)
 - GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
 - Slack (optional at first): `SLACK_*`
 - `FRONTEND_URL` and `NEXT_PUBLIC_API_URL` — see 6.4, these are chicken-and-egg
