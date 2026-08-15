@@ -1,7 +1,21 @@
-.playwright-mcp
+# Dependencies and build output. Reinstalled/rebuilt by the Docker builds, so
+# they never belong in the repo. (Earlier versions of this file used a leading
+# "./" — invalid gitignore syntax, which is how node_modules got committed.)
+node_modules/
+dist/
+.next/
+*.tsbuildinfo
+
+# Secrets. Only the examples are tracked.
+.env
+.env.*
+!.env.example
+
+# Local workspaces for cloned project repos (WORKSPACE_ROOT).
 /projects/
-./backend/.env
-./backend/node_modules
-backend/dist
-./frontend/.env
-./backend/node_modules
+
+# Tooling scratch output.
+.playwright-mcp/
+.claude/worktrees/
+coverage/
+*.log
