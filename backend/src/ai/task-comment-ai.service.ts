@@ -20,6 +20,7 @@ import {
 import { listImportsTool } from './tools/list-imports.tool';
 import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { checkoutTaskBranch, type RepoCheckout } from './workspace-git';
+import { GitService } from '../git/git.service';
 
 /**
  * How the AI is addressed in a comment. Deliberately narrow — `@ai` and
@@ -76,6 +77,7 @@ export class TaskCommentAiService {
     private readonly commentRepo: Repository<KanbanTaskComment>,
     private readonly configService: ConfigService,
     private readonly kanbanService: KanbanService,
+    private readonly gitService: GitService,
   ) {}
 
   async reply(
@@ -123,6 +125,7 @@ export class TaskCommentAiService {
       const checkouts = await checkoutTaskBranch(
         workspaceRoot,
         detail.task.branch,
+        (origin) => this.gitService.authenticatedUrlForRemote(origin),
       );
 
       const project = await this.projectRepo.findOne({
@@ -151,13 +154,12 @@ export class TaskCommentAiService {
     workspaceRoot: string,
     prompt: string,
   ): Promise<string> {
-    const apiKey = this.configService.get<string>('DEEPSEEK_API_KEY', '');
+    const apiKey =
+      this.configService.get<string>('ANTHROPIC_API_KEY', '') ||
+      this.configService.get<string>('DEEPSEEK_API_KEY', '');
     const engine = new AnthropicEngine({
       apiKey,
-      baseUrl: this.configService.get<string>(
-        'ANTHROPIC_BASE_URL',
-        'https://api.deepseek.com/anthropic',
-      ),
+      baseUrl: this.configService.get<string>('ANTHROPIC_BASE_URL'),
       model: this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro'),
       // Reading tools only. The write tools and the kanban tool are left out
       // on purpose: a mention answers a question, it does not edit the task.
@@ -170,7 +172,6 @@ export class TaskCommentAiService {
       ],
       workspaceRoot,
       projectId,
-      deepseekApiKey: apiKey,
     });
 
     const answer = (await engine.generate(SYSTEM_PROMPT, prompt, [])).trim();

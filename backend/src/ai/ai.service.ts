@@ -228,8 +228,6 @@ export function getContextDocDefinition(
 ): ContextDocDefinition | null {
   return CONTEXT_DOCS[docKey] ?? null;
 }
-import { runOpenCode, type OpenCodeRunEvent } from './opencode-runner';
-import { runClaudeCode, type ClaudeRunEvent } from './claude-code-runner';
 import { resolveWorkspaceRoot } from '../common/workspace-path';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -263,8 +261,17 @@ export class AiService {
     );
   }
 
+  /**
+   * The key for whichever Anthropic-compatible endpoint ANTHROPIC_BASE_URL
+   * points at — DeepSeek in this deployment, Anthropic itself if the base URL
+   * is left unset. DEEPSEEK_API_KEY is still read as a fallback so existing
+   * .env files keep working.
+   */
   private getApiKey(): string {
-    return this.configService.get<string>('DEEPSEEK_API_KEY', '');
+    return (
+      this.configService.get<string>('ANTHROPIC_API_KEY', '') ||
+      this.configService.get<string>('DEEPSEEK_API_KEY', '')
+    );
   }
 
   private toolMapReady = false;
@@ -312,10 +319,10 @@ export class AiService {
     this.ensureToolMap();
 
     const apiKey = this.getApiKey();
-    const baseUrl = this.configService.get<string>(
-      'ANTHROPIC_BASE_URL',
-      'https://api.deepseek.com/anthropic',
-    );
+    // Set explicitly per environment rather than defaulted here: a silent
+    // default would send the configured key to whichever vendor was hardcoded.
+    // Unset means the SDK's own default, api.anthropic.com.
+    const baseUrl = this.configService.get<string>('ANTHROPIC_BASE_URL');
     const model =
       agentModel ||
       this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro');
@@ -328,7 +335,6 @@ export class AiService {
       tools: this.agentsService.resolveToolsFromNames(toolNames),
       workspaceRoot,
       projectId,
-      deepseekApiKey: apiKey,
     });
 
     this.engines.set(key, engine);
@@ -609,45 +615,6 @@ export class AiService {
         );
       }
     }
-  }
-
-  streamOpenCode(
-    projectId: string,
-    prompt: string,
-  ): AsyncIterable<OpenCodeRunEvent> {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    this.logger.log(
-      `streamOpenCode: project=${projectId} workspace=${workspaceRoot}`,
-    );
-    return runOpenCode({
-      workspaceRoot,
-      apiKey: this.getApiKey(),
-      model: this.configService.get<string>(
-        'OPENCODE_MODEL',
-        'deepseek/deepseek-v4-pro',
-      ),
-      prompt,
-    });
-  }
-
-  streamClaudeCode(
-    projectId: string,
-    prompt: string,
-  ): AsyncIterable<ClaudeRunEvent> {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    this.logger.log(
-      `streamClaudeCode: project=${projectId} workspace=${workspaceRoot}`,
-    );
-    return runClaudeCode({
-      workspaceRoot,
-      apiKey: this.getApiKey(),
-      baseUrl: this.configService.get<string>('ANTHROPIC_BASE_URL'),
-      model: this.configService.get<string>(
-        'CLAUDE_CODE_MODEL',
-        this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro'),
-      ),
-      prompt,
-    });
   }
 
   saveFile(

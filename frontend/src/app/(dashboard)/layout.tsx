@@ -7,7 +7,6 @@ import { Button, Separator } from "@heroui/react";
 import {
   ChatBubbleLeftRightIcon,
   Cog6ToothIcon,
-  CommandLineIcon,
   CpuChipIcon,
   DocumentTextIcon,
   FolderIcon,
@@ -73,8 +72,6 @@ const MODULE_ICONS: Record<
   users: UserGroupIcon,
   slack: Cog6ToothIcon,
   kanban: ViewColumnsIcon,
-  opencode: CommandLineIcon,
-  claude_code: CpuChipIcon,
   agent_connection: LinkIcon,
 };
 
@@ -116,10 +113,7 @@ export default function DashboardLayout({
     return pathname.startsWith(href);
   };
 
-  const isChatPage =
-    pathname.includes("/chat") ||
-    pathname.includes("/opencode") ||
-    pathname.includes("/claude-code");
+  const isChatPage = pathname.includes("/chat");
 
   const isWidePage =
     pathname.includes("/project-context") || pathname.includes("/kanban");

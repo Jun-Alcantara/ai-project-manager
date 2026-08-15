@@ -13,10 +13,10 @@ export class RepositoriesService {
   async findAllByUser(userId: string): Promise<RepoEntity[]> {
     return this.repositoryRepo.find({
       where: {
-        githubAccount: { userId },
+        gitAccount: { userId },
       },
-      relations: { githubAccount: true },
-      order: { starsCount: 'DESC' },
+      relations: { gitAccount: true },
+      order: { starsCount: 'DESC', fullName: 'ASC' },
     });
   }
 }

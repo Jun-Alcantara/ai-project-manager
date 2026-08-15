@@ -1,6 +1,13 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
+import { existsSync } from 'fs';
 import { mkdir, writeFile } from 'fs/promises';
 import { extname, join } from 'path';
 
@@ -16,6 +23,9 @@ export interface UploadedFileLike {
 }
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** How long a presigned download link stays valid. */
+const SIGNED_URL_TTL_SECONDS = 15 * 60;
 
 /**
  * Anything the BlockNote editor can render as a block, plus generic files.
@@ -41,10 +51,26 @@ const BLOCKED_EXTENSIONS = new Set([
   '.php',
 ]);
 
+/**
+ * Attachment storage.
+ *
+ * Two backends. With `S3_BUCKET` set, objects go to S3 and the bucket stays
+ * private. Without it, files land on local disk — that is the local-dev path
+ * and the reason `UPLOADS_DIR` still exists.
+ *
+ * Either way the URL handed back is a permanent one on this API
+ * (`/api/uploads/<key>`), never a presigned link. Attachment URLs are written
+ * into task descriptions and live in the database indefinitely; a presigned URL
+ * would expire and leave a dead image behind. The API resolves the key to a
+ * fresh signed URL on each request instead.
+ */
 @Injectable()
 export class UploadsService {
+  private readonly logger = new Logger(UploadsService.name);
   private readonly storageDir: string;
   private readonly publicBaseUrl: string;
+  private readonly bucket: string;
+  private readonly s3: S3Client | null;
 
   constructor(configService: ConfigService) {
     this.storageDir = configService.get<string>(
@@ -56,6 +82,29 @@ export class UploadsService {
       'PUBLIC_API_URL',
       `http://localhost:${configService.get<string>('PORT', '3001')}`,
     );
+    this.bucket = configService.get<string>('S3_BUCKET', '');
+
+    // Credentials are left to the default provider chain, so an instance role
+    // works as well as an explicit AWS_ACCESS_KEY_ID pair.
+    this.s3 = this.bucket
+      ? new S3Client({
+          region: configService.get<string>('S3_REGION', 'us-east-1'),
+          endpoint: configService.get<string>('S3_ENDPOINT') || undefined,
+          forcePathStyle:
+            configService.get<string>('S3_FORCE_PATH_STYLE') === 'true',
+        })
+      : null;
+
+    this.logger.log(
+      this.s3
+        ? `Attachments stored in s3://${this.bucket}`
+        : `Attachments stored on disk at ${this.storageDir} (set S3_BUCKET to use S3)`,
+    );
+  }
+
+  /** True when objects live in S3 rather than on the local disk. */
+  get usesS3(): boolean {
+    return this.s3 !== null;
   }
 
   getStorageDir(): string {
@@ -85,14 +134,68 @@ export class UploadsService {
     }
 
     // The stored name is generated, never derived from originalname, so a
-    // crafted filename cannot escape the storage directory.
+    // crafted filename cannot escape the storage directory or the key prefix.
     const storedName = `${randomUUID()}${extension}`;
-    await mkdir(this.storageDir, { recursive: true });
-    await writeFile(join(this.storageDir, storedName), file.buffer);
+
+    if (this.s3) {
+      await this.s3.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: this.objectKey(storedName),
+          Body: file.buffer,
+          ContentType: file.mimetype,
+          // Belt and braces alongside the blocked-extension check: even if
+          // something renderable slips through, the browser will not sniff it.
+          ContentDisposition: 'inline',
+        }),
+      );
+    } else {
+      await mkdir(this.storageDir, { recursive: true });
+      await writeFile(join(this.storageDir, storedName), file.buffer);
+    }
 
     return {
-      url: `${this.publicBaseUrl}/uploads/${storedName}`,
+      url: `${this.publicBaseUrl}/api/uploads/${storedName}`,
       name: file.originalname,
     };
+  }
+
+  /**
+   * A short-lived S3 URL for `storedName`, or null in disk mode (where the
+   * controller streams the file instead).
+   *
+   * Throws on a key that is not a bare generated filename — the key is a path
+   * segment from a public route, so it must never reach S3 or the filesystem
+   * with traversal in it.
+   */
+  async signedUrl(storedName: string): Promise<string | null> {
+    this.assertSafeKey(storedName);
+    if (!this.s3) return null;
+
+    return getSignedUrl(
+      this.s3,
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: this.objectKey(storedName),
+      }),
+      { expiresIn: SIGNED_URL_TTL_SECONDS },
+    );
+  }
+
+  /** Absolute path for `storedName` in disk mode, or null if it is missing. */
+  diskPath(storedName: string): string | null {
+    this.assertSafeKey(storedName);
+    const full = join(this.storageDir, storedName);
+    return existsSync(full) ? full : null;
+  }
+
+  private objectKey(storedName: string): string {
+    return `uploads/${storedName}`;
+  }
+
+  private assertSafeKey(storedName: string): void {
+    if (!/^[a-f0-9-]{36}(\.[a-z0-9]{1,10})?$/i.test(storedName)) {
+      throw new BadRequestException('Not a valid attachment reference');
+    }
   }
 }

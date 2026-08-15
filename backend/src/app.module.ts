@@ -6,7 +6,7 @@ import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { RolesModule } from './roles/roles.module';
 import { UsersModule } from './users/users.module';
-import { GitHubModule } from './github/github.module';
+import { GitModule } from './git/git.module';
 import { RepositoriesModule } from './repositories/repositories.module';
 import { ProjectsModule } from './projects/projects.module';
 import { AiModule } from './ai/ai.module';
@@ -31,8 +31,19 @@ import { UploadsModule } from './uploads/uploads.module';
           'DB_DATABASE',
           'ai-project-manager',
         ),
+        // Render terminates TLS on its internal network, but an external
+        // connection string needs this on.
+        ssl:
+          configService.get<string>('DB_SSL') === 'true'
+            ? { rejectUnauthorized: false }
+            : undefined,
         autoLoadEntities: true,
-        synchronize: configService.get<boolean>('DB_SYNCHRONIZE', true),
+        // Off by default now that migrations exist. Leaving it on lets a stray
+        // entity edit silently drop a column in production.
+        synchronize: configService.get<string>('DB_SYNCHRONIZE') === 'true',
+        migrations: [__dirname + '/migrations/*{.ts,.js}'],
+        migrationsRun:
+          configService.get<string>('DB_MIGRATIONS_RUN', 'true') === 'true',
       }),
     }),
     // Before AuthModule and UsersModule — both depend on RolesService, and the
@@ -40,7 +51,7 @@ import { UploadsModule } from './uploads/uploads.module';
     RolesModule,
     AuthModule,
     UsersModule,
-    GitHubModule,
+    GitModule,
     RepositoriesModule,
     ProjectsModule,
     AiModule,

@@ -167,7 +167,7 @@ export class ProjectsService implements OnModuleInit {
     await this.findOne(projectId, userId);
     return this.projectRepoLinkRepo.find({
       where: { projectId },
-      relations: { repository: { githubAccount: true }, project: true },
+      relations: { repository: { gitAccount: true }, project: true },
       order: { role: 'ASC' },
     });
   }
@@ -198,12 +198,12 @@ export class ProjectsService implements OnModuleInit {
     const repositoryIds = dto.repositories.map((item) => item.repositoryId);
     const repositories = await this.repositoryRepo.find({
       where: { id: In(repositoryIds) },
-      relations: { githubAccount: true },
+      relations: { gitAccount: true },
     });
 
     for (const item of dto.repositories) {
       const repo = repositories.find((r) => r.id === item.repositoryId);
-      if (!repo || repo.githubAccount.userId !== userId) {
+      if (!repo || repo.gitAccount.userId !== userId) {
         throw new BadRequestException(
           'One or more repositories are invalid or not accessible.',
         );

@@ -18,8 +18,6 @@ export const MODULE_KEYS = [
   'users',
   'slack',
   'kanban',
-  'opencode',
-  'claude_code',
   'agent_connection',
 ] as const;
 
@@ -62,16 +60,6 @@ export const MODULES: ModuleDefinition[] = [
     key: 'kanban',
     label: 'Kanban',
     description: 'Boards, columns, and tasks.',
-  },
-  {
-    key: 'opencode',
-    label: 'OpenCode',
-    description: 'Running OpenCode against the project workspace.',
-  },
-  {
-    key: 'claude_code',
-    label: 'Claude Code',
-    description: 'Running Claude Code against the project workspace.',
   },
   {
     key: 'agent_connection',

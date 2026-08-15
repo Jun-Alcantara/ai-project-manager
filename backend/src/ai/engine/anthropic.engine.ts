@@ -10,12 +10,12 @@ import type { AITool } from '../tools/tool.interface';
 
 interface AnthropicEngineConfig {
   apiKey: string;
-  baseUrl: string;
+  /** Optional override; unset means api.anthropic.com. */
+  baseUrl?: string;
   model: string;
   tools: AITool[];
   workspaceRoot: string;
   projectId: string;
-  deepseekApiKey?: string;
 }
 
 export class AnthropicEngine implements AIEngine {
@@ -26,7 +26,6 @@ export class AnthropicEngine implements AIEngine {
   private readonly toolMap: Map<string, AITool>;
   private readonly workspaceRoot: string;
   private readonly projectId: string;
-  private readonly deepseekApiKey: string;
 
   constructor(config: AnthropicEngineConfig) {
     this.client = new Anthropic({
@@ -36,7 +35,6 @@ export class AnthropicEngine implements AIEngine {
     this.model = config.model;
     this.workspaceRoot = config.workspaceRoot;
     this.projectId = config.projectId;
-    this.deepseekApiKey = config.deepseekApiKey ?? '';
     this.toolMap = new Map();
 
     this.toolDefinitions = config.tools.map((tool) => {
@@ -49,7 +47,7 @@ export class AnthropicEngine implements AIEngine {
     });
 
     this.logger.log(
-      `Initialized with model=${this.model} baseURL=${config.baseUrl}, ${this.toolDefinitions.length} tools`,
+      `Initialized with model=${this.model} baseURL=${config.baseUrl ?? 'https://api.anthropic.com (default)'}, ${this.toolDefinitions.length} tools`,
     );
   }
 
@@ -158,8 +156,6 @@ export class AnthropicEngine implements AIEngine {
           const rawResult = tool.execute(input, {
             workspaceRoot: this.workspaceRoot,
             projectId: this.projectId,
-            deepseekApiKey: this.deepseekApiKey,
-            deepseekModel: this.model,
           });
 
           let result: string;

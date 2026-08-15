@@ -87,13 +87,76 @@ async function hasLocalBranch(cwd: string, branch: string): Promise<boolean> {
 }
 
 /**
- * Fetches the branch from origin so a branch cut after the clone can still be
- * read. Best-effort: the remote URL carries the token it was cloned with, and
- * that token may since have expired.
+ * Supplies an authenticated URL for a given `origin`, so a private repo can be
+ * fetched without its credential living in `.git/config`.
  */
-async function fetchBranch(cwd: string, branch: string): Promise<boolean> {
+export type RemoteAuthResolver = (
+  originUrl: string,
+) => Promise<string | null> | string | null;
+
+/** The repository's origin URL, or null when there is no origin. */
+async function originUrl(cwd: string): Promise<string | null> {
   try {
-    await git(cwd, ['fetch', '--depth', '1', 'origin', `${branch}:${branch}`]);
+    return (await git(cwd, ['remote', 'get-url', 'origin'])) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes any `user:password@` left in origin by an older clone, so the token
+ * stops sitting on disk. Best-effort — a failure here changes nothing else.
+ */
+async function sanitizeOrigin(cwd: string): Promise<void> {
+  const url = await originUrl(cwd);
+  if (!url) return;
+
+  let cleaned: string;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return;
+    parsed.username = '';
+    parsed.password = '';
+    cleaned = parsed.toString();
+  } catch {
+    return; // scp-style or otherwise unparseable: nothing embedded to strip.
+  }
+
+  try {
+    await git(cwd, ['remote', 'set-url', 'origin', cleaned]);
+    logger.log(`Removed an embedded credential from origin in ${cwd}`);
+  } catch {
+    // Leave it as it was rather than fail the checkout.
+  }
+}
+
+/**
+ * Fetches the branch so one cut after the clone can still be read. Auth is
+ * passed per-fetch rather than read back off origin, which no longer carries
+ * it. Best-effort: the credential may since have expired.
+ */
+async function fetchBranch(
+  cwd: string,
+  branch: string,
+  authForRemote?: RemoteAuthResolver,
+): Promise<boolean> {
+  const refspec = `${branch}:${branch}`;
+
+  if (authForRemote) {
+    const origin = await originUrl(cwd);
+    const authed = origin ? await authForRemote(origin) : null;
+    if (authed) {
+      try {
+        await git(cwd, ['fetch', '--depth', '1', authed, refspec]);
+        return true;
+      } catch {
+        // Fall through: a public repo still fetches without credentials.
+      }
+    }
+  }
+
+  try {
+    await git(cwd, ['fetch', '--depth', '1', 'origin', refspec]);
     return true;
   } catch {
     return false;
@@ -104,11 +167,16 @@ async function checkoutOne(
   workspaceRoot: string,
   repo: string,
   branch: string | null,
+  authForRemote?: RemoteAuthResolver,
 ): Promise<RepoCheckout> {
   const cwd = path.join(workspaceRoot, repo);
 
+  // Heals workspaces cloned before origin stopped carrying the token.
+  await sanitizeOrigin(cwd);
+
   const target = branch
-    ? (await hasLocalBranch(cwd, branch)) || (await fetchBranch(cwd, branch))
+    ? (await hasLocalBranch(cwd, branch)) ||
+      (await fetchBranch(cwd, branch, authForRemote))
       ? branch
       : null
     : null;
@@ -152,6 +220,7 @@ async function checkoutOne(
 export async function checkoutTaskBranch(
   workspaceRoot: string,
   branch: string | null,
+  authForRemote?: RemoteAuthResolver,
 ): Promise<RepoCheckout[]> {
   const repos = findRepositories(workspaceRoot);
   const results: RepoCheckout[] = [];
@@ -159,7 +228,12 @@ export async function checkoutTaskBranch(
   // Sequential: two clones of the same repo would contend, and there are two
   // of them at most.
   for (const repo of repos) {
-    const result = await checkoutOne(workspaceRoot, repo, branch);
+    const result = await checkoutOne(
+      workspaceRoot,
+      repo,
+      branch,
+      authForRemote,
+    );
     logger.log(
       `${workspaceRoot}/${repo}: on "${result.branch ?? 'unknown'}"` +
         (result.error ? ` (${result.error})` : ''),

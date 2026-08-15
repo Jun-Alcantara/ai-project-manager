@@ -17,7 +17,7 @@ import { CloneService } from './clone.service';
 import { CloneController } from './clone.controller';
 import { AuthModule } from '../auth/auth.module';
 import { UsersModule } from '../users/users.module';
-import { GitHubModule } from '../github/github.module';
+import { GitModule } from '../git/git.module';
 
 @Module({
   imports: [
@@ -31,7 +31,7 @@ import { GitHubModule } from '../github/github.module';
     ]),
     AuthModule,
     UsersModule,
-    GitHubModule,
+    GitModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

@@ -89,8 +89,6 @@ export type ModuleKey =
   | "users"
   | "slack"
   | "kanban"
-  | "opencode"
-  | "claude_code"
   | "agent_connection";
 
 export interface ModuleDefinition {
@@ -128,20 +126,24 @@ export interface AuthResponse {
   user: User;
 }
 
-export interface GitHubAccount {
+export type GitProviderKey = "github" | "bitbucket";
+
+export interface GitAccount {
   id: string;
   userId: string;
-  githubUserId: number;
+  provider: GitProviderKey;
+  providerAccountId: string;
   username: string;
   avatarUrl: string | null;
+  tokenType: string | null;
   createdAt: string;
   repositoryCount?: number;
 }
 
 export interface Repository {
   id: string;
-  githubAccountId: string;
-  githubRepoId: number;
+  gitAccountId: string;
+  providerRepoId: string;
   name: string;
   fullName: string;
   description: string | null;
@@ -604,35 +606,41 @@ export const api = {
     },
   },
 
-  github: {
+  git: {
     getAccounts() {
-      return request<GitHubAccount[]>("/api/github/accounts");
+      return request<GitAccount[]>("/api/git/accounts");
     },
 
-    connectWithToken(token: string) {
-      return request<GitHubAccount>("/api/github/accounts/token", {
+    connectGitHubToken(token: string) {
+      return request<GitAccount>("/api/git/accounts/github/token", {
         method: "POST",
         body: JSON.stringify({ token }),
       });
     },
 
+    connectBitbucketApiToken(email: string, apiToken: string) {
+      return request<GitAccount>("/api/git/accounts/bitbucket/api-token", {
+        method: "POST",
+        body: JSON.stringify({ email, apiToken }),
+      });
+    },
+
     disconnectAccount(accountId: string) {
-      return request<void>(`/api/github/accounts/${accountId}`, {
+      return request<void>(`/api/git/accounts/${accountId}`, {
         method: "DELETE",
       });
     },
 
     getRepositories(accountId: string) {
       return request<Repository[]>(
-        `/api/github/accounts/${accountId}/repositories`,
+        `/api/git/accounts/${accountId}/repositories`,
       );
     },
 
     syncRepositories(accountId: string) {
-      return request<Repository[]>(
-        `/api/github/accounts/${accountId}/sync`,
-        { method: "POST" },
-      );
+      return request<Repository[]>(`/api/git/accounts/${accountId}/sync`, {
+        method: "POST",
+      });
     },
   },
 
@@ -749,24 +757,6 @@ export const api = {
         token: token ?? "",
       });
       return `${API_BASE}/api/projects/${projectId}/chat/stream?${params.toString()}`;
-    },
-
-    getOpenCodeStreamUrl(projectId: string, message: string): string {
-      const token = getToken();
-      const params = new URLSearchParams({
-        message,
-        token: token ?? "",
-      });
-      return `${API_BASE}/api/projects/${projectId}/opencode/stream?${params.toString()}`;
-    },
-
-    getClaudeCodeStreamUrl(projectId: string, message: string): string {
-      const token = getToken();
-      const params = new URLSearchParams({
-        message,
-        token: token ?? "",
-      });
-      return `${API_BASE}/api/projects/${projectId}/claude-code/stream?${params.toString()}`;
     },
 
     saveFile(projectId: string, filePath: string, content: string) {

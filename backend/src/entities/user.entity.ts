@@ -8,7 +8,7 @@ import {
   JoinColumn,
   Index,
 } from 'typeorm';
-import { GitHubAccount } from './github-account.entity';
+import { GitAccount } from './git-account.entity';
 import { Role } from './role.entity';
 
 @Entity('users')
@@ -44,6 +44,6 @@ export class User {
   @CreateDateColumn()
   createdAt: Date;
 
-  @OneToMany(() => GitHubAccount, (account) => account.user)
-  githubAccounts: GitHubAccount[];
+  @OneToMany(() => GitAccount, (account) => account.user)
+  gitAccounts: GitAccount[];
 }

@@ -8,25 +8,26 @@ import {
   JoinColumn,
   Unique,
 } from 'typeorm';
-import { GitHubAccount } from './github-account.entity';
+import { GitAccount } from './git-account.entity';
 
 @Entity('repositories')
-@Unique(['githubAccountId', 'githubRepoId'])
+@Unique(['gitAccountId', 'providerRepoId'])
 export class Repository {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column()
-  githubAccountId: string;
+  gitAccountId: string;
 
-  @ManyToOne(() => GitHubAccount, (account) => account.repositories, {
+  @ManyToOne(() => GitAccount, (account) => account.repositories, {
     onDelete: 'CASCADE',
   })
-  @JoinColumn({ name: 'githubAccountId' })
-  githubAccount: GitHubAccount;
+  @JoinColumn({ name: 'gitAccountId' })
+  gitAccount: GitAccount;
 
+  /** Numeric on GitHub, a UUID on Bitbucket — stored as text either way. */
   @Column()
-  githubRepoId: number;
+  providerRepoId: string;
 
   @Column()
   name: string;
@@ -49,6 +50,7 @@ export class Repository {
   @Column({ nullable: true })
   language: string;
 
+  /** Always 0 for Bitbucket, which has no equivalent. */
   @Column({ default: 0 })
   starsCount: number;
 

@@ -23,11 +23,17 @@ import {
 } from "@heroicons/react/24/outline";
 import {
   api,
-  type GitHubAccount,
+  type GitAccount,
+  type GitProviderKey,
   type ProjectRepository,
   type ProjectRepositoryRole,
   type Repository,
 } from "@/lib/api";
+
+const PROVIDER_LABELS: Record<GitProviderKey, string> = {
+  github: "GitHub",
+  bitbucket: "Bitbucket",
+};
 import { CloneProgress } from "@/components/clone-progress";
 
 type Mode = "single" | "dual";
@@ -82,7 +88,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
   const [selections, setSelections] = useState<
     Record<string, SlotSelection>
   >({});
-  const [accounts, setAccounts] = useState<GitHubAccount[]>([]);
+  const [accounts, setAccounts] = useState<GitAccount[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
   const [reposByAccount, setReposByAccount] = useState<
     Record<string, ReposState>
@@ -128,7 +134,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
       });
 
       try {
-        const repos = await api.github.getRepositories(accountId);
+        const repos = await api.git.getRepositories(accountId);
         setReposByAccount((prev) => ({
           ...prev,
           [accountId]: { repos, loading: false, error: null },
@@ -157,7 +163,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
     const initialSelections: Record<string, SlotSelection> = {};
     for (const link of links) {
       initialSelections[link.role] = {
-        accountId: link.repository.githubAccountId,
+        accountId: link.repository.gitAccountId,
         repositoryId: link.repositoryId,
       };
     }
@@ -166,17 +172,17 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
 
     setAccountsLoading(true);
     try {
-      const data = await api.github.getAccounts();
+      const data = await api.git.getAccounts();
       setAccounts(data);
       const accountIds = new Set(
-        links.map((l) => l.repository.githubAccountId),
+        links.map((l) => l.repository.gitAccountId),
       );
       for (const id of accountIds) {
         void ensureRepos(id);
       }
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Failed to load GitHub accounts",
+        err instanceof Error ? err.message : "Failed to load connected accounts",
       );
     } finally {
       setAccountsLoading(false);
@@ -325,7 +331,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="shrink-0 text-muted transition-colors hover:text-foreground"
-                  aria-label="Open on GitHub"
+                  aria-label="Open repository"
                 >
                   <ArrowTopRightOnSquareIcon
                     aria-hidden="true"
@@ -341,7 +347,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
           <Card.Header>
             <Card.Title>Connect your project repository</Card.Title>
             <Card.Description>
-              Link a GitHub repository so we can set up your project files. You
+              Link a repository so we can set up your project files. You
               can choose a single repository or separate frontend and backend
               repositories.
             </Card.Description>
@@ -385,7 +391,7 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
               <p className="mt-1.5 text-sm leading-5 text-muted">
                 {step === "mode"
                   ? "Is this a single repository or a frontend/backend split?"
-                  : "Select the GitHub account and repository for each slot."}
+                  : "Select the account and repository for each slot."}
               </p>
             </Modal.Header>
             <Modal.Body className="flex flex-col gap-4">
@@ -427,9 +433,10 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
                 <Alert status="warning">
                   <Alert.Indicator />
                   <Alert.Content>
-                    <Alert.Title>No GitHub accounts connected</Alert.Title>
+                    <Alert.Title>No accounts connected</Alert.Title>
                     <Alert.Description>
-                      Connect a GitHub account from the Repositories page first.
+                      Connect a GitHub or Bitbucket account from the Repositories page
+                      first.
                     </Alert.Description>
                   </Alert.Content>
                 </Alert>
@@ -457,13 +464,13 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
 
                         <Select
                           fullWidth
-                          placeholder="Select a GitHub account"
+                          placeholder="Select an account"
                           value={accountId}
                           onChange={(value) =>
                             setSlotAccount(slot.role, value as string | null)
                           }
                         >
-                          <Label>GitHub account</Label>
+                          <Label>Account</Label>
                           <Select.Trigger>
                             <Select.Value />
                             <Select.Indicator />
@@ -474,9 +481,13 @@ export function ProjectRepositories({ projectId }: { projectId: string }) {
                                 <ListBox.Item
                                   key={account.id}
                                   id={account.id}
-                                  textValue={account.username}
+                                  textValue={`${account.username} (${PROVIDER_LABELS[account.provider] ?? account.provider})`}
                                 >
                                   {account.username}
+                                  <span className="ml-2 text-xs text-muted">
+                                    {PROVIDER_LABELS[account.provider] ??
+                                      account.provider}
+                                  </span>
                                   <ListBox.ItemIndicator />
                                 </ListBox.Item>
                               ))}

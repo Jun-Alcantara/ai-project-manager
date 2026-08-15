@@ -1,0 +1,123 @@
+# Render Blueprint. Deploy with: New > Blueprint, pointed at this repo.
+# https://render.com/docs/blueprint-spec
+#
+# Secrets (API keys, OAuth credentials) are deliberately marked `sync: false`
+# so they are never committed here — Render prompts for them on first deploy.
+
+databases:
+  - name: apm-postgres
+    databaseName: ai_project_manager
+    user: apm
+    plan: basic-256mb
+
+services:
+  # ---------------------------------------------------------------- backend
+  - type: web
+    name: apm-backend
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /
+    # Uploads are served off disk (main.ts:27), so they must survive redeploys.
+    # Without this every attachment is lost on each deploy.
+    disk:
+      name: apm-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_HOST
+        fromDatabase:
+          name: apm-postgres
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: apm-postgres
+          property: port
+      - key: DB_USERNAME
+        fromDatabase:
+          name: apm-postgres
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: apm-postgres
+          property: password
+      - key: DB_DATABASE
+        fromDatabase:
+          name: apm-postgres
+          property: database
+      # Schema is created from the entities on boot. Fine to start with; turn
+      # this off and switch to migrations once there is real data to lose.
+      - key: DB_SYNCHRONIZE
+        value: "true"
+      - key: UPLOADS_DIR
+        value: /data/uploads
+      - key: WORKSPACE_ROOT
+        value: /data/workspaces
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      # Must be exactly 32 characters — generateValue produces a longer random
+      # string, so set this one by hand.
+      - key: ENCRYPTION_KEY
+        sync: false
+      # Used as the CORS origin (main.ts:14), so it needs the scheme. Render's
+      # `fromService property: host` returns a bare hostname, so set this by
+      # hand after the first deploy: https://apm-frontend.onrender.com
+      - key: FRONTEND_URL
+        sync: false
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      # The agents use the Anthropic SDK against an Anthropic-compatible
+      # endpoint. This deployment points it at DeepSeek, so the key below must
+      # be a DeepSeek key. Drop ANTHROPIC_BASE_URL to talk to Anthropic itself.
+      - key: ANTHROPIC_BASE_URL
+        value: https://api.deepseek.com/anthropic
+      - key: AI_MODEL
+        value: deepseek-v4-pro
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CALLBACK_URL
+        sync: false
+      - key: SLACK_CLIENT_ID
+        sync: false
+      - key: SLACK_CLIENT_SECRET
+        sync: false
+      - key: SLACK_SIGNING_SECRET
+        sync: false
+      - key: SLACK_REDIRECT_URI
+        sync: false
+
+  # --------------------------------------------------------------- frontend
+  - type: web
+    name: apm-frontend
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Inlined into the client bundle at build time — Render passes service env
+      # vars to `docker build` as build args, which the Dockerfile's matching
+      # ARG picks up. Needs the scheme, so set it by hand after the backend's
+      # first deploy: https://apm-backend.onrender.com
+      #
+      # Changing it later requires a rebuild, not just a restart. And if it is
+      # ever unset the app silently falls back to http://localhost:3001
+      # (frontend/src/lib/api.ts:1) rather than failing loudly.
+      - key: NEXT_PUBLIC_API_URL
+        sync: false

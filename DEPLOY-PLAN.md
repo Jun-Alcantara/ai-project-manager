@@ -1,0 +1,263 @@
+# Deploy plan — Render
+
+Target: backend (Nest) + frontend (Next) + Postgres on Render, uploads on S3,
+AI agents running in-process via the Anthropic SDK.
+
+Four Render resources: backend web service (with a persistent disk), frontend
+web service, Postgres, and nothing else. S3 lives outside Render.
+
+---
+
+## Phase 1 — Repo hygiene ✅ DONE (commit `37176fce`)
+
+- Untracked `backend/node_modules` (37,192 files, ~3.6M lines) and
+  `.playwright-mcp/` (6 files). Working tree untouched — `--cached` only.
+- Rewrote the root `.gitignore`. The cause of the leak was `./backend/node_modules`;
+  a leading `./` is not valid gitignore syntax, so the rule matched nothing.
+- History **not** rewritten. The blobs stay in `.git` (59 MB, tolerable) rather
+  than forcing a force-push and a re-clone everywhere.
+- Correction to the earlier draft of this plan: `backend/dist` was never
+  tracked. The 14,043 "dist" files were `dist/` directories *inside*
+  `node_modules`, so they're covered by the same removal.
+
+### 1.4 Rotate leaked credentials — OUTSTANDING, needs you
+
+`backend/.env` was committed in `ffe403e0` and removed in `99994c31`. It is not
+tracked now, but the values are still readable in history and history is not
+being rewritten. These were real, not placeholders, and must be rotated before
+the repo is exposed any further:
+
+- `DEEPSEEK_API_KEY` (`sk-5e8…`) — revoke in the DeepSeek console
+- `SLACK_CLIENT_SECRET` (`6613a6…`) — regenerate in the Slack app config
+- `SLACK_SIGNING_SECRET` (`cb9a97…`) — regenerate in the Slack app config
+- `DB_PASSWORD` — a local dev password, harmless, ignore
+
+`JWT_SECRET`, `ENCRYPTION_KEY`, and the `GITHUB_*` values in that file were
+still `your-…` placeholders, so nothing to rotate there.
+
+Rotating is enough here — the repo is private. The DeepSeek key is still the
+one in use, so that rotation matters most. If the repo is ever made public,
+scrub history first.
+
+---
+
+## Phase 2 — Code changes for production ✅ DONE (uncommitted)
+
+All seven items are in the working tree. `npm run build` passes in both apps.
+
+### 2.1 CLI agent runners removed ✅
+
+Deleted `opencode-runner.ts`, `claude-code-runner.ts`, `engine/opencode.engine.ts`
+and `tools/explore-codebase.tool.ts`; dropped the two SSE endpoints and their
+service methods, the `@opencode-ai/sdk` dependency, the `opencode` and
+`claude_code` module keys, and the two frontend pages behind them.
+
+`explore_codebase` turned out to be already unwired — `PLAN-remove-explore-codebase.md`
+had been applied except for deleting the file.
+
+The `agent_connection` module is deliberately kept: that is a person pointing
+their own Claude Code at the project over MCP, which is a different feature from
+the server running a CLI.
+
+**Data note:** existing `roles.permissions` rows still contain `opencode` /
+`claude_code` keys. `isModuleKey` filters unknown keys, so they are inert. No
+migration.
+
+### 2.2 Engine config made vendor-explicit ✅
+
+**DeepSeek stays the provider.** The Anthropic SDK is the client; DeepSeek's
+Anthropic-compatible endpoint is the server. What changed is that the vendor is
+now stated in configuration instead of hidden in a code default.
+
+- `getApiKey()` reads `ANTHROPIC_API_KEY`, falling back to `DEEPSEEK_API_KEY`.
+  One name for "the key for whatever endpoint we point at", with the old name
+  still honoured so existing `.env` files keep working.
+- `ANTHROPIC_BASE_URL` no longer defaults to DeepSeek **in code**. It is set
+  explicitly to `https://api.deepseek.com/anthropic` in `render.yaml` and
+  `.env.example`. The old fallback meant a deploy that set only the key would
+  silently ship it to whichever vendor was hardcoded.
+- `AI_MODEL` stays `deepseek-v4-pro`.
+- The dead `deepseekApiKey` / `deepseekModel` fields are gone from
+  `ToolExecutionContext` and the engine — they only ever fed `explore_codebase`.
+
+Switching to Anthropic later is two env vars: an `sk-ant-…` key and dropping
+`ANTHROPIC_BASE_URL`. No code change.
+
+### 2.3 Uploads on S3 ✅
+
+`UploadsService` writes to S3 when `S3_BUCKET` is set and to disk when it is
+not, so local dev needs no AWS. The static `/uploads` mount is gone from
+`main.ts`.
+
+The stored URL stays permanent (`/api/uploads/<key>`) and the API 302s to a
+freshly signed 15-minute URL per request. A presigned URL could not be stored:
+attachment URLs are written into task descriptions and outlive any signature.
+A `LegacyUploadsController` keeps pre-existing `/uploads/<key>` URLs resolving.
+
+### 2.4 Migrations replace `DB_SYNCHRONIZE` ✅
+
+Added `src/data-source.ts`, `src/migrations/`, and `typeorm` / `migration:*`
+npm scripts. `synchronize` now defaults **off**; `migrationsRun` defaults on, so
+Render applies migrations at boot with no pre-deploy command. Also added an
+optional `DB_SSL` for external connection strings.
+
+The baseline `1786758316220-InitSchema` was generated against a scratch
+database so it contains the whole schema, then verified by running both
+migrations against an empty database: 24 tables, clean.
+
+### 2.5 pgvector ✅
+
+`1755000000000-EnablePgvector` runs first and does `CREATE EXTENSION IF NOT
+EXISTS vector`. It has to precede the schema — `task_embedding_chunks.embedding`
+is a `vector` column and the type does not exist without it.
+
+### 2.6 Shallow clones and eviction ✅
+
+`git clone` now takes `--depth 1 --single-branch` (`CLONE_DEPTH=0` for full
+history). Safe because `checkoutTaskBranch` already fetches branches with its
+own `--depth 1` refspec rather than relying on the clone's refs.
+
+`evictStaleWorkspaces()` runs before each clone: drops workspaces idle beyond
+`WORKSPACE_RETENTION_DAYS` (14), then oldest-first until the base directory is
+under `WORKSPACE_MAX_GB` (8). Never touches a running session, never fails the
+clone that triggered it.
+
+### 2.7 SSE heartbeat ✅ — already present
+
+All eight SSE endpoints already write `: keepalive` on a 15s interval, well
+inside Render's ~100s idle cut-off. No change needed.
+
+---
+
+## Phase 3 — Update `render.yaml`
+
+The blueprint at the repo root is structurally right; these values need to
+change:
+
+| Field | Now | Change to |
+|---|---|---|
+| backend `plan` | `starter` | `standard` — 512 MB will OOM on a clone + agent loop |
+| database `plan` | `basic-256mb` | `basic-1gb` |
+| `DB_SYNCHRONIZE` | `"true"` | `"false"` |
+| disk `sizeGB` | 5 | 10 |
+| `UPLOADS_DIR` | `/data/uploads` | remove |
+| `DEEPSEEK_API_KEY` | `sync: false` | replaced by `ANTHROPIC_API_KEY` (`sync: false`) — set it to your DeepSeek key |
+| `ANTHROPIC_BASE_URL` | `sync: false` | pinned to `https://api.deepseek.com/anthropic` |
+| `AI_MODEL` | `sync: false` | pinned to `deepseek-v4-pro` |
+| — | — | add `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
+| — | — | add `region:` to every service so they share a private network |
+
+`healthCheckPath: /` is correct — `AppController.getHello()`
+(`backend/src/app.controller.ts:21`) is an unauthenticated `GET /`.
+
+---
+
+## Phase 4 — Get it onto GitHub
+
+1. Commit Phase 1 on its own.
+2. Commit Phase 2 + 3 (can be several commits).
+3. Merge `feat/role-based-module-permissions` into `main`. Render's blueprint
+   will track a branch — `main` is the sane choice.
+4. Push. Confirm `origin` is `git@github.com:Jun-Alcantara/ai-project-manager.git`
+   and not the `cloud-context` remote.
+
+---
+
+## Phase 5 — AWS setup (before touching Render)
+
+1. Create an S3 bucket in the region closest to your Render region.
+2. Block all public access; the app serves presigned URLs.
+3. CORS rule allowing `PUT`/`GET` from the frontend origin.
+4. IAM user scoped to `s3:GetObject`/`PutObject`/`DeleteObject` on that bucket
+   only. Save the access key pair for Phase 6.
+
+---
+
+## Phase 6 — Render
+
+### 6.1 Connect GitHub
+
+Dashboard → authorize the Render GitHub App and grant it access to the
+`ai-project-manager` repo specifically, not all repos.
+
+### 6.2 Deploy the blueprint
+
+**New → Blueprint**, point at the repo, pick the `main` branch. Render reads
+`render.yaml` and proposes: `apm-postgres`, `apm-backend` (with disk), and
+`apm-frontend`.
+
+It will prompt for every `sync: false` var. Have these ready:
+
+- `ANTHROPIC_API_KEY` — your **DeepSeek** key (base URL and model are already
+  pinned in the blueprint, so they are not prompted for)
+- `ENCRYPTION_KEY` — **exactly 32 characters**; `generateValue` produces a
+  longer string, so set this by hand
+- `SUPER_ADMIN_EMAIL`
+- `GEMINI_API_KEY`
+- `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+- GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
+- Slack (optional at first): `SLACK_*`
+- `FRONTEND_URL` and `NEXT_PUBLIC_API_URL` — see 6.4, these are chicken-and-egg
+
+### 6.3 Enable pgvector
+
+Once Postgres is up, connect with the external connection string from its
+dashboard page and run:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+Do this before the backend's first successful boot, or semantic search
+degrades silently (the service logs a warning and carries on).
+
+### 6.4 Resolve the URL cycle
+
+Neither service knows the other's URL until both exist. First deploy will be
+partly broken; that's expected.
+
+1. Let both services deploy once and note their assigned URLs
+   (`https://apm-backend.onrender.com`, `https://apm-frontend.onrender.com`).
+2. Set backend `FRONTEND_URL` to the frontend URL **with scheme** — it's the
+   CORS origin (`backend/src/main.ts:14`).
+3. Set frontend `NEXT_PUBLIC_API_URL` to the backend URL with scheme. This one
+   is baked into the client bundle at build time
+   (`frontend/Dockerfile`), so it needs a **rebuild**, not a restart. If it's
+   ever unset the app silently falls back to `http://localhost:3001`
+   (`frontend/src/lib/api.ts:1`).
+4. Redeploy both.
+
+### 6.5 Update OAuth callbacks
+
+- GitHub OAuth app → callback `https://apm-backend.onrender.com/api/auth/github/callback`,
+  and set `GITHUB_CALLBACK_URL` to match.
+- Slack app → redirect `https://apm-backend.onrender.com/api/slack/oauth/callback`,
+  matching `SLACK_REDIRECT_URI`.
+
+---
+
+## Phase 7 — Verify
+
+- [ ] `GET /` on the backend returns 200 (the health check is green)
+- [ ] Frontend loads and can log in — proves CORS + `NEXT_PUBLIC_API_URL`
+- [ ] Create a project and clone a repo — proves the disk, `git`, and creds
+- [ ] Upload an attachment and reload it — proves S3 + presigned URLs
+- [ ] Run an agent chat turn — proves `ANTHROPIC_API_KEY` and tool sandboxing
+- [ ] Let one agent turn run past 100s — proves the SSE heartbeat
+- [ ] Embed a ticket and search it — proves pgvector
+- [ ] Redeploy the backend and confirm a cloned workspace survived — proves the
+      disk is actually mounted at `/data`
+
+---
+
+## Known limits of this setup
+
+- The disk pins the backend to **one instance** and rules out zero-downtime
+  deploys — Render stops the old instance before starting the new one. Accepted
+  deliberately: agent runs stream SSE from the process that spawns them, so
+  splitting out a worker means adding a queue and a stream relay. Not worth it
+  yet.
+- A browser disconnect mid-agent-run kills the run. That's the thing a worker
+  would fix.
+- Costs roughly $57/mo of Render, plus Anthropic API usage, which will dominate.
+  Set a spend limit on the API key.

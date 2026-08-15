@@ -1,12 +1,15 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ProjectsService } from './projects.service';
-import { GitHubService } from '../github/github.service';
+import { GitService, stripCredentials } from '../git/git.service';
 import type { ProjectRepository } from '../entities/project-repository.entity';
-import { resolveWorkspaceRoot } from '../common/workspace-path';
+import {
+  resolveWorkspaceBase,
+  resolveWorkspaceRoot,
+} from '../common/workspace-path';
 
 export type CloneJobStatus = 'pending' | 'cloning' | 'cloned' | 'failed';
 export type CloneSessionStatus =
@@ -89,7 +92,7 @@ export class CloneService {
 
   constructor(
     private readonly projectsService: ProjectsService,
-    private readonly githubService: GitHubService,
+    private readonly gitService: GitService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -171,6 +174,10 @@ export class CloneService {
     }
     fs.mkdirSync(workspacePath, { recursive: true });
 
+    // The disk is fixed-size and never shrinks, so make room before writing
+    // rather than discovering it is full mid-clone.
+    this.evictStaleWorkspaces(projectId);
+
     // Clone sequentially: non-backend first (single/frontend), then backend
     const primaryLinks = links.filter((l) => l.role !== 'backend');
     const backendLinks = links.filter((l) => l.role === 'backend');
@@ -246,19 +253,22 @@ export class CloneService {
     const session = this.sessions.get(projectId);
     if (session?.status === 'cancelled') return;
 
-    const token = this.githubService.decryptToken(
-      link.repository.githubAccount.accessTokenEncrypted,
+    const authedUrl = this.gitService.buildAuthenticatedCloneUrl(
+      link.repository.gitAccount,
+      link.repository.cloneUrl,
     );
-    const repoUrl = new URL(link.repository.cloneUrl);
-    const authedUrl = `https://${token}@${repoUrl.host}${repoUrl.pathname}`;
 
     const targetDir = getCloneDir(workspaceRoot, link.role);
     const logPath = path.join(workspaceRoot, `${link.role}.log`);
 
     return new Promise((resolve, reject) => {
-      const proc = spawn('git', ['clone', '--progress', authedUrl, targetDir], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const proc = spawn(
+        'git',
+        ['clone', ...this.cloneArgs(), authedUrl, targetDir],
+        {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
 
       const appendLog = (line: string) => {
         try {
@@ -295,6 +305,18 @@ export class CloneService {
 
       proc.on('close', (code) => {
         if (code === 0) {
+          // git persists whatever URL it was handed as origin, so the token
+          // would otherwise sit in .git/config for the life of the checkout.
+          const cleaned = this.resetOrigin(
+            targetDir,
+            stripCredentials(link.repository.cloneUrl),
+          );
+          if (!cleaned) {
+            appendLog(
+              'WARNING: could not rewrite origin; it may still contain a token.',
+            );
+          }
+
           job.status = 'cloned';
           job.endTime = new Date().toISOString();
           this.broadcast(projectId, {
@@ -317,6 +339,113 @@ export class CloneService {
         }
       });
     });
+  }
+
+  /**
+   * Arguments for `git clone`, minus the URL and target.
+   *
+   * Shallow by default. Agents read the working tree, and `checkoutTaskBranch`
+   * pulls any branch it needs with its own `fetch --depth 1`, so history is
+   * dead weight on a metered disk. Set CLONE_DEPTH=0 for a full clone if some
+   * repository genuinely needs one.
+   */
+  private cloneArgs(): string[] {
+    const depth = Number(this.configService.get<string>('CLONE_DEPTH', '1'));
+    if (!Number.isFinite(depth) || depth <= 0) {
+      return ['--progress'];
+    }
+    return ['--progress', '--depth', String(depth), '--single-branch'];
+  }
+
+  /**
+   * Deletes workspaces that have gone cold, then keeps deleting the oldest
+   * until the base directory fits its budget. `keepProjectId` is the clone
+   * about to run, and is never a candidate.
+   *
+   * Best-effort throughout: failing to reclaim space must not fail the clone
+   * that triggered the sweep.
+   */
+  private evictStaleWorkspaces(keepProjectId: string): void {
+    const base = resolveWorkspaceBase(
+      this.configService.get<string>('WORKSPACE_ROOT'),
+    );
+    const maxAgeDays = Number(
+      this.configService.get<string>('WORKSPACE_RETENTION_DAYS', '14'),
+    );
+    const maxBytes =
+      Number(this.configService.get<string>('WORKSPACE_MAX_GB', '8')) *
+      1024 ** 3;
+
+    let entries: { id: string; dir: string; mtimeMs: number; bytes: number }[];
+    try {
+      entries = fs
+        .readdirSync(base, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && e.name !== keepProjectId)
+        .map((e) => {
+          const dir = path.join(base, e.name);
+          return {
+            id: e.name,
+            dir,
+            mtimeMs: fs.statSync(dir).mtimeMs,
+            bytes: this.dirSize(dir),
+          };
+        });
+    } catch {
+      return; // Base directory missing or unreadable — nothing to sweep.
+    }
+
+    const drop = (
+      entry: { id: string; dir: string },
+      reason: string,
+    ): boolean => {
+      if (this.sessions.get(entry.id)?.status === 'running') return false;
+      try {
+        fs.rmSync(entry.dir, { recursive: true, force: true });
+        this.logger.log(`Evicted workspace ${entry.id} (${reason})`);
+        return true;
+      } catch (err) {
+        this.logger.warn(
+          `Could not evict workspace ${entry.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        return false;
+      }
+    };
+
+    const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+    const live = entries.filter(
+      (e) => !(e.mtimeMs < cutoff && drop(e, `idle > ${maxAgeDays}d`)),
+    );
+
+    // Oldest first, until the remainder fits.
+    live.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let total = live.reduce((sum, e) => sum + e.bytes, 0);
+    for (const entry of live) {
+      if (total <= maxBytes) break;
+      if (drop(entry, 'over the disk budget')) total -= entry.bytes;
+    }
+  }
+
+  /** Size of a directory in bytes. Returns 0 if it cannot be measured. */
+  private dirSize(dir: string): number {
+    const result = spawnSync('du', ['-sb', dir], { encoding: 'utf8' });
+    if (result.status !== 0) return 0;
+    return Number(String(result.stdout).split('\t')[0]) || 0;
+  }
+
+  /** Points origin at a credential-free URL. Returns false if git refused. */
+  private resetOrigin(repoDir: string, cleanUrl: string): boolean {
+    const result = spawnSync(
+      'git',
+      ['-C', repoDir, 'remote', 'set-url', 'origin', cleanUrl],
+      { stdio: 'ignore' },
+    );
+    if (result.status !== 0) {
+      this.logger.warn(`Could not rewrite origin in ${repoDir}`);
+      return false;
+    }
+    return true;
   }
 
   private writeSessionManifest(

@@ -25,13 +25,28 @@ import {
   StarIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import { api, type GitHubAccount, type Repository } from "@/lib/api";
+import {
+  api,
+  type GitAccount,
+  type GitProviderKey,
+  type Repository,
+} from "@/lib/api";
 
 const TOKEN_CREATE_URL =
   "https://github.com/settings/tokens/new?description=AI+Project+Manager&scopes=repo,read:user";
 
+// Bitbucket app passwords were disabled on 9 June 2026; scoped Atlassian API
+// tokens replaced them.
+const BITBUCKET_API_TOKEN_URL =
+  "https://id.atlassian.com/manage-profile/security/api-tokens";
+
+const PROVIDER_LABELS: Record<GitProviderKey, string> = {
+  github: "GitHub",
+  bitbucket: "Bitbucket",
+};
+
 interface AccountWithRepos {
-  account: GitHubAccount;
+  account: GitAccount;
   repositories: Repository[];
   loading: boolean;
   error: string | null;
@@ -50,11 +65,17 @@ export default function RepositoriesPage() {
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [tokenSuccess, setTokenSuccess] = useState<string | null>(null);
 
+  const [isBitbucketModalOpen, setIsBitbucketModalOpen] = useState(false);
+  const [bitbucketEmail, setBitbucketEmail] = useState("");
+  const [bitbucketToken, setBitbucketToken] = useState("");
+  const [bitbucketSubmitting, setBitbucketSubmitting] = useState(false);
+  const [bitbucketError, setBitbucketError] = useState<string | null>(null);
+
   const toastMessage = searchParams.get("connected");
   const errorParam = searchParams.get("error");
 
   const loadAccounts = useCallback(async () => {
-    const data = await api.github.getAccounts();
+    const data = await api.git.getAccounts();
     setAccounts(
       data.map((account) => ({
         account,
@@ -71,7 +92,7 @@ export default function RepositoriesPage() {
 
     async function load() {
       try {
-        const data = await api.github.getAccounts();
+        const data = await api.git.getAccounts();
         if (!cancelled) {
           setAccounts(
             data.map((account) => ({
@@ -110,6 +131,41 @@ export default function RepositoriesPage() {
       setTokenError(null);
       setTokenSuccess(null);
       setIsTokenModalOpen(true);
+    } else if (key === "bitbucket") {
+      setBitbucketEmail("");
+      setBitbucketToken("");
+      setBitbucketError(null);
+      setTokenSuccess(null);
+      setIsBitbucketModalOpen(true);
+    }
+  };
+
+  const handleBitbucketSubmit = async () => {
+    if (!bitbucketEmail.trim() || !bitbucketToken.trim()) {
+      setBitbucketError("Enter your Atlassian account email and API token.");
+      return;
+    }
+
+    setBitbucketSubmitting(true);
+    setBitbucketError(null);
+    setTokenSuccess(null);
+
+    try {
+      const account = await api.git.connectBitbucketApiToken(
+        bitbucketEmail.trim(),
+        bitbucketToken.trim(),
+      );
+      await loadAccounts();
+      setTokenSuccess(`Connected as ${account.username}. Repositories synced.`);
+      setBitbucketEmail("");
+      setBitbucketToken("");
+      setIsBitbucketModalOpen(false);
+    } catch (err) {
+      setBitbucketError(
+        err instanceof Error ? err.message : "Failed to connect to Bitbucket",
+      );
+    } finally {
+      setBitbucketSubmitting(false);
     }
   };
 
@@ -124,7 +180,7 @@ export default function RepositoriesPage() {
     setTokenSuccess(null);
 
     try {
-      const account = await api.github.connectWithToken(tokenValue.trim());
+      const account = await api.git.connectGitHubToken(tokenValue.trim());
       await loadAccounts();
       setTokenSuccess(`Connected as ${account.username}. Repositories synced.`);
       setTokenValue("");
@@ -149,7 +205,7 @@ export default function RepositoriesPage() {
       );
 
       try {
-        const repos = await api.github.getRepositories(item.account.id);
+        const repos = await api.git.getRepositories(item.account.id);
         setAccounts((prev) =>
           prev.map((a, i) =>
             i === index ? { ...a, repositories: repos, loading: false } : a,
@@ -188,7 +244,7 @@ export default function RepositoriesPage() {
     );
 
     try {
-      const repos = await api.github.syncRepositories(accountId);
+      const repos = await api.git.syncRepositories(accountId);
       setAccounts((prev) =>
         prev.map((a, i) =>
           i === index
@@ -228,7 +284,7 @@ export default function RepositoriesPage() {
     }
 
     try {
-      await api.github.disconnectAccount(account.id);
+      await api.git.disconnectAccount(account.id);
       setAccounts((prev) => prev.filter((_, i) => i !== index));
     } catch (err) {
       setGlobalError(
@@ -253,7 +309,7 @@ export default function RepositoriesPage() {
             Repositories
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Connect your GitHub account to access repositories.
+            Connect a GitHub or Bitbucket account to access repositories.
           </p>
         </div>
 
@@ -264,13 +320,19 @@ export default function RepositoriesPage() {
           <Dropdown.Popover>
             <Dropdown.Menu onAction={handleConnectAction}>
               <Dropdown.Item id="oauth" textValue="Connect with GitHub OAuth">
-                Connect with OAuth
+                Connect with GitHub OAuth
               </Dropdown.Item>
               <Dropdown.Item
                 id="token"
-                textValue="Connect with a personal access token"
+                textValue="Connect with a GitHub personal access token"
               >
-                Connect with Token
+                Connect with GitHub Token
+              </Dropdown.Item>
+              <Dropdown.Item
+                id="bitbucket"
+                textValue="Connect Bitbucket with an app password"
+              >
+                Connect Bitbucket
               </Dropdown.Item>
             </Dropdown.Menu>
           </Dropdown.Popover>
@@ -281,7 +343,7 @@ export default function RepositoriesPage() {
         <Alert status="success">
           <Alert.Indicator />
           <Alert.Content>
-            <Alert.Title>GitHub account connected</Alert.Title>
+            <Alert.Title>Account connected</Alert.Title>
             <Alert.Description>{tokenSuccess}</Alert.Description>
           </Alert.Content>
         </Alert>
@@ -327,7 +389,8 @@ export default function RepositoriesPage() {
             </div>
             <Card.Title className="text-lg">No connected accounts</Card.Title>
             <Card.Description>
-              Connect a GitHub account to see your repositories here.
+              Connect a GitHub or Bitbucket account to see your repositories
+              here.
             </Card.Description>
           </Card.Content>
         </Card>
@@ -353,7 +416,9 @@ export default function RepositoriesPage() {
                     {item.account.username}
                   </p>
                   <p className="text-xs text-muted">
-                    GitHub &middot;{" "}
+                    {PROVIDER_LABELS[item.account.provider] ??
+                      item.account.provider}{" "}
+                    &middot;{" "}
                     {item.account.repositoryCount ?? 0}{" "}
                     {(item.account.repositoryCount ?? 0) === 1
                       ? "repository"
@@ -540,6 +605,107 @@ export default function RepositoriesPage() {
                 onPress={handleTokenSubmit}
               >
                 {tokenSubmitting ? "Connecting..." : "Connect"}
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+
+      <Modal.Backdrop
+        isOpen={isBitbucketModalOpen}
+        onOpenChange={(open) => {
+          setIsBitbucketModalOpen(open);
+          if (!open) {
+            setBitbucketError(null);
+          }
+        }}
+      >
+        <Modal.Container placement="center">
+          <Modal.Dialog className="sm:max-w-md">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Icon className="bg-default text-foreground">
+                <KeyIcon aria-hidden="true" className="size-5" />
+              </Modal.Icon>
+              <Modal.Heading>Connect Bitbucket</Modal.Heading>
+              <p className="mt-1.5 text-sm leading-5 text-muted">
+                Bitbucket authenticates with a scoped Atlassian API token tied
+                to your account email. Create one, then paste it below.
+              </p>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-4">
+              <a
+                href={BITBUCKET_API_TOKEN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm transition-colors hover:bg-surface-secondary"
+              >
+                <span className="flex flex-col">
+                  <span className="font-medium text-foreground">
+                    Create an API token on your Atlassian account
+                  </span>
+                  <span className="text-xs text-muted">
+                    Choose &ldquo;Create API token with scopes&rdquo;, pick
+                    Bitbucket, then tick <code>read:account</code>,{" "}
+                    <code>read:user:bitbucket</code>,{" "}
+                    <code>read:workspace:bitbucket</code> and{" "}
+                    <code>read:repository:bitbucket</code> &mdash; all four are
+                    needed to list your repositories.
+                  </span>
+                </span>
+                <ArrowTopRightOnSquareIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted"
+                />
+              </a>
+
+              <TextField
+                fullWidth
+                name="bitbucketEmail"
+                type="email"
+                value={bitbucketEmail}
+                onChange={setBitbucketEmail}
+                isInvalid={!!bitbucketError}
+              >
+                <Label>Atlassian account email</Label>
+                <Input
+                  placeholder="you@example.com"
+                  className="border border-border"
+                  autoComplete="off"
+                />
+              </TextField>
+
+              <TextField
+                fullWidth
+                name="bitbucketApiToken"
+                type="password"
+                value={bitbucketToken}
+                onChange={setBitbucketToken}
+                isInvalid={!!bitbucketError}
+              >
+                <Label>API token</Label>
+                <Input
+                  placeholder="ATATT..."
+                  className="border border-border"
+                  autoComplete="off"
+                />
+                {bitbucketError && <FieldError>{bitbucketError}</FieldError>}
+              </TextField>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button
+                slot="close"
+                variant="secondary"
+                isDisabled={bitbucketSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                isPending={bitbucketSubmitting}
+                onPress={handleBitbucketSubmit}
+              >
+                {bitbucketSubmitting ? "Connecting..." : "Connect"}
               </Button>
             </Modal.Footer>
           </Modal.Dialog>

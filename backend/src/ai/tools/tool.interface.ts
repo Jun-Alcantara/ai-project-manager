@@ -1,7 +1,5 @@
 export interface ToolExecutionContext {
   workspaceRoot: string;
-  deepseekApiKey?: string;
-  deepseekModel?: string;
   projectId?: string;
 }
 
