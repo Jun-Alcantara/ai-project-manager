@@ -163,10 +163,13 @@ downgraded — so this is the safe direction to start from. What to watch:
 
 The disk stays at 10 GB — disks can grow but never shrink, and it's ~$2.50/mo.
 
-**Region.** All three resources must sit in the same region — the backend
-reaches Postgres over Render's private network and that does not span regions.
-`oregon` is Render's default and has every plan type. Change all three together
-if your users are closer to `singapore` or `frankfurt`.
+**Region: `singapore`.** Users are in Australia, and Render has no Australia
+region — the five are oregon, ohio, virginia, frankfurt, singapore. Sydney to
+Singapore is roughly 90-120ms against 180-200ms to Oregon.
+
+All three resources must sit in the same region: the backend reaches Postgres
+over Render's private network and that does not span regions. Change them
+together or not at all.
 
 **`PUBLIC_API_URL` is the one to get right the first time.** It is baked into
 attachment URLs, which are stored inside task descriptions. Changing it later
@@ -191,7 +194,10 @@ orphans every attachment uploaded before the change.
 
 ## Phase 5 — AWS setup (before touching Render)
 
-1. Create an S3 bucket in the region closest to your Render region.
+1. Create the S3 bucket in **ap-southeast-1 (Singapore)**, matching the Render
+   region. Co-locating it with the backend keeps both the upload PUT and the
+   redirect GET on one hop; a Sydney bucket would only help if the browser
+   fetched objects without going through the API first, which it does not.
 2. Block all public access; the app serves presigned URLs.
 3. CORS rule allowing `PUT`/`GET` from the frontend origin.
 4. IAM user scoped to `s3:GetObject`/`PutObject`/`DeleteObject` on that bucket

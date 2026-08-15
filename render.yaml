@@ -4,15 +4,19 @@
 # Secrets (API keys, OAuth credentials) are deliberately marked `sync: false`
 # so they are never committed here — Render prompts for them on first deploy.
 #
-# Every resource is pinned to the same region. They must match: the backend
-# reaches Postgres over Render's private network, which does not span regions.
-# Change all three together if your users are closer to singapore/frankfurt.
+# Every resource is pinned to singapore, the closest Render region to
+# Australian users — Render has no Australia region (oregon, ohio, virginia,
+# frankfurt, singapore are the five). Sydney to Singapore is roughly 90-120ms
+# against 180-200ms to Oregon.
+#
+# All three must match: the backend reaches Postgres over Render's private
+# network, and that does not span regions. Change them together or not at all.
 
 databases:
   - name: apm-postgres
     databaseName: ai_project_manager
     user: apm
-    region: oregon
+    region: singapore
     # Starting small deliberately, to prove the deploy out. Expect this to be
     # tight once pgvector is doing HNSW lookups alongside the ordinary
     # workload — upgrade to basic-1gb when search or writes start crawling.
@@ -25,7 +29,7 @@ services:
   - type: web
     name: apm-backend
     runtime: docker
-    region: oregon
+    region: singapore
     # Starting on starter (512MB) to prove the deploy out. This is the first
     # thing to raise if something misbehaves: a `git clone` and an agent
     # tool-loop in the same 512MB instance is where an OOM will come from.
@@ -156,7 +160,7 @@ services:
   - type: web
     name: apm-frontend
     runtime: docker
-    region: oregon
+    region: singapore
     plan: starter
     dockerfilePath: ./frontend/Dockerfile
     dockerContext: ./frontend
