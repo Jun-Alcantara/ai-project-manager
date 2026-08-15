@@ -74,6 +74,17 @@ Back the target up first, then:
 
 It is one transaction: it lands whole or not at all.
 
+## Re-running it
+
+Safe, and idempotent — but understand why. Step 2 deletes the target's users by
+email, and `users` cascades to `projects`, `git_accounts`, `project_members`,
+`workspace_links` and the rest, so a second run wipes the first run's data and
+reloads it. Verified: counts are identical after one run and after two.
+
+The consequence: **anything those users created on the target after a migration
+is destroyed by a re-run.** Fine while iterating on a failed load, not fine once
+people are using the app.
+
 ## Rehearsal
 
 Verified twice locally before it ever touched the target — once against a
@@ -81,3 +92,7 @@ database built only from migrations, once against one seeded the way the
 running app seeds it. Only the second caught the `project_invites.accessRoleId`
 foreign key, which is the entire argument for rehearsing against the realistic
 state rather than an empty one.
+
+A third failure only showed up against the real target: `agents` carries fixed
+string ids for the built-in three, seeded on boot, so the rehearsal seeds those
+too now.

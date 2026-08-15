@@ -66,8 +66,14 @@ SELECT s."id", s."projectId", s."repositoryId", s."role", s."createdAt" FROM lin
 INSERT INTO public.project_invites ("id", "projectId", "token", "role", "note", "email", "maxUses", "useCount", "expiresAt", "revokedAt", "createdByUserId", "createdAt", "accessRoleId")
 SELECT s."id", s."projectId", s."token", s."role", s."note", s."email", s."maxUses", s."useCount", s."expiresAt", s."revokedAt", s."createdByUserId", s."createdAt", (SELECT pr.id FROM public.roles pr JOIN linode.roles lr ON lr.key = pr.key WHERE lr.id = s."accessRoleId") FROM linode.project_invites s;
 
+-- agents: built-in rows carry fixed string ids ('project-assistant', ...) and
+-- AgentsService.seedBuiltInAgents() rewrites them from code on every boot, so
+-- the target's copies are already current and the source's still name the
+-- removed explore_codebase tool. Skip the collisions; a project-scoped custom
+-- agent would still come across.
 INSERT INTO public.agents ("id", "name", "description", "systemPromptTemplate", "toolNames", "isActive", "isBuiltIn", "isDebugLogging", "projectId", "createdAt", "updatedAt", "model")
-SELECT s."id", s."name", s."description", s."systemPromptTemplate", s."toolNames", s."isActive", s."isBuiltIn", s."isDebugLogging", s."projectId", s."createdAt", s."updatedAt", s."model" FROM linode.agents s;
+SELECT s."id", s."name", s."description", s."systemPromptTemplate", s."toolNames", s."isActive", s."isBuiltIn", s."isDebugLogging", s."projectId", s."createdAt", s."updatedAt", s."model" FROM linode.agents s
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.kanban_boards ("id", "projectId", "name", "description", "createdAt", "updatedAt")
 SELECT s."id", s."projectId", s."name", s."description", s."createdAt", s."updatedAt" FROM linode.kanban_boards s;
