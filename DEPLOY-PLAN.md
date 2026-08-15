@@ -301,52 +301,45 @@ deploy's logs show `permission denied to create extension "vector"`, boot fails
 outright — connect with the external connection string from the database's
 dashboard page, run the statement by hand, and redeploy.
 
-### 6.4 Resolve the URL cycle
+### 6.4 The URLs
 
-Neither service knows the other's URL until both exist, so the first deploy is
-partly broken by design.
+Both services need each other's hostname, and neither exists until the
+blueprint is created. But Render derives the hostname from the service name and
+prompts for **all eleven** `sync: false` values up front — the frontend's
+`NEXT_PUBLIC_API_URL` included — so filling in the predicted URLs at creation
+time means the first build is already correct. No second pass, no rebuild.
 
-Render derives the hostname from the service name, so unless the names are
-already taken globally these will be:
+Predicted:
 
-- backend: `https://aijoe-api.onrender.com`
 - frontend: `https://aijoe.onrender.com`
+- API: `https://aijoe-api.onrender.com`
 
-Confirm both on the service pages before relying on them. `.onrender.com`
-hostnames are globally unique across all Render users, so a short name like
-`aijoe` may already be taken — Render will say so when the blueprint is
-created. If it is, pick another name **before** the first deploy: renaming a
-service afterwards makes Render destroy and recreate it rather than rename in
-place, and `PUBLIC_API_URL` is baked into stored attachment URLs.
+After creation, confirm both on the service pages. `.onrender.com` names are
+globally unique across all Render users, so `aijoe` may be taken; Render says
+so at creation. If a name has to change, change it **before** the first deploy
+— renaming afterwards destroys and recreates the service.
 
-Then set, on the **backend**:
+If the hostnames differ from the prediction, correct these four and redeploy:
 
-| Variable | Value |
-|---|---|
-| `FRONTEND_URL` | `https://aijoe.onrender.com` |
-| `PUBLIC_API_URL` | `https://aijoe-api.onrender.com` |
-| `GITHUB_CALLBACK_URL` | `https://aijoe-api.onrender.com/api/auth/github/callback` |
-
-And on the **frontend**:
-
-| Variable | Value |
-|---|---|
-| `NEXT_PUBLIC_API_URL` | `https://aijoe-api.onrender.com` |
+| Service | Variable | Value |
+|---|---|---|
+| aijoe-api | `FRONTEND_URL` | frontend URL |
+| aijoe-api | `PUBLIC_API_URL` | API URL |
+| aijoe-api | `GITHUB_CALLBACK_URL` | API URL + `/api/auth/github/callback` |
+| aijoe | `NEXT_PUBLIC_API_URL` | API URL |
 
 All four need the scheme. Render's `fromService property: host` returns a bare
-hostname, which is why none of them are wired automatically.
+hostname, which is why none are wired automatically.
 
-Two that behave differently from the rest:
+Two behave differently from ordinary env vars:
 
 - `NEXT_PUBLIC_API_URL` is inlined into the client bundle at build time, so
-  changing it needs a **rebuild**, not a restart. Unset, the app silently falls
-  back to `http://localhost:3001` (`frontend/src/lib/api.ts:1`) instead of
-  failing loudly.
-- `PUBLIC_API_URL` is baked into attachment URLs, which are stored inside task
-  descriptions. Get it right the first time — changing it later orphans every
-  attachment uploaded before the change.
-
-Then redeploy both. The frontend must be a full redeploy, not a restart.
+  changing it needs a **full redeploy**, not a restart. Unset, the app silently
+  falls back to `http://localhost:3001` (`frontend/src/lib/api.ts:1`) rather
+  than failing loudly.
+- `PUBLIC_API_URL` is baked into attachment URLs stored inside task
+  descriptions. Changing it later orphans every attachment uploaded before the
+  change.
 
 ### 6.5 Update OAuth callbacks
 
