@@ -53,6 +53,9 @@ export function toExcerpt(content: string, maxLength = 140): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '[image]')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```[\s\S]*?```/g, '[code]')
+    // List markers before the whitespace collapse, or a bulleted comment
+    // reads as "- item - item" once the newlines holding them up are gone.
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')
     .replace(/[*_`>#~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
