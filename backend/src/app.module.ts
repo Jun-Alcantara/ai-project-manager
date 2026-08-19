@@ -14,6 +14,8 @@ import { KanbanModule } from './kanban/kanban.module';
 import { SlackModule } from './slack/slack.module';
 import { McpModule } from './ai/mcp/mcp.module';
 import { UploadsModule } from './uploads/uploads.module';
+import { EventsModule } from './events/events.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -59,6 +61,8 @@ import { UploadsModule } from './uploads/uploads.module';
     SlackModule,
     McpModule,
     UploadsModule,
+    EventsModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

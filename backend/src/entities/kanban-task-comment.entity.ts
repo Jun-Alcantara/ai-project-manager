@@ -10,6 +10,12 @@ import {
 import { KanbanTask } from './kanban-task.entity';
 import { User } from './user.entity';
 
+/**
+ * `error` marks a comment the AI left to explain why it could not answer, so
+ * the thread carries the failure instead of a toast that dies on reload.
+ */
+export type KanbanTaskCommentKind = 'message' | 'error';
+
 @Entity('kanban_task_comments')
 export class KanbanTaskComment {
   @PrimaryGeneratedColumn('uuid')
@@ -41,8 +47,39 @@ export class KanbanTaskComment {
   @Column({ type: 'varchar', nullable: true })
   agentName: string | null;
 
+  /**
+   * The comment body as GitHub-Flavored Markdown. Stays the canonical text:
+   * the AI, the MCP tools and the embedding chunker all read this field, and
+   * an agent posting over MCP only ever sets this one.
+   */
   @Column({ type: 'text' })
   content: string;
+
+  /**
+   * The BlockNote block tree behind `content`, when the comment was written in
+   * the web composer. Same dual-storage deal as a task's description: the JSON
+   * is the lossless one to edit against, the markdown is what everything else
+   * reads. Null for agent comments and for anything written before the rich
+   * composer existed.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  contentJson: unknown[] | null;
+
+  /**
+   * Whether this comment is an answer or a report that the answer never came.
+   * A failed AI run has to leave something behind that survives a reload, and
+   * that something must not be mistaken for an answer — not by the reader, not
+   * by the embedding chunker, and not by the next run reading the thread.
+   */
+  @Column({ type: 'varchar', default: 'message' })
+  kind: KanbanTaskCommentKind;
+
+  /**
+   * When the body was last edited by its author, or null if it never was.
+   * Distinct from `updatedAt`, which any write touches.
+   */
+  @Column({ type: 'timestamp with time zone', nullable: true })
+  editedAt: Date | null;
 
   @CreateDateColumn()
   createdAt: Date;

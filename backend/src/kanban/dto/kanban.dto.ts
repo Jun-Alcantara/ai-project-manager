@@ -179,13 +179,27 @@ export class MoveTaskDto {
 }
 
 export class CreateTaskCommentDto {
+  /** Markdown. Stays the canonical body — everything downstream reads this. */
   @IsString()
   @MinLength(1)
   content: string;
+
+  /**
+   * The BlockNote block tree the markdown was rendered from. Optional: an
+   * agent posting over MCP has markdown and nothing else, and a plain-text
+   * comment does not need one either.
+   */
+  @IsOptional()
+  @IsArray()
+  contentJson?: unknown[];
 }
 
 export class UpdateTaskCommentDto {
   @IsString()
   @MinLength(1)
   content: string;
+
+  @IsOptional()
+  @IsArray()
+  contentJson?: unknown[];
 }
