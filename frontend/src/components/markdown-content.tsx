@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Highlight, themes } from "prism-react-renderer";
 import { ClipboardIcon } from "@heroicons/react/24/outline";
+import { userIdFromMentionHref } from "@/lib/mentions";
 
 function extractCodeText(children: React.ReactNode): string {
   if (typeof children === "string") return children;
@@ -76,6 +77,23 @@ export function MarkdownContent({ content }: { content: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          // A mention is stored as a link to `mention:<uuid>` so it survives
+          // the markdown round-trip. It is not somewhere to navigate to, so it
+          // renders as a chip rather than an anchor.
+          a({ href, children, ...props }) {
+            if (href && userIdFromMentionHref(href)) {
+              return (
+                <span className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent">
+                  {children}
+                </span>
+              );
+            }
+            return (
+              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+                {children}
+              </a>
+            );
+          },
           code({ className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || "");
             const codeStr = extractCodeText(children).replace(/\n$/, "");

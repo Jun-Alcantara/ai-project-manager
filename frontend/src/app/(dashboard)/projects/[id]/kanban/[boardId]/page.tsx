@@ -50,6 +50,7 @@ import {
   api,
   type KanbanBoardDetail,
   type KanbanColumn,
+  type KanbanComment,
   type KanbanTask,
   type KanbanTaskDetail,
   type ProjectMember,
@@ -60,13 +61,48 @@ import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
-import { KanbanCommentInput } from "@/components/kanban/comment-input";
+import {
+  KanbanCommentComposer,
+  type ComposerValue,
+} from "@/components/kanban/comment-composer";
 import { TaskBody } from "@/components/kanban/task-body";
 import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { useAuth } from "@/contexts/auth-context";
 import { mentionsAi } from "@/lib/mentions";
+import { useEventStream } from "@/hooks/use-event-stream";
 
 const POSITION_STEP = 1024;
+
+/** Everything the board's stream carries. Mirrors the backend's `BoardEvent`. */
+type BoardEvent =
+  | { type: "comment.created"; taskId: string; comment: KanbanComment }
+  | { type: "comment.updated"; taskId: string; comment: KanbanComment }
+  | { type: "comment.deleted"; taskId: string; commentId: string }
+  | { type: "ai.started"; taskId: string }
+  | { type: "ai.finished"; taskId: string };
+
+/** Where an unsent comment is parked while its card is closed. */
+function draftKey(taskId: string): string {
+  return `kanban-comment-draft:${taskId}`;
+}
+
+function readDraft(taskId: string): unknown[] | null {
+  try {
+    const raw = localStorage.getItem(draftKey(taskId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How close to the bottom still counts as "reading the newest message". A
+ * reader who has scrolled up to older comments should not be yanked back down
+ * when a new one arrives.
+ */
+const AUTOSCROLL_SLACK_PX = 80;
 
 function positionBetween(before?: number, after?: number): number {
   if (before === undefined && after === undefined) return POSITION_STEP;
@@ -189,10 +225,37 @@ export default function KanbanBoardPage() {
 
   const { user } = useAuth();
   const commentsEndRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  // Sampled before the thread re-renders, because by the time the effect runs
+  // the new comment is already in the DOM and has moved the bottom.
+  const wasAtBottomRef = useRef(true);
+  const lastScrolledTaskRef = useRef<string | null>(null);
 
   useEffect(() => {
-    commentsEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [comments]);
+    const thread = threadRef.current;
+    if (!thread) return;
+    const track = () => {
+      wasAtBottomRef.current =
+        thread.scrollHeight - thread.scrollTop - thread.clientHeight <
+        AUTOSCROLL_SLACK_PX;
+    };
+    track();
+    thread.addEventListener("scroll", track, { passive: true });
+    return () => thread.removeEventListener("scroll", track);
+  }, [openTaskId]);
+
+  useEffect(() => {
+    if (!openTaskId) return;
+    // Opening a card always lands on the newest comment; after that the thread
+    // only follows along for a reader who is already at the bottom, so loading
+    // older comments does not throw away where they were.
+    const isFirstPaint = lastScrolledTaskRef.current !== openTaskId;
+    lastScrolledTaskRef.current = openTaskId;
+    if (!isFirstPaint && !wasAtBottomRef.current) return;
+    commentsEndRef.current?.scrollIntoView({
+      behavior: isFirstPaint ? "auto" : "smooth",
+    });
+  }, [comments, openTaskId]);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   // Held per task rather than as a flag: the run outlives the modal, and its
   // answer must not surface under whatever task is open by the time it lands.
@@ -200,6 +263,20 @@ export default function KanbanBoardPage() {
     null,
   );
   const [aiReplyError, setAiReplyError] = useState<string | null>(null);
+  /**
+   * The unsent comment for the open card, restored from localStorage. Held in
+   * state as well so the composer remounts with it when the card is reopened.
+   */
+  const [draft, setDraft] = useState<unknown[] | null>(null);
+
+  // Only an owner can take down a comment left by the AI or a coding agent.
+  const isProjectOwner = useMemo(
+    () =>
+      members.some(
+        (member) => member.userId === user?.id && member.role === "owner",
+      ),
+    [members, user?.id],
+  );
 
   const loadBoard = useCallback(async () => {
     const data = await api.projects.getKanbanBoard(projectId, boardId);
@@ -377,13 +454,20 @@ export default function KanbanBoardPage() {
       setIsTaskLoading(true);
       setFormError(null);
       setEmbedError(null);
+      setAiReplyError(null);
+      setDraft(readDraft(taskId));
       try {
         const detail = await api.projects.getKanbanTask(
           projectId,
           boardId,
           taskId,
         );
-        if (taskRequestRef.current === requestId) setTaskDetail(detail);
+        if (taskRequestRef.current === requestId) {
+          setTaskDetail(detail);
+          // A run started before this card was opened — possibly in another
+          // window, possibly by someone else — still shows as in progress.
+          setAwaitingAiOnTaskId(detail.aiReplyRunning ? taskId : null);
+        }
       } catch (err) {
         if (taskRequestRef.current === requestId) {
           setGlobalError(
@@ -523,52 +607,58 @@ export default function KanbanBoardPage() {
   );
 
   const handleAddComment = useCallback(
-    async (content: string) => {
+    async (value: ComposerValue) => {
       if (!openTask) return;
       const taskId = openTask.id;
       setIsSubmittingComment(true);
       try {
-        const comment = await api.projects.createKanbanComment(
-          projectId,
-          boardId,
-          taskId,
-          { content },
+        // Not folded into state here: the comment comes back on the board's
+        // stream like everyone else's, and adding it twice is worse than
+        // adding it a moment later.
+        await api.projects.createKanbanComment(projectId, boardId, taskId, {
+          content: value.content,
+          contentJson: value.contentJson,
+        });
+        localStorage.removeItem(draftKey(taskId));
+        setDraft(null);
+      } catch (err) {
+        setGlobalError(
+          err instanceof Error ? err.message : "Failed to post the comment",
         );
-        setTaskDetail((prev) =>
-          prev?.task.id === taskId
-            ? { ...prev, comments: [...prev.comments, comment] }
-            : prev,
-        );
+        return;
       } finally {
         setIsSubmittingComment(false);
       }
 
       // The mention is the whole trigger: without one the AI never reads the
       // thread. The check is repeated on the server, which is what decides.
-      if (!mentionsAi(content)) return;
+      if (!mentionsAi(value.content)) return;
 
       setAiReplyError(null);
-      setAwaitingAiOnTaskId(taskId);
       try {
-        const reply = await api.projects.requestKanbanAiReply(
-          projectId,
-          boardId,
-          taskId,
-        );
-        setTaskDetail((prev) =>
-          prev?.task.id === taskId
-            ? { ...prev, comments: [...prev.comments, reply] }
-            : prev,
-        );
+        // Returns as soon as the run is accepted. The answer — or the reason
+        // there is not one — arrives on the stream, so it lands whether or not
+        // this card is still open by then.
+        await api.projects.requestKanbanAiReply(projectId, boardId, taskId);
       } catch (err) {
         setAiReplyError(
-          err instanceof Error ? err.message : "The AI could not reply.",
-        );
-      } finally {
-        setAwaitingAiOnTaskId((current) =>
-          current === taskId ? null : current,
+          err instanceof Error ? err.message : "The AI could not be reached.",
         );
       }
+    },
+    [projectId, boardId, openTask],
+  );
+
+  const handleEditComment = useCallback(
+    async (commentId: string, value: ComposerValue) => {
+      if (!openTask) return;
+      await api.projects.updateKanbanComment(
+        projectId,
+        boardId,
+        openTask.id,
+        commentId,
+        { content: value.content, contentJson: value.contentJson },
+      );
     },
     [projectId, boardId, openTask],
   );
@@ -576,27 +666,111 @@ export default function KanbanBoardPage() {
   const handleDeleteComment = useCallback(
     async (commentId: string) => {
       if (!openTask) return;
-      const taskId = openTask.id;
-      try {
-        await api.projects.removeKanbanComment(
-          projectId,
-          boardId,
-          taskId,
-          commentId,
-        );
-        setTaskDetail((prev) =>
-          prev?.task.id === taskId
+      // Deliberately not caught: the thread shows the reason next to the
+      // comment, which is what the silent version could not do.
+      await api.projects.removeKanbanComment(
+        projectId,
+        boardId,
+        openTask.id,
+        commentId,
+      );
+    },
+    [projectId, boardId, openTask],
+  );
+
+  /**
+   * Applies whatever the board's stream just said. Everything the thread shows
+   * flows through here — a comment written in another window, one an MCP agent
+   * left, and this window's own writes coming back.
+   */
+  const handleBoardEvent = useCallback(
+    (event: BoardEvent) => {
+      const bumpCount = (delta: number) =>
+        setBoard((prev) =>
+          prev
             ? {
                 ...prev,
-                comments: prev.comments.filter((c) => c.id !== commentId),
+                columns: prev.columns.map((column) => ({
+                  ...column,
+                  tasks: column.tasks.map((task) =>
+                    task.id === event.taskId
+                      ? {
+                          ...task,
+                          commentCount: Math.max(
+                            0,
+                            (task.commentCount ?? 0) + delta,
+                          ),
+                        }
+                      : task,
+                  ),
+                })),
               }
             : prev,
         );
-      } catch {
-        // silently fail
+
+      switch (event.type) {
+        case "comment.created":
+          bumpCount(1);
+          setTaskDetail((prev) =>
+            prev?.task.id === event.taskId &&
+            !prev.comments.some((c) => c.id === event.comment.id)
+              ? { ...prev, comments: [...prev.comments, event.comment] }
+              : prev,
+          );
+          break;
+        case "comment.updated":
+          setTaskDetail((prev) =>
+            prev?.task.id === event.taskId
+              ? {
+                  ...prev,
+                  comments: prev.comments.map((c) =>
+                    c.id === event.comment.id ? event.comment : c,
+                  ),
+                }
+              : prev,
+          );
+          break;
+        case "comment.deleted":
+          bumpCount(-1);
+          setTaskDetail((prev) =>
+            prev?.task.id === event.taskId
+              ? {
+                  ...prev,
+                  comments: prev.comments.filter(
+                    (c) => c.id !== event.commentId,
+                  ),
+                }
+              : prev,
+          );
+          break;
+        case "ai.started":
+          setAwaitingAiOnTaskId(event.taskId);
+          setAiReplyError(null);
+          break;
+        case "ai.finished":
+          setAwaitingAiOnTaskId((current) =>
+            current === event.taskId ? null : current,
+          );
+          break;
       }
     },
-    [projectId, boardId, openTask],
+    [],
+  );
+
+  useEventStream<BoardEvent>(
+    `/api/projects/${projectId}/kanban/boards/${boardId}/events`,
+    handleBoardEvent,
+    // Only on a reconnect: the first connect has nothing to catch up on, since
+    // the board and the open card were just loaded. A dropped stream may have
+    // missed writes, so both are reloaded rather than left quietly stale.
+    useCallback(
+      (isReconnect: boolean) => {
+        if (!isReconnect) return;
+        void loadBoard().catch(() => {});
+        if (openTaskId) void refreshTaskDetail(openTaskId);
+      },
+      [loadBoard, openTaskId, refreshTaskDetail],
+    ),
   );
 
   useEffect(() => {
@@ -1033,6 +1207,7 @@ export default function KanbanBoardPage() {
                                         reference={task.reference}
                                         hasDescription={!!task.description}
                                         subtaskCount={task.subtaskCount ?? 0}
+                                        commentCount={task.commentCount ?? 0}
                                         isDragging={dragSnapshot.isDragging}
                                         onClick={() => openTaskById(task.id)}
                                       />
@@ -1490,11 +1665,17 @@ export default function KanbanBoardPage() {
                       )}
                     </div>
                     <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
-                      <div className="min-h-0 flex-1 overflow-y-auto">
+                      <div
+                        ref={threadRef}
+                        className="min-h-0 flex-1 overflow-y-auto"
+                      >
                         <KanbanCommentList
                           comments={comments}
                           currentUserId={user?.id ?? ""}
+                          isProjectOwner={isProjectOwner}
+                          members={members}
                           onDelete={handleDeleteComment}
+                          onEdit={handleEditComment}
                         />
                         {awaitingAiOnTaskId === taskDetail.task.id && (
                           <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
@@ -1521,9 +1702,24 @@ export default function KanbanBoardPage() {
                         <div ref={commentsEndRef} />
                       </div>
                       <div className="shrink-0 pt-4">
-                        <KanbanCommentInput
-                          onSubmit={handleAddComment}
+                        <KanbanCommentComposer
+                          // Keyed by task so reopening a different card builds
+                          // a fresh editor rather than reusing this one's
+                          // document, which BlockNote only reads on mount.
+                          key={taskDetail.task.id}
+                          members={members}
+                          currentUserId={user?.id ?? ""}
+                          initialJson={draft}
+                          onSubmit={(value) => void handleAddComment(value)}
                           submitting={isSubmittingComment}
+                          onDraftChange={(json) => {
+                            const key = draftKey(taskDetail.task.id);
+                            if (json) {
+                              localStorage.setItem(key, JSON.stringify(json));
+                            } else {
+                              localStorage.removeItem(key);
+                            }
+                          }}
                         />
                       </div>
                     </div>
