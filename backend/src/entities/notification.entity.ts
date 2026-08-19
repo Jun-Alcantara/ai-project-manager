@@ -23,11 +23,16 @@ export type NotificationType = 'comment_mention';
  * render a list.
  */
 @Entity('notifications')
+// Named to match the migration exactly. Development creates these through
+// synchronize and production through the migration; if the two disagreed on a
+// name, a database would end up carrying both copies of the same index.
+@Index('IDX_notifications_user_created', ['userId', 'createdAt'])
+@Index('IDX_notifications_commentId', ['commentId'])
 export class Notification {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Index()
+  @Index('IDX_notifications_userId')
   @Column()
   userId: string;
 
@@ -70,7 +75,7 @@ export class Notification {
   @Column({ type: 'text' })
   excerpt: string;
 
-  @Index()
+  @Index('IDX_notifications_readAt')
   @Column({ type: 'timestamp with time zone', nullable: true })
   readAt: Date | null;
 

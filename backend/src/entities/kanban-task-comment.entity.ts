@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { KanbanTask } from './kanban-task.entity';
 import { User } from './user.entity';
@@ -21,6 +22,8 @@ export class KanbanTaskComment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  // The board counts comments per task on every load.
+  @Index('IDX_kanban_task_comments_taskId')
   @Column()
   taskId: string;
 
