@@ -19,6 +19,12 @@ import {
 } from '../entities/kanban-task-comment.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
+  applyBodyEdits,
+  BodyPatchError,
+  type BodyEdit,
+  type BodyPatchResult,
+} from './body-patch';
+import {
   TaskEmbeddingService,
   type TaskEmbeddingStateView,
 } from '../embeddings/task-embedding.service';
@@ -1388,6 +1394,62 @@ export class KanbanService implements OnModuleInit {
         return JSON.stringify(updated);
       }
 
+      case 'patch_task_body': {
+        const field = params.field as string;
+        if (field !== 'description' && field !== 'technicalNotes') {
+          throw new BadRequestException(
+            `field must be "description" or "technicalNotes"; got ${JSON.stringify(params.field)}.`,
+          );
+        }
+        if (!Array.isArray(params.edits)) {
+          throw new BadRequestException(
+            '`edits` must be a list of {find, replace} pairs, each quoting text exactly as it appears in the current body.',
+          );
+        }
+        const task = await this.resolveTaskParam(projectId, params);
+        const current = task[field] ?? '';
+        if (!current.trim()) {
+          throw new BadRequestException(
+            `${field} is empty on ${task.reference ?? task.id}, so there is nothing to patch. Use update_task to write the field for the first time.`,
+          );
+        }
+        let result: BodyPatchResult;
+        try {
+          result = applyBodyEdits(current, params.edits as BodyEdit[]);
+        } catch (err) {
+          if (err instanceof BodyPatchError) {
+            throw new BadRequestException(err.message);
+          }
+          throw err;
+        }
+        // Same reason as update_task above: the stored block document is what
+        // the editor renders, and it is stale the moment the text moves.
+        if (field === 'description') {
+          task.description = result.text;
+          task.descriptionJson = null;
+        } else {
+          task.technicalNotes = result.text;
+          task.technicalNotesJson = null;
+        }
+        const patched = await this.taskRepo.save(task);
+        // Deliberately not the whole row: returning the full body invites the
+        // caller to hold it in context and send it back, which is the habit
+        // this action exists to break. The changed regions are what a caller
+        // needs to confirm the edit landed.
+        return JSON.stringify({
+          patched: true,
+          reference: patched.reference,
+          taskId: patched.id,
+          boardId: patched.boardId,
+          field,
+          editsApplied: result.edits.length,
+          before: result.before,
+          after: result.after,
+          edits: result.edits,
+          updatedAt: patched.updatedAt,
+        });
+      }
+
       case 'move_task': {
         const columnId = params.columnId as string;
         const task = await this.resolveTaskParam(projectId, params);
@@ -1488,7 +1550,7 @@ export class KanbanService implements OnModuleInit {
 
       default:
         return JSON.stringify({
-          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment`,
+          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, patch_task_body, move_task, delete_task, get_task, create_comment`,
         });
     }
   }

@@ -20,6 +20,7 @@ Actions:
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
 - create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
 - update_task: update a task's title, description, technical notes, branch, or blocker — same formatting support as create_task (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
+- patch_task_body: change part of a task's description or technicalNotes without resending the whole body — takes the task identity, field ("description" or "technicalNotes"), and edits, a list of exact find/replace pairs applied in order. Each find must appear exactly once in the current stored markdown; if any find is missing or ambiguous the whole call fails and nothing is written. Prefer this over update_task for any change to a body that already has content.
 - move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (identify the task, plus columnId and optional position; omitting position puts it at the bottom)
 - delete_task: delete a task (requires boardId, taskId)
 - get_task: get task with all its comments, plus the board and columns it lives on (identify the task)
@@ -42,6 +43,9 @@ A task has two separate bodies, shown as tabs in its card. Keep them apart.
 - description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
 - technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
 Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
+EDITING A BODY YOU DID NOT JUST WRITE:
+update_task replaces the whole field. Use it to write a body for the first time, or to replace one wholesale on purpose. To change part of an existing body — settle an open question, correct a requirement, add an acceptance criterion — use patch_task_body. Copy each find verbatim from a fresh get_task; a body a human has edited in the browser comes back through the editor's markdown serialiser and may not match the text you sent. Include enough surrounding lines to make it unique, and to add a line, put the line before it in find and repeat that line plus the new one in replace.
 
 DESCRIPTION & COMMENT FORMATTING:
 Task descriptions, technical notes, and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
@@ -104,6 +108,7 @@ BEST PRACTICES:
             'delete_column',
             'create_task',
             'update_task',
+            'patch_task_body',
             'move_task',
             'delete_task',
             'get_task',
@@ -170,6 +175,33 @@ BEST PRACTICES:
           description:
             'Comment content in markdown (required for create_comment)',
         },
+        field: {
+          type: 'string',
+          enum: ['description', 'technicalNotes'],
+          description:
+            'Which body patch_task_body edits — the stakeholder-facing description or the implementer-facing technicalNotes.',
+        },
+        edits: {
+          type: 'array',
+          description:
+            'Ordered find/replace pairs for patch_task_body, applied in sequence to the current stored markdown. Every find must appear exactly once; if any is missing or matches more than once the whole call fails and nothing is written.',
+          items: {
+            type: 'object',
+            properties: {
+              find: {
+                type: 'string',
+                description:
+                  'Exact text to replace, copied verbatim from the current body — whitespace, list markers and line breaks included. Include enough surrounding lines to make it unique.',
+              },
+              replace: {
+                type: 'string',
+                description:
+                  'What that text becomes. An empty string deletes it.',
+              },
+            },
+            required: ['find', 'replace'],
+          },
+        },
         position: {
           type: 'number',
           description: 'Column or task position (optional, auto-assigned)',
@@ -206,6 +238,8 @@ BEST PRACTICES:
             branch: input.branch,
             blockedByReference: input.blockedByReference,
             content: input.content,
+            field: input.field,
+            edits: input.edits,
             position: input.position,
           },
         );

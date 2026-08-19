@@ -120,6 +120,7 @@ Actions:
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
 - create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
 - update_task: update a task's title, description, technical notes, branch, or blocker (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
+- patch_task_body: edit part of a task's description or technicalNotes in place, instead of resending the whole field. Takes the task identity, field ("description" or "technicalNotes"), and edits — an ordered list of {find, replace} pairs, each an exact string match against the current stored markdown, applied in sequence. Every find must match exactly once: if one is missing or appears more than once, the entire call fails and nothing is written, so a failed patch never leaves a half-edited body. Use this for every change to a body that already has content; update_task's whole-field write is for creating a body or replacing one on purpose.
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
 - get_task: get task with its comments, subtasks, ancestor chain, and the board and columns it lives on (identify the task)
@@ -142,6 +143,9 @@ A task has two separate bodies, shown as tabs in its card. Keep them apart.
 - description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
 - technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
 Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
+EDITING A BODY IN PLACE:
+A body you did not just write belongs to whoever wrote it — patch it, do not replace it. Copy each find verbatim out of a fresh get_task rather than retyping it or reusing text from earlier in the conversation: a card someone has opened in the browser comes back through the editor's markdown serialiser, and its spacing, list markers and escaping may differ from what was originally sent. Include the heading above a line, or the line after it, when a bare bullet would match in more than one place. There is no insert-at-a-point mode: to add a line, put the line before it in find and repeat that line plus the new one in replace. Deleting a numbered item means renumbering the ones that follow, in the same call. If a find fails to match, re-read the body — never fall back to update_task, which would overwrite everything anyone else has changed since.
 
 DESCRIPTION & COMMENT FORMATTING:
 Task descriptions, technical notes, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
@@ -194,8 +198,8 @@ BEST PRACTICES:
             enum: [
               'list_boards', 'get_board', 'create_board', 'update_board',
               'delete_board', 'create_column', 'update_column', 'delete_column',
-              'create_task', 'update_task', 'move_task', 'delete_task',
-              'get_task', 'create_comment',
+              'create_task', 'update_task', 'patch_task_body', 'move_task',
+              'delete_task', 'get_task', 'create_comment',
             ],
           },
           boardId: { type: 'string', description: 'Board ID' },
@@ -240,6 +244,33 @@ BEST PRACTICES:
             type: 'string',
             description:
               'Comment content as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. Same supported syntax as a task description.',
+          },
+          field: {
+            type: 'string',
+            enum: ['description', 'technicalNotes'],
+            description:
+              'Which body patch_task_body edits — the stakeholder-facing description or the implementer-facing technicalNotes.',
+          },
+          edits: {
+            type: 'array',
+            description:
+              'Ordered find/replace pairs for patch_task_body, applied in sequence to the current stored markdown. Every find must appear exactly once in the body as it stands; if any is missing or matches more than once, the whole call fails and the field is left untouched.',
+            items: {
+              type: 'object',
+              properties: {
+                find: {
+                  type: 'string',
+                  description:
+                    'Exact text to replace, copied verbatim from a fresh get_task — every space, list marker, blank line and line break. Extend it with surrounding lines until it appears exactly once.',
+                },
+                replace: {
+                  type: 'string',
+                  description:
+                    'What that text becomes. An empty string deletes it.',
+                },
+              },
+              required: ['find', 'replace'],
+            },
           },
           position: { type: 'number', description: 'Column or task position' },
         },
