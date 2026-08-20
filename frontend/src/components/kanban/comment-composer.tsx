@@ -3,6 +3,7 @@
 import "@blocknote/mantine/style.css";
 import type { BlockNoteEditor, PartialBlock } from "@blocknote/core";
 import { filterSuggestionItems } from "@blocknote/core/extensions";
+import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
   SuggestionMenuController,
@@ -97,6 +98,15 @@ export function KanbanCommentComposer({
     initialContent: initialJson?.length
       ? (initialJson as PartialBlock[])
       : undefined,
+    // BlockNote's default talks about the slash menu. The thread's own hint is
+    // the mention, which is the thing people come here to do.
+    dictionary: {
+      ...en,
+      placeholders: {
+        ...en.placeholders,
+        default: "Write a comment… @ to mention",
+      },
+    },
   });
 
   // Kept in a ref so the Enter handler, which is bound once, always sees the
@@ -223,25 +233,41 @@ export function KanbanCommentComposer({
       className="rounded-md border border-border bg-background focus-within:border-primary"
       onKeyDownCapture={handleKeyDown}
     >
-      <BlockNoteView
-        editor={editor}
-        theme={theme}
-        onChange={handleChange}
-        // The composer is a few lines at the bottom of a modal, not a page:
-        // it drops BlockNote's hover gutter and grows only as far as it can
-        // before scrolling itself.
-        className="max-h-56 min-h-[3rem] overflow-y-auto [&_.bn-editor]:!bg-transparent [&_.bn-editor]:!px-3 [&_.bn-editor]:!py-2"
-        formattingToolbar
-        linkToolbar
-        slashMenu
-        sideMenu={false}
-        filePanel
-      >
-        <SuggestionMenuController
-          triggerCharacter="@"
-          getItems={getMentionItems}
-        />
-      </BlockNoteView>
+      {/* The composer starts exactly one line tall and grows with what is
+          typed, up to a few lines, after which it scrolls itself.
+
+          The height lives on this wrapper rather than on BlockNoteView's
+          className, because that className is applied to *two* elements — the
+          container and an empty inner div BlockNote portals its popups into.
+          A min-height there is charged twice, once to a div with nothing in
+          it, which is what left a block of dead space under the caret. */}
+      <div className="max-h-56 overflow-y-auto">
+        <BlockNoteView
+          editor={editor}
+          theme={theme}
+          onChange={handleChange}
+          // A few lines at the bottom of a modal, not a page: no hover gutter,
+          // tighter padding than a task body gets, and no trailing block.
+          //
+          // `.bn-trailing-block` is a 30px invisible strip BlockNote puts
+          // below the last block so you can click past your content to append
+          // another. That earns its space in a full-page editor; in a
+          // three-line comment box it is just a gap under the caret, and the
+          // whole surface is already one click away. The task bodies keep
+          // theirs — this only turns it off here.
+          className="[&_.bn-editor]:!bg-transparent [&_.bn-editor]:!px-3 [&_.bn-editor]:!py-2 [&_.bn-trailing-block]:!h-0"
+          formattingToolbar
+          linkToolbar
+          slashMenu
+          sideMenu={false}
+          filePanel
+        >
+          <SuggestionMenuController
+            triggerCharacter="@"
+            getItems={getMentionItems}
+          />
+        </BlockNoteView>
+      </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
         <p className="text-[11px] text-muted">

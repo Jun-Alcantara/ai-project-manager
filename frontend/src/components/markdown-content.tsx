@@ -77,7 +77,7 @@ export function MarkdownContent({ content }: { content: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          // A mention is stored as a link to `mention:<uuid>` so it survives
+          // A mention is stored as a link to `#mention-<uuid>` so it survives
           // the markdown round-trip. It is not somewhere to navigate to, so it
           // renders as a chip rather than an anchor.
           a({ href, children, ...props }) {

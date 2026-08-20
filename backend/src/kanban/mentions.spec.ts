@@ -19,24 +19,24 @@ describe('mentionsAi', () => {
 
   it('does not fire on a person whose name starts with ai', () => {
     // The display text of a person mention must never summon the AI.
-    expect(mentionsAi(`[@Aisha Khan](mention:${JUN}) can you check?`)).toBe(
+    expect(mentionsAi(`[@Aisha Khan](#mention-${JUN}) can you check?`)).toBe(
       false,
     );
   });
 
   it('still fires when a person is mentioned alongside it', () => {
-    expect(mentionsAi(`[@Jun](mention:${JUN}) and @ai please look`)).toBe(true);
+    expect(mentionsAi(`[@Jun](#mention-${JUN}) and @ai please look`)).toBe(true);
   });
 });
 
 describe('mentionedUserIds', () => {
   it('pulls every distinct id out, in order', () => {
-    const content = `[@Jun](mention:${JUN}) and [@Sam](mention:${OTHER})`;
+    const content = `[@Jun](#mention-${JUN}) and [@Sam](#mention-${OTHER})`;
     expect(mentionedUserIds(content)).toEqual([JUN, OTHER]);
   });
 
   it('does not repeat someone mentioned twice', () => {
-    const content = `[@Jun](mention:${JUN}) ... [@Jun](mention:${JUN})`;
+    const content = `[@Jun](#mention-${JUN}) ... [@Jun](#mention-${JUN})`;
     expect(mentionedUserIds(content)).toEqual([JUN]);
   });
 
@@ -45,13 +45,13 @@ describe('mentionedUserIds', () => {
   });
 
   it('ignores a mention link whose id is not a uuid', () => {
-    expect(mentionedUserIds('[@Jun](mention:not-a-uuid)')).toEqual([]);
+    expect(mentionedUserIds('[@Jun](#mention-not-a-uuid)')).toEqual([]);
   });
 });
 
 describe('toExcerpt', () => {
   it('keeps the name a mention shows and drops the link', () => {
-    expect(toExcerpt(`[@Jun](mention:${JUN}) can you look at this?`)).toBe(
+    expect(toExcerpt(`[@Jun](#mention-${JUN}) can you look at this?`)).toBe(
       '@Jun can you look at this?',
     );
   });

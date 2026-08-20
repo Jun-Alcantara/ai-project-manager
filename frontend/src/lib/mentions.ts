@@ -7,10 +7,17 @@
  *
  * - `@ai` is bare text. It has to be typeable by an agent posting markdown
  *   over MCP, which has no picker to choose from.
- * - A person is `[@Jun Alcantara](mention:<uuid>)` — a plain markdown link, so
+ * - A person is `[@Jun Alcantara](#mention-<uuid>)` — a plain markdown link, so
  *   it survives the BlockNote round-trip without a custom inline schema, and
  *   so the id travels with the mention rather than being matched back from a
  *   display name.
+ *
+ * The `#` is not cosmetic. BlockNote's link mark validates hrefs against a
+ * fixed protocol list (http, https, ftp, ftps, mailto, tel, callto, sms, cid,
+ * xmpp) or anything starting with a non-letter, and silently blanks the href
+ * of everything else — a `mention:` scheme was accepted by the picker and then
+ * saved as `[@Name]()`, losing the id entirely. A fragment passes that check,
+ * survives markdown, and is inert if it ever is clicked.
  */
 
 /**
@@ -19,18 +26,18 @@
  */
 const AI_PATTERN = /(?:^|[^\w@/])@ai\b/i;
 
-/** `[@Display Name](mention:<uuid>)`, with the id captured. */
+/** `[@Display Name](#mention-<uuid>)`, with the id captured. */
 export const PERSON_MENTION_PATTERN =
-  /\[@[^\]]*\]\(mention:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+  /\[@[^\]]*\]\(#mention-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 
 /** The href a mention link carries, given who was picked. */
 export function mentionHref(userId: string): string {
-  return `mention:${userId}`;
+  return `#mention-${userId}`;
 }
 
 /** The id inside a mention href, or null if the link is an ordinary one. */
 export function userIdFromMentionHref(href: string): string | null {
-  const match = /^mention:([0-9a-f-]{36})$/i.exec(href);
+  const match = /^#mention-([0-9a-f-]{36})$/i.exec(href);
   return match ? match[1] : null;
 }
 

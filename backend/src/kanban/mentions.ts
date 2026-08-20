@@ -8,9 +8,11 @@
  *
  * - `@ai` is bare text. It has to be typeable by an agent posting markdown over
  *   MCP, which has no picker to choose from.
- * - A person is `[@Jun Alcantara](mention:<uuid>)` — a plain markdown link, so
+ * - A person is `[@Jun Alcantara](#mention-<uuid>)` — a plain markdown link, so
  *   it survives the BlockNote round-trip without a custom inline schema, and so
  *   the id is carried explicitly rather than matched back from a display name.
+ *   The `#` is load-bearing: BlockNote's link mark blanks the href of any
+ *   scheme it does not recognise, and a fragment is what gets through.
  */
 
 /**
@@ -20,9 +22,9 @@
  */
 const AI_PATTERN = /(?:^|[^\w@/])@ai\b/i;
 
-/** `[@Display Name](mention:<uuid>)`, with the id captured. */
+/** `[@Display Name](#mention-<uuid>)`, with the id captured. */
 const PERSON_PATTERN =
-  /\[@[^\]]*\]\(mention:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+  /\[@[^\]]*\]\(#mention-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
 
 /** Drops person mentions so their display text can't be read as anything else. */
 function withoutPersonMentions(content: string): string {
