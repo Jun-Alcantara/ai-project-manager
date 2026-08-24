@@ -23,6 +23,7 @@ import {
 } from "@hello-pangea/dnd";
 import {
   Alert,
+  AlertDialog,
   Button,
   Chip,
   FieldError,
@@ -60,6 +61,7 @@ import {
 import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
+import { EditableTaskTitle } from "@/components/kanban/task-title";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import {
   KanbanCommentComposer,
@@ -67,8 +69,18 @@ import {
 } from "@/components/kanban/comment-composer";
 import { TaskBody } from "@/components/kanban/task-body";
 import { TaskAttributes } from "@/components/kanban/task-attributes";
+import { KanbanTaskListView } from "@/components/kanban/task-list-view";
+import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { useAuth } from "@/contexts/auth-context";
 import { mentionsAi } from "@/lib/mentions";
+import {
+  DEFAULT_BOARD_VIEW,
+  DEFAULT_TASK_GROUP_BY,
+  parseBoardView,
+  parseTaskGroupBy,
+  type BoardView,
+  type TaskGroupBy,
+} from "@/lib/kanban-view";
 import { useEventStream } from "@/hooks/use-event-stream";
 
 const POSITION_STEP = 1024;
@@ -162,6 +174,11 @@ export default function KanbanBoardPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
+  // The URL owns the view for the same reason it owns the open task: a link
+  // someone shares opens what they were looking at, and a reload keeps it.
+  const view = parseBoardView(searchParams.get("view"));
+  const groupBy = parseTaskGroupBy(searchParams.get("groupBy"));
+
   const [board, setBoard] = useState<KanbanBoardDetail | null>(null);
   const [projectName, setProjectName] = useState<string>("");
   const [isLoading, setIsLoading] = useState(true);
@@ -219,6 +236,13 @@ export default function KanbanBoardPage() {
   // cannot be built from the board that is open.
   const [projectTasks, setProjectTasks] = useState<ProjectTaskOption[]>([]);
   const [isSavingAttribute, setIsSavingAttribute] = useState(false);
+
+  // Deleting the open card. The failure message lives here rather than in
+  // `globalError` for the same reason as `embedError`: the page Alert renders
+  // on the board, behind a 90vh modal.
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [isDeletingTask, setIsDeletingTask] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -353,16 +377,22 @@ export default function KanbanBoardPage() {
     [flushBodies],
   );
 
-  /** Saves one or more task attributes (assignee, deadline, …) immediately. */
+  /**
+   * Saves one or more task attributes (title, assignee, deadline, …)
+   * immediately. Resolves true when the write landed — the rename control in
+   * the header needs that answer, because the Alert this sets on failure
+   * renders on the board, behind the modal.
+   */
   const saveTaskFields = useCallback(
     async (fields: {
+      title?: string;
       assigneeUserId?: string | null;
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
-    }) => {
+    }): Promise<boolean> => {
       const task = taskDetail?.task;
-      if (!task) return;
+      if (!task) return false;
       // Land any unsaved body edit first, so reloading the task below can't
       // show a description older than what is on screen.
       await flushBodies();
@@ -380,10 +410,12 @@ export default function KanbanBoardPage() {
             : current,
         );
         await loadBoard();
+        return true;
       } catch (err) {
         setGlobalError(
           err instanceof Error ? err.message : "Failed to update the task",
         );
+        return false;
       } finally {
         setIsSavingAttribute(false);
       }
@@ -441,6 +473,28 @@ export default function KanbanBoardPage() {
       } else {
         router.replace(href, { scroll: false });
       }
+    },
+    [router, pathname, searchParams],
+  );
+
+  /**
+   * Replaced, never pushed: a view switch is not somewhere to come Back to, and
+   * Back should keep walking the tasks that were opened. Defaults are dropped
+   * from the query so the ordinary link stays the short one.
+   */
+  const setViewParams = useCallback(
+    (patch: { view?: BoardView; groupBy?: TaskGroupBy }) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (patch.view !== undefined) {
+        if (patch.view === DEFAULT_BOARD_VIEW) params.delete("view");
+        else params.set("view", patch.view);
+      }
+      if (patch.groupBy !== undefined) {
+        if (patch.groupBy === DEFAULT_TASK_GROUP_BY) params.delete("groupBy");
+        else params.set("groupBy", patch.groupBy);
+      }
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
     [router, pathname, searchParams],
   );
@@ -562,6 +616,36 @@ export default function KanbanBoardPage() {
     },
     [projectId, boardId, openTask, refreshTaskDetail, loadBoard],
   );
+
+  /**
+   * Deletes the open card. Everything hanging off it goes with it — comments,
+   * subtasks, and the embedding rows the agents search — because every one of
+   * those tables declares `onDelete: 'CASCADE'` against the task. Notifications
+   * are the exception: they carry their own copy of the title and outlive what
+   * they point at, so an old mention will still be in someone's inbox and will
+   * open a card that no longer loads.
+   */
+  const handleDeleteTask = useCallback(async () => {
+    const task = taskDetail?.task;
+    if (!task) return;
+    setIsDeletingTask(true);
+    setDeleteError(null);
+    try {
+      await api.projects.removeKanbanTask(projectId, boardId, task.id);
+      // Drop any staged body edit before closing: closeTask flushes it, and
+      // the task that PATCH would land on is gone.
+      pendingBodies.current = null;
+      setIsConfirmingDelete(false);
+      closeTask();
+      await loadBoard();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete the card",
+      );
+    } finally {
+      setIsDeletingTask(false);
+    }
+  }, [taskDetail, projectId, boardId, closeTask, loadBoard]);
 
   const handleReorderSubtask = useCallback(
     (fromIndex: number, toIndex: number) => {
@@ -910,6 +994,18 @@ export default function KanbanBoardPage() {
     [board, projectId, boardId, revertOnError],
   );
 
+  /** The new-task form, opened from a column footer or a list group header. */
+  const openAddTask = useCallback(
+    (columnId: string) => {
+      const column = board?.columns.find((col) => col.id === columnId);
+      if (!column) return;
+      setTaskTitle("");
+      setFormError(null);
+      setTaskColumn(column);
+    },
+    [board],
+  );
+
   const handleAddColumn = async () => {
     if (!columnName.trim()) {
       setFormError("Please enter a column name.");
@@ -1029,6 +1125,12 @@ export default function KanbanBoardPage() {
 
   // Nothing is shown for a task that has never been indexed — the button
   // already reads "Embed", so a chip would only repeat it.
+  const subtaskCount = taskDetail?.subtasks.length ?? 0;
+
+  // Whether an agent can actually find this card today: a first attempt that
+  // failed leaves a state row behind but nothing searchable.
+  const isIndexed = !!embedding && embedding.chunkCount > 0;
+
   const embeddingChip = !embedding
     ? null
     : embedding.status === "failed"
@@ -1079,18 +1181,26 @@ export default function KanbanBoardPage() {
             <p className="mt-1 text-sm text-muted">{board.description}</p>
           )}
         </div>
-        <Button
-          variant="secondary"
-          className="shrink-0 gap-1.5"
-          onPress={() => {
-            setColumnName("");
-            setFormError(null);
-            setIsAddColumnOpen(true);
-          }}
-        >
-          <PlusIcon aria-hidden="true" className="size-4" />
-          Add Column
-        </Button>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <KanbanViewControls
+            view={view}
+            onViewChange={(next) => setViewParams({ view: next })}
+            groupBy={groupBy}
+            onGroupByChange={(next) => setViewParams({ groupBy: next })}
+          />
+          <Button
+            variant="secondary"
+            className="gap-1.5"
+            onPress={() => {
+              setColumnName("");
+              setFormError(null);
+              setIsAddColumnOpen(true);
+            }}
+          >
+            <PlusIcon aria-hidden="true" className="size-4" />
+            Add Column
+          </Button>
+        </div>
       </header>
 
       {globalError && (
@@ -1103,131 +1213,135 @@ export default function KanbanBoardPage() {
       )}
 
       <DragDropContext onDragEnd={handleDragEnd}>
-        <Droppable droppableId="board" direction="horizontal" type="COLUMN">
-          {(provided) => (
-            <div
-              ref={provided.innerRef}
-              {...provided.droppableProps}
-              className="flex flex-1 items-start gap-4 overflow-x-auto pb-4"
-            >
-              {board.columns.map((column, columnIndex) => (
-                <Draggable
-                  key={column.id}
-                  draggableId={column.id}
-                  index={columnIndex}
-                >
-                  {(colProvided) => (
-                    <div
-                      ref={colProvided.innerRef}
-                      {...colProvided.draggableProps}
-                      className="max-h-full"
-                    >
-                      <Droppable droppableId={column.id} type="TASK">
-                        {(dropProvided, dropSnapshot) => (
-                          <KanbanColumnShell
-                            name={column.name}
-                            count={column.tasks.length}
-                            isDraggingOver={dropSnapshot.isDraggingOver}
-                            dragHandleProps={
-                              colProvided.dragHandleProps ?? undefined
-                            }
-                            actions={
-                              <div className="flex items-center">
+        {view === "list" ? (
+          <KanbanTaskListView
+            board={board}
+            groupBy={groupBy}
+            onOpenTask={openTaskById}
+            onAddTask={openAddTask}
+          />
+        ) : (
+          <Droppable droppableId="board" direction="horizontal" type="COLUMN">
+            {(provided) => (
+              <div
+                ref={provided.innerRef}
+                {...provided.droppableProps}
+                className="flex flex-1 items-start gap-4 overflow-x-auto pb-4"
+              >
+                {board.columns.map((column, columnIndex) => (
+                  <Draggable
+                    key={column.id}
+                    draggableId={column.id}
+                    index={columnIndex}
+                  >
+                    {(colProvided) => (
+                      <div
+                        ref={colProvided.innerRef}
+                        {...colProvided.draggableProps}
+                      >
+                        <Droppable droppableId={column.id} type="TASK">
+                          {(dropProvided, dropSnapshot) => (
+                            <KanbanColumnShell
+                              name={column.name}
+                              count={column.tasks.length}
+                              isDraggingOver={dropSnapshot.isDraggingOver}
+                              dragHandleProps={
+                                colProvided.dragHandleProps ?? undefined
+                              }
+                              actions={
+                                <div className="flex items-center">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    isIconOnly
+                                    aria-label={`Rename ${column.name}`}
+                                    className="text-muted"
+                                    onPress={() => {
+                                      setColumnName(column.name);
+                                      setFormError(null);
+                                      setColumnToRename(column);
+                                    }}
+                                  >
+                                    <PencilIcon
+                                      aria-hidden="true"
+                                      className="size-3.5"
+                                    />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    isIconOnly
+                                    aria-label={`Delete ${column.name}`}
+                                    className="text-muted hover:text-danger"
+                                    onPress={() => setColumnToDelete(column)}
+                                  >
+                                    <TrashIcon
+                                      aria-hidden="true"
+                                      className="size-3.5"
+                                    />
+                                  </Button>
+                                </div>
+                              }
+                              footer={
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  isIconOnly
-                                  aria-label={`Rename ${column.name}`}
-                                  className="text-muted"
-                                  onPress={() => {
-                                    setColumnName(column.name);
-                                    setFormError(null);
-                                    setColumnToRename(column);
-                                  }}
+                                  fullWidth
+                                  className="justify-start gap-1.5 text-muted"
+                                  onPress={() => openAddTask(column.id)}
                                 >
-                                  <PencilIcon
+                                  <PlusIcon
                                     aria-hidden="true"
-                                    className="size-3.5"
+                                    className="size-4"
                                   />
+                                  Add task
                                 </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  isIconOnly
-                                  aria-label={`Delete ${column.name}`}
-                                  className="text-muted hover:text-danger"
-                                  onPress={() => setColumnToDelete(column)}
-                                >
-                                  <TrashIcon
-                                    aria-hidden="true"
-                                    className="size-3.5"
-                                  />
-                                </Button>
-                              </div>
-                            }
-                            footer={
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                fullWidth
-                                className="justify-start gap-1.5 text-muted"
-                                onPress={() => {
-                                  setTaskTitle("");
-                                  setFormError(null);
-                                  setTaskColumn(column);
-                                }}
-                              >
-                                <PlusIcon
-                                  aria-hidden="true"
-                                  className="size-4"
-                                />
-                                Add task
-                              </Button>
-                            }
-                          >
-                            <div
-                              ref={dropProvided.innerRef}
-                              {...dropProvided.droppableProps}
-                              className="flex min-h-2 flex-1 flex-col gap-2"
+                              }
                             >
-                              {column.tasks.map((task, taskIndex) => (
-                                <Draggable
-                                  key={task.id}
-                                  draggableId={task.id}
-                                  index={taskIndex}
-                                >
-                                  {(dragProvided, dragSnapshot) => (
-                                    <div
-                                      ref={dragProvided.innerRef}
-                                      {...dragProvided.draggableProps}
-                                      {...dragProvided.dragHandleProps}
-                                    >
-                                      <KanbanTaskCard
-                                        title={task.title}
-                                        reference={task.reference}
-                                        hasDescription={!!task.description}
-                                        subtaskCount={task.subtaskCount ?? 0}
-                                        commentCount={task.commentCount ?? 0}
-                                        isDragging={dragSnapshot.isDragging}
-                                        onClick={() => openTaskById(task.id)}
-                                      />
-                                    </div>
-                                  )}
-                                </Draggable>
-                              ))}
-                              {dropProvided.placeholder}
-                            </div>
-                          </KanbanColumnShell>
-                        )}
-                      </Droppable>
-                    </div>
-                  )}
-                </Draggable>
-              ))}
-              {provided.placeholder}
-            </div>
-          )}
-        </Droppable>
+                              <div
+                                ref={dropProvided.innerRef}
+                                {...dropProvided.droppableProps}
+                                className="flex min-h-2 flex-1 flex-col gap-2"
+                              >
+                                {column.tasks.map((task, taskIndex) => (
+                                  <Draggable
+                                    key={task.id}
+                                    draggableId={task.id}
+                                    index={taskIndex}
+                                  >
+                                    {(dragProvided, dragSnapshot) => (
+                                      <div
+                                        ref={dragProvided.innerRef}
+                                        {...dragProvided.draggableProps}
+                                        {...dragProvided.dragHandleProps}
+                                      >
+                                        <KanbanTaskCard
+                                          title={task.title}
+                                          reference={task.reference}
+                                          hasDescription={!!task.description}
+                                          subtaskCount={task.subtaskCount ?? 0}
+                                          commentCount={task.commentCount ?? 0}
+                                          isDragging={dragSnapshot.isDragging}
+                                          onClick={() => openTaskById(task.id)}
+                                        />
+                                      </div>
+                                    )}
+                                  </Draggable>
+                                ))}
+                                {dropProvided.placeholder}
+                              </div>
+                            </KanbanColumnShell>
+                          )}
+                        </Droppable>
+                      </div>
+                    )}
+                  </Draggable>
+                ))}
+                {provided.placeholder}
+              </div>
+            )}
+          </Droppable>
+        )}
       </DragDropContext>
 
       <Modal.Backdrop
@@ -1418,7 +1532,10 @@ export default function KanbanBoardPage() {
                     <ChevronLeftIcon aria-hidden="true" className="size-3" />
                   </button>
                 )}
-                <nav className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted">
+                {/* `flex-1` so the row claims the space between the crumbs and the
+                    action cluster — without it the nav is sized by its content and
+                    the rename input has no room to grow into. */}
+                <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs text-muted">
                   <span>{projectName || "Project"}</span>
                   <span className="text-[10px]">&rsaquo;</span>
                   <span>{board?.name ?? "Board"}</span>
@@ -1445,9 +1562,15 @@ export default function KanbanBoardPage() {
                       {openTask.reference}
                     </span>
                   )}
-                  <span className="truncate text-foreground">
-                    {openTask?.title ?? "Loading…"}
-                  </span>
+                  {openTask ? (
+                    <EditableTaskTitle
+                      title={openTask.title}
+                      onRename={(title) => saveTaskFields({ title })}
+                      isDisabled={isSavingAttribute}
+                    />
+                  ) : (
+                    <span className="truncate text-foreground">Loading…</span>
+                  )}
                 </nav>
                 {/* Right-hand action cluster. `pr-8` keeps it clear of the
                     close trigger, which floats over the header. */}
@@ -1663,6 +1786,28 @@ export default function KanbanBoardPage() {
                           onReorder={handleReorderSubtask}
                         />
                       )}
+
+                      {/* Danger zone. Last in the column and behind a rule, so
+                          the one irreversible control on the card never sits
+                          beside the ones used every day. A link rather than a
+                          button: the weight belongs on the confirmation, not on
+                          the thing that opens it. */}
+                      <div className="mt-8 border-t border-border pt-4">
+                        <p className="text-sm font-medium text-danger">
+                          Danger zone
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setIsConfirmingDelete(true);
+                          }}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-danger outline-none transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-danger"
+                        >
+                          <TrashIcon aria-hidden="true" className="size-3.5" />
+                          Delete this card
+                        </button>
+                      </div>
                     </div>
                     <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <div
@@ -1730,6 +1875,76 @@ export default function KanbanBoardPage() {
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      {/* Stacked on top of the task modal, which is why it is an AlertDialog
+          rather than a Modal: it refuses to close on a click outside, so a
+          stray press on the card behind it cannot answer this question. Escape
+          still cancels, and react-aria only hands it to the topmost overlay. */}
+      <AlertDialog.Backdrop
+        isOpen={isConfirmingDelete && !!openTask}
+        isKeyboardDismissDisabled={false}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsConfirmingDelete(false);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="sm:max-w-md">
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger">
+                <TrashIcon aria-hidden="true" className="size-5" />
+              </AlertDialog.Icon>
+              <AlertDialog.Heading>Delete this card?</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="flex flex-col gap-2 text-sm leading-5 text-muted">
+              <p>
+                <span className="font-medium text-foreground">
+                  {openTask?.reference ? `${openTask.reference} ` : ""}
+                  {openTask?.title}
+                </span>{" "}
+                will be permanently deleted, and so will everything on it — the
+                description, the technical notes, and the whole comment thread.
+                {subtaskCount > 0
+                  ? ` Its ${subtaskCount} subtask${
+                      subtaskCount === 1 ? "" : "s"
+                    } will be deleted too.`
+                  : ""}
+              </p>
+              {isIndexed && (
+                <p className="rounded-lg border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
+                  This card is indexed for AI search. Deleting it drops it from
+                  the index, so agents will no longer be able to pull or use
+                  anything from it.
+                </p>
+              )}
+              <p>This cannot be undone.</p>
+              {deleteError && (
+                <p className="rounded-lg border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
+                  {deleteError}
+                </p>
+              )}
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button
+                variant="secondary"
+                isDisabled={isDeletingTask}
+                onPress={() => setIsConfirmingDelete(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                isPending={isDeletingTask}
+                onPress={() => void handleDeleteTask()}
+              >
+                {isDeletingTask ? "Deleting..." : "Delete card"}
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </div>
   );
 }
