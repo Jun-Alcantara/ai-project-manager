@@ -5,6 +5,20 @@ function getToken(): string | null {
   return localStorage.getItem("auth_token");
 }
 
+/**
+ * The URL of a server-sent-events endpoint, token and all.
+ *
+ * `EventSource` cannot set an Authorization header, so a stream authenticates
+ * from the query string instead — the shape the backend expects. Returns null
+ * when there is no session to authenticate with, which is the caller's cue not
+ * to open one.
+ */
+export function streamUrl(path: string): string | null {
+  const token = getToken();
+  if (!token) return null;
+  return `${API_BASE}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -375,6 +389,8 @@ export interface KanbanTask {
   updatedAt: string;
   /** Number of direct subtasks. Present on board and subtask listings. */
   subtaskCount?: number;
+  /** Number of comments. Present on board and subtask listings. */
+  commentCount?: number;
 }
 
 /** One option in the "Blocked By" picker: every task in the project, flat. */
@@ -393,16 +409,41 @@ export interface KanbanBoardDetail extends KanbanBoard {
   columns: (KanbanColumn & { tasks: KanbanTask[] })[];
 }
 
+/** `error` marks a note the AI left about why it could not answer. */
+export type KanbanCommentKind = "message" | "error";
+
 export interface KanbanComment {
   id: string;
   taskId: string;
   userId: string | null;
   /** Set when the comment came from an agent: the name of the MCP token used. */
   agentName: string | null;
+  /** Markdown. The canonical body — this is what the AI and MCP tools read. */
   content: string;
+  /** The BlockNote block tree behind the markdown, when one was stored. */
+  contentJson: unknown[] | null;
+  kind: KanbanCommentKind;
+  /** When the author last edited it, or null if they never did. */
+  editedAt: string | null;
   createdAt: string;
   updatedAt: string;
   user: { id: string; firstName: string; lastName: string } | null;
+}
+
+/** One notice in the sidebar inbox. */
+export interface AppNotification {
+  id: string;
+  type: "comment_mention";
+  projectId: string;
+  boardId: string;
+  taskId: string;
+  commentId: string | null;
+  actorName: string;
+  taskReference: string | null;
+  taskTitle: string;
+  excerpt: string;
+  readAt: string | null;
+  createdAt: string;
 }
 
 /**
@@ -426,6 +467,11 @@ export interface KanbanTaskDetail {
   ancestors: { id: string; title: string }[];
   /** Null when the task has never been indexed. */
   embedding: TaskEmbeddingState | null;
+  /**
+   * Whether an AI reply is in flight for this task right now, so a reader who
+   * opens the card mid-run sees the answer is coming rather than an empty wait.
+   */
+  aiReplyRunning: boolean;
 }
 
 /** A pending request from a CLI/editor to be granted an account token. */
@@ -986,7 +1032,7 @@ export const api = {
       projectId: string,
       boardId: string,
       taskId: string,
-      data: { content: string },
+      data: { content: string; contentJson?: unknown[] },
     ) {
       return request<KanbanComment>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
@@ -996,13 +1042,26 @@ export const api = {
 
     /**
      * Asks the AI to answer the newest comment on the task, which has to
-     * mention `@ai`. Resolves with the comment it posted — the request stays
-     * open for the whole run, which is as long as the AI takes to read code.
+     * mention `@ai`. Resolves as soon as the run is accepted — the answer, or
+     * the reason there isn't one, arrives on the board's event stream instead.
      */
     requestKanbanAiReply(projectId: string, boardId: string, taskId: string) {
-      return request<KanbanComment>(
+      return request<{ started: true }>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/ai-reply`,
         { method: "POST" },
+      );
+    },
+
+    updateKanbanComment(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      commentId: string,
+      data: { content: string; contentJson?: unknown[] },
+    ) {
+      return request<KanbanComment>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments/${commentId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
       );
     },
 
@@ -1187,6 +1246,27 @@ export const api = {
       return request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`, {
         method: "DELETE",
       });
+    },
+  },
+
+  /**
+   * The sidebar inbox. Account-wide rather than per-project: the bell is on
+   * screen whether or not a project is open.
+   */
+  notifications: {
+    list() {
+      return request<AppNotification[]>("/api/notifications");
+    },
+    unreadCount() {
+      return request<{ count: number }>("/api/notifications/unread-count");
+    },
+    markRead(id: string) {
+      return request<AppNotification>(`/api/notifications/${id}/read`, {
+        method: "POST",
+      });
+    },
+    markAllRead() {
+      return request<void>("/api/notifications/read-all", { method: "POST" });
     },
   },
 };

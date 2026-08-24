@@ -1,11 +1,20 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { ChevronDownIcon, TrashIcon } from "@heroicons/react/24/outline";
+import {
+  ChevronDownIcon,
+  ExclamationTriangleIcon,
+  PencilSquareIcon,
+  TrashIcon,
+} from "@heroicons/react/24/outline";
 import { useEffect, useRef, useState } from "react";
 import { ClaudeIcon } from "@/components/claude-icon";
-import type { KanbanComment } from "@/lib/api";
+import type { KanbanComment, ProjectMember } from "@/lib/api";
 import { MarkdownContent } from "@/components/markdown-content";
+import {
+  KanbanCommentComposer,
+  type ComposerValue,
+} from "@/components/kanban/comment-composer";
 
 /** Height a collapsed comment is clamped to — roughly six lines of body text. */
 const COLLAPSED_MAX_HEIGHT = 132;
@@ -105,75 +114,241 @@ function CommentBody({ content }: { content: string }) {
   );
 }
 
+/**
+ * Delete asks first, in place rather than in a dialog: the thread is already
+ * inside a modal, and stacking a second one over it loses the comment being
+ * talked about. Any failure lands here too, next to what it is about.
+ */
+function DeleteConfirm({
+  error,
+  pending,
+  onConfirm,
+  onCancel,
+}: {
+  error: string | null;
+  pending: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="mt-2 rounded-md border border-danger/40 bg-danger/10 p-2">
+      <p className="text-[11px] text-foreground">
+        {error ?? "Delete this comment? This cannot be undone."}
+      </p>
+      <div className="mt-1.5 flex gap-1.5">
+        <Button
+          size="sm"
+          variant="danger"
+          isPending={pending}
+          onPress={onConfirm}
+          className="!h-6 text-[11px]"
+        >
+          {error ? "Try again" : "Delete"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={onCancel}
+          className="!h-6 text-[11px]"
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function KanbanCommentList({
   comments,
   currentUserId,
+  isProjectOwner,
+  members,
   onDelete,
+  onEdit,
 }: {
   comments: KanbanComment[];
   currentUserId: string;
-  onDelete: (commentId: string) => void;
+  /** Only an owner can take down a comment the AI or an agent left. */
+  isProjectOwner: boolean;
+  members: ProjectMember[];
+  onDelete: (commentId: string) => Promise<void>;
+  onEdit: (commentId: string, value: ComposerValue) => Promise<void>;
 }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   if (comments.length === 0) {
     return (
       <p className="py-4 text-center text-xs text-muted">No comments yet.</p>
     );
   }
 
+  const handleDelete = async (commentId: string) => {
+    setSavingId(commentId);
+    setDeleteError(null);
+    try {
+      await onDelete(commentId);
+      setConfirmingId(null);
+    } catch (err) {
+      // Said plainly rather than swallowed — the old version failed in silence.
+      setDeleteError(
+        err instanceof Error ? err.message : "Could not delete that comment.",
+      );
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleEdit = async (commentId: string, value: ComposerValue) => {
+    setSavingId(commentId);
+    try {
+      await onEdit(commentId, value);
+      setEditingId(null);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3">
-      {comments.map((comment) => (
-        <div
-          key={comment.id}
-          className="group flex gap-2.5 rounded-lg border border-border bg-surface p-3"
-        >
-          <Avatar initials={getInitials(comment)} isAI={!comment.userId} />
-          <div className="min-w-0 flex-1">
-            <div className="mb-1 flex items-center gap-2">
-              {comment.user ? (
-                <span className="text-xs font-medium text-foreground">
-                  {comment.user.firstName} {comment.user.lastName}
-                </span>
-              ) : (
-                <span className="text-xs font-medium text-accent">
-                  AI Agent
-                </span>
-              )}
-              {/* Anything with an agent name arrived over MCP, which today is
-                  only ever the plugin — so the byline says Claude, and the
-                  token it authenticated with stays in the tooltip. */}
-              {comment.agentName && (
-                <span
-                  className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent"
-                  title={`Posted with Claude via "${comment.agentName}"`}
-                >
-                  <ClaudeIcon className="size-3" />
-                  with Claude
-                </span>
-              )}
-              <span className="text-[11px] text-muted">
-                {timeAgo(comment.createdAt)}
-              </span>
-            </div>
-            <CommentBody content={comment.content} />
-          </div>
-          {comment.userId && comment.userId === currentUserId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              aria-label="Delete comment"
-              className="opacity-0 transition-opacity group-hover:opacity-100"
-              onPress={() => onDelete(comment.id)}
-            >
-              <TrashIcon
+      {comments.map((comment) => {
+        const isAgent = comment.userId === null;
+        const isError = comment.kind === "error";
+        // Editing is the author's alone, and never applies to an AI or agent
+        // comment: what the thread shows has to be what the agent said.
+        const canEdit = !isAgent && comment.userId === currentUserId;
+        const canDelete = isAgent
+          ? isProjectOwner
+          : comment.userId === currentUserId;
+
+        return (
+          <div
+            key={comment.id}
+            className={`group flex gap-2.5 rounded-lg border p-3 ${
+              isError
+                ? "border-danger/40 bg-danger/5"
+                : "border-border bg-surface"
+            }`}
+          >
+            {isError ? (
+              <ExclamationTriangleIcon
                 aria-hidden="true"
-                className="size-3.5 text-muted hover:text-danger"
+                className="size-6 shrink-0 p-0.5 text-danger"
               />
-            </Button>
-          )}
-        </div>
-      ))}
+            ) : (
+              <Avatar initials={getInitials(comment)} isAI={isAgent} />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                {comment.user ? (
+                  <span className="text-xs font-medium text-foreground">
+                    {comment.user.firstName} {comment.user.lastName}
+                  </span>
+                ) : (
+                  <span
+                    className={`text-xs font-medium ${isError ? "text-danger" : "text-accent"}`}
+                  >
+                    {isError ? "AI could not answer" : "AI Agent"}
+                  </span>
+                )}
+                {/* Anything with an agent name arrived over MCP, which today is
+                    only ever the plugin — so the byline says Claude, and the
+                    token it authenticated with stays in the tooltip. */}
+                {comment.agentName && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent"
+                    title={`Posted with Claude via "${comment.agentName}"`}
+                  >
+                    <ClaudeIcon className="size-3" />
+                    with Claude
+                  </span>
+                )}
+                <span className="text-[11px] text-muted">
+                  {timeAgo(comment.createdAt)}
+                </span>
+                {comment.editedAt && (
+                  <span
+                    className="text-[11px] text-muted"
+                    title={`Edited ${new Date(comment.editedAt).toLocaleString()}`}
+                  >
+                    · edited {timeAgo(comment.editedAt)}
+                  </span>
+                )}
+              </div>
+
+              {editingId === comment.id ? (
+                <KanbanCommentComposer
+                  members={members}
+                  currentUserId={currentUserId}
+                  submitting={savingId === comment.id}
+                  autoFocus
+                  submitLabel="Save"
+                  // The block tree when there is one; otherwise the editor
+                  // parses the markdown, which is all an older comment has.
+                  initialJson={comment.contentJson}
+                  onSubmit={(value) => void handleEdit(comment.id, value)}
+                  onCancel={() => setEditingId(null)}
+                />
+              ) : (
+                <CommentBody content={comment.content} />
+              )}
+
+              {confirmingId === comment.id && (
+                <DeleteConfirm
+                  error={deleteError}
+                  pending={savingId === comment.id}
+                  onConfirm={() => void handleDelete(comment.id)}
+                  onCancel={() => {
+                    setConfirmingId(null);
+                    setDeleteError(null);
+                  }}
+                />
+              )}
+            </div>
+
+            {editingId !== comment.id && (canEdit || canDelete) && (
+              <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                {canEdit && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    aria-label="Edit comment"
+                    onPress={() => {
+                      setEditingId(comment.id);
+                      setConfirmingId(null);
+                    }}
+                  >
+                    <PencilSquareIcon
+                      aria-hidden="true"
+                      className="size-3.5 text-muted hover:text-foreground"
+                    />
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    aria-label="Delete comment"
+                    onPress={() => {
+                      setConfirmingId(comment.id);
+                      setDeleteError(null);
+                    }}
+                  >
+                    <TrashIcon
+                      aria-hidden="true"
+                      className="size-3.5 text-muted hover:text-danger"
+                    />
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

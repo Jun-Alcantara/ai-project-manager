@@ -2,6 +2,7 @@
 
 import {
   Bars3BottomLeftIcon,
+  ChatBubbleLeftIcon,
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
 
@@ -10,6 +11,7 @@ export function KanbanTaskCard({
   reference = null,
   hasDescription = false,
   subtaskCount = 0,
+  commentCount = 0,
   isDragging = false,
   onClick,
 }: {
@@ -18,6 +20,8 @@ export function KanbanTaskCard({
   reference?: string | null;
   hasDescription?: boolean;
   subtaskCount?: number;
+  /** Shown only when there is a conversation — zero renders nothing. */
+  commentCount?: number;
   isDragging?: boolean;
   onClick?: () => void;
 }) {
@@ -33,7 +37,7 @@ export function KanbanTaskCard({
       <p className="text-sm font-medium leading-snug text-foreground">
         {title}
       </p>
-      {(reference || hasDescription || subtaskCount > 0) && (
+      {(reference || hasDescription || subtaskCount > 0 || commentCount > 0) && (
         <div className="mt-2 flex items-center gap-2 text-muted">
           {reference && (
             <span className="font-mono text-[10px] tracking-tight">
@@ -47,6 +51,15 @@ export function KanbanTaskCard({
             <span className="flex items-center gap-1 text-[11px]">
               <Squares2X2Icon aria-hidden="true" className="size-3.5" />
               {subtaskCount}
+            </span>
+          )}
+          {commentCount > 0 && (
+            <span
+              className="flex items-center gap-1 text-[11px]"
+              title={`${commentCount} comment${commentCount === 1 ? "" : "s"}`}
+            >
+              <ChatBubbleLeftIcon aria-hidden="true" className="size-3.5" />
+              {commentCount}
             </span>
           )}
         </div>

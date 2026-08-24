@@ -18,6 +18,7 @@ import type { ModuleKey } from "@/lib/api";
 import { PROJECT_NAV } from "@/lib/modules";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { NotificationBell } from "@/components/notification-bell";
 
 function HomeIcon({ className }: { className?: string }) {
   return (
@@ -156,6 +157,8 @@ export default function DashboardLayout({
         <Separator />
 
         <div className="mt-4 flex flex-col gap-3">
+          <NotificationBell />
+
           <div className="flex items-center justify-between px-2">
             <span className="text-xs text-muted">Theme</span>
             <ThemeToggle />

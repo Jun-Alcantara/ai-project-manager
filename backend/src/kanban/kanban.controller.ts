@@ -26,6 +26,7 @@ import {
   UpdateTaskDto,
   MoveTaskDto,
   CreateTaskCommentDto,
+  UpdateTaskCommentDto,
 } from './dto/kanban.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -267,6 +268,25 @@ export class KanbanController {
       projectId,
       boardId,
       taskId,
+      req.user.id,
+    );
+  }
+
+  @Patch('boards/:boardId/tasks/:taskId/comments/:commentId')
+  updateComment(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: UpdateTaskCommentDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateComment(
+      projectId,
+      boardId,
+      taskId,
+      commentId,
+      dto,
       req.user.id,
     );
   }
