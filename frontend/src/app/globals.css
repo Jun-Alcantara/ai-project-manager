@@ -131,3 +131,98 @@ body {
   );
   animation: gradient-border-spin 3s linear infinite;
 }
+
+/*
+ * Collapsible sidebar.
+ *
+ * The open/closed state is a `data-sidebar` attribute on <html>, stamped by the
+ * boot script in app/layout.tsx before the first paint. Everything below reads
+ * it in CSS, so the markup is byte-identical either way — React never renders
+ * two different trees, and a collapsed rail never flashes open on reload.
+ *
+ * `.sidebar-hide` disappears when collapsed. `.sidebar-label` doesn't: it
+ * leaves the flow and parks beside the rail as a hover tooltip, so the icons
+ * stay named without pulling in a popover component.
+ */
+.sidebar {
+  width: 16rem;
+}
+
+/* Set one frame after mount — see the layout effect in sidebar-toggle.tsx. */
+[data-sidebar-anim="on"] .sidebar {
+  transition:
+    width 180ms ease,
+    padding 180ms ease;
+}
+
+/* The anchor the collapsed tooltip positions itself against. */
+.sidebar-row {
+  position: relative;
+}
+
+[data-sidebar="collapsed"] .sidebar {
+  width: 4rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
+
+/* Logo and toggle stack instead of sitting side by side. */
+[data-sidebar="collapsed"] .sidebar-header {
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+[data-sidebar="collapsed"] .sidebar-header > a {
+  flex: none;
+  justify-content: center;
+}
+
+[data-sidebar="collapsed"] .sidebar .sidebar-hide {
+  display: none;
+}
+
+[data-sidebar="collapsed"] .sidebar-row {
+  justify-content: center;
+  gap: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+[data-sidebar="collapsed"] .sidebar .sidebar-label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 0.5rem);
+  z-index: 40;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--foreground);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+[data-sidebar="collapsed"] .sidebar .sidebar-row:hover > .sidebar-label,
+[data-sidebar="collapsed"] .sidebar .sidebar-row:focus-visible > .sidebar-label {
+  opacity: 1;
+}
+
+/* The unread count has no room beside the icon, so it rides on top of it. */
+[data-sidebar="collapsed"] .sidebar .sidebar-badge {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.25rem;
+  margin-left: 0;
+}
+
+[data-sidebar="collapsed"] .sidebar-toggle-icon {
+  transform: rotate(180deg);
+}

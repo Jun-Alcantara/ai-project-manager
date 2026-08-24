@@ -19,6 +19,7 @@ import { PROJECT_NAV } from "@/lib/modules";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
+import { SidebarToggle } from "@/components/sidebar-toggle";
 
 function HomeIcon({ className }: { className?: string }) {
   return (
@@ -123,14 +124,19 @@ export default function DashboardLayout({
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
-      <aside className="hidden h-full w-64 shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
-        <Link href="/" className="flex items-center gap-2 px-2 pb-4">
-          <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-accent to-success" />
-          <div>
-            <p className="text-sm font-semibold text-foreground">Project Manager</p>
-            <p className="text-xs text-muted">AI-Powered</p>
-          </div>
-        </Link>
+      <aside className="sidebar hidden h-full shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
+        <div className="sidebar-header flex items-center gap-2 px-2 pb-4">
+          <Link href="/" className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="h-8 w-8 shrink-0 rounded-lg bg-gradient-to-br from-accent to-success" />
+            <div className="sidebar-hide min-w-0">
+              <p className="truncate text-sm font-semibold text-foreground">
+                Project Manager
+              </p>
+              <p className="truncate text-xs text-muted">AI-Powered</p>
+            </div>
+          </Link>
+          <SidebarToggle />
+        </div>
 
         <Separator />
 
@@ -141,14 +147,14 @@ export default function DashboardLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                className={`sidebar-row flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                   active
                     ? "bg-accent font-medium text-accent-foreground"
                     : "text-muted hover:bg-surface-secondary hover:text-foreground"
                 }`}
               >
-                <item.icon className="size-4" />
-                {item.label}
+                <item.icon className="size-4 shrink-0" />
+                <span className="sidebar-label">{item.label}</span>
               </Link>
             );
           })}
@@ -159,22 +165,22 @@ export default function DashboardLayout({
         <div className="mt-4 flex flex-col gap-3">
           <NotificationBell />
 
-          <div className="flex items-center justify-between px-2">
-            <span className="text-xs text-muted">Theme</span>
+          <div className="sidebar-row flex items-center justify-between px-2">
+            <span className="sidebar-hide text-xs text-muted">Theme</span>
             <ThemeToggle />
           </div>
 
           <Button
             variant="ghost"
             fullWidth
-            className="justify-start gap-2 text-muted hover:text-foreground"
+            className="sidebar-row justify-start gap-2 text-muted hover:text-foreground"
             onPress={() => {
               logout();
               router.push("/login");
             }}
           >
             <SignOutIcon />
-            Sign out
+            <span className="sidebar-label">Sign out</span>
           </Button>
         </div>
       </aside>

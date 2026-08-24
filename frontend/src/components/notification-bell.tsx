@@ -165,12 +165,12 @@ export function NotificationBell() {
           unread > 0 ? `Notifications, ${unread} unread` : "Notifications"
         }
         onClick={togglePanel}
-        className="relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-surface-secondary hover:text-foreground"
+        className="sidebar-row relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-surface-secondary hover:text-foreground"
       >
-        <BellIcon aria-hidden="true" className="size-4" />
-        Notifications
+        <BellIcon aria-hidden="true" className="size-4 shrink-0" />
+        <span className="sidebar-label">Notifications</span>
         {unread > 0 && (
-          <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-foreground">
+          <span className="sidebar-badge ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-foreground">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
