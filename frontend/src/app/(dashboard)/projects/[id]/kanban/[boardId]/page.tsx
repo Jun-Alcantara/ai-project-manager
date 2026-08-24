@@ -1120,7 +1120,6 @@ export default function KanbanBoardPage() {
                     <div
                       ref={colProvided.innerRef}
                       {...colProvided.draggableProps}
-                      className="max-h-full"
                     >
                       <Droppable droppableId={column.id} type="TASK">
                         {(dropProvided, dropSnapshot) => (
