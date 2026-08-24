@@ -60,6 +60,7 @@ import {
 import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
+import { EditableTaskTitle } from "@/components/kanban/task-title";
 import { KanbanCommentList } from "@/components/kanban/comment-list";
 import {
   KanbanCommentComposer,
@@ -353,16 +354,22 @@ export default function KanbanBoardPage() {
     [flushBodies],
   );
 
-  /** Saves one or more task attributes (assignee, deadline, …) immediately. */
+  /**
+   * Saves one or more task attributes (title, assignee, deadline, …)
+   * immediately. Resolves true when the write landed — the rename control in
+   * the header needs that answer, because the Alert this sets on failure
+   * renders on the board, behind the modal.
+   */
   const saveTaskFields = useCallback(
     async (fields: {
+      title?: string;
       assigneeUserId?: string | null;
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
-    }) => {
+    }): Promise<boolean> => {
       const task = taskDetail?.task;
-      if (!task) return;
+      if (!task) return false;
       // Land any unsaved body edit first, so reloading the task below can't
       // show a description older than what is on screen.
       await flushBodies();
@@ -380,10 +387,12 @@ export default function KanbanBoardPage() {
             : current,
         );
         await loadBoard();
+        return true;
       } catch (err) {
         setGlobalError(
           err instanceof Error ? err.message : "Failed to update the task",
         );
+        return false;
       } finally {
         setIsSavingAttribute(false);
       }
@@ -1417,7 +1426,10 @@ export default function KanbanBoardPage() {
                     <ChevronLeftIcon aria-hidden="true" className="size-3" />
                   </button>
                 )}
-                <nav className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted">
+                {/* `flex-1` so the row claims the space between the crumbs and the
+                    action cluster — without it the nav is sized by its content and
+                    the rename input has no room to grow into. */}
+                <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs text-muted">
                   <span>{projectName || "Project"}</span>
                   <span className="text-[10px]">&rsaquo;</span>
                   <span>{board?.name ?? "Board"}</span>
@@ -1444,9 +1456,15 @@ export default function KanbanBoardPage() {
                       {openTask.reference}
                     </span>
                   )}
-                  <span className="truncate text-foreground">
-                    {openTask?.title ?? "Loading…"}
-                  </span>
+                  {openTask ? (
+                    <EditableTaskTitle
+                      title={openTask.title}
+                      onRename={(title) => saveTaskFields({ title })}
+                      isDisabled={isSavingAttribute}
+                    />
+                  ) : (
+                    <span className="truncate text-foreground">Loading…</span>
+                  )}
                 </nav>
                 {/* Right-hand action cluster. `pr-8` keeps it clear of the
                     close trigger, which floats over the header. */}
