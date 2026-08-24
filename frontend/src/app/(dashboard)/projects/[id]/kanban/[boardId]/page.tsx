@@ -23,6 +23,7 @@ import {
 } from "@hello-pangea/dnd";
 import {
   Alert,
+  AlertDialog,
   Button,
   Chip,
   FieldError,
@@ -220,6 +221,13 @@ export default function KanbanBoardPage() {
   // cannot be built from the board that is open.
   const [projectTasks, setProjectTasks] = useState<ProjectTaskOption[]>([]);
   const [isSavingAttribute, setIsSavingAttribute] = useState(false);
+
+  // Deleting the open card. The failure message lives here rather than in
+  // `globalError` for the same reason as `embedError`: the page Alert renders
+  // on the board, behind a 90vh modal.
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [isDeletingTask, setIsDeletingTask] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -571,6 +579,36 @@ export default function KanbanBoardPage() {
     },
     [projectId, boardId, openTask, refreshTaskDetail, loadBoard],
   );
+
+  /**
+   * Deletes the open card. Everything hanging off it goes with it — comments,
+   * subtasks, and the embedding rows the agents search — because every one of
+   * those tables declares `onDelete: 'CASCADE'` against the task. Notifications
+   * are the exception: they carry their own copy of the title and outlive what
+   * they point at, so an old mention will still be in someone's inbox and will
+   * open a card that no longer loads.
+   */
+  const handleDeleteTask = useCallback(async () => {
+    const task = taskDetail?.task;
+    if (!task) return;
+    setIsDeletingTask(true);
+    setDeleteError(null);
+    try {
+      await api.projects.removeKanbanTask(projectId, boardId, task.id);
+      // Drop any staged body edit before closing: closeTask flushes it, and
+      // the task that PATCH would land on is gone.
+      pendingBodies.current = null;
+      setIsConfirmingDelete(false);
+      closeTask();
+      await loadBoard();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete the card",
+      );
+    } finally {
+      setIsDeletingTask(false);
+    }
+  }, [taskDetail, projectId, boardId, closeTask, loadBoard]);
 
   const handleReorderSubtask = useCallback(
     (fromIndex: number, toIndex: number) => {
@@ -1038,6 +1076,12 @@ export default function KanbanBoardPage() {
 
   // Nothing is shown for a task that has never been indexed — the button
   // already reads "Embed", so a chip would only repeat it.
+  const subtaskCount = taskDetail?.subtasks.length ?? 0;
+
+  // Whether an agent can actually find this card today: a first attempt that
+  // failed leaves a state row behind but nothing searchable.
+  const isIndexed = !!embedding && embedding.chunkCount > 0;
+
   const embeddingChip = !embedding
     ? null
     : embedding.status === "failed"
@@ -1680,6 +1724,28 @@ export default function KanbanBoardPage() {
                           onReorder={handleReorderSubtask}
                         />
                       )}
+
+                      {/* Danger zone. Last in the column and behind a rule, so
+                          the one irreversible control on the card never sits
+                          beside the ones used every day. A link rather than a
+                          button: the weight belongs on the confirmation, not on
+                          the thing that opens it. */}
+                      <div className="mt-8 border-t border-border pt-4">
+                        <p className="text-sm font-medium text-danger">
+                          Danger zone
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setIsConfirmingDelete(true);
+                          }}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-danger outline-none transition-colors hover:underline focus-visible:ring-2 focus-visible:ring-danger"
+                        >
+                          <TrashIcon aria-hidden="true" className="size-3.5" />
+                          Delete this card
+                        </button>
+                      </div>
                     </div>
                     <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <div
@@ -1747,6 +1813,76 @@ export default function KanbanBoardPage() {
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      {/* Stacked on top of the task modal, which is why it is an AlertDialog
+          rather than a Modal: it refuses to close on a click outside, so a
+          stray press on the card behind it cannot answer this question. Escape
+          still cancels, and react-aria only hands it to the topmost overlay. */}
+      <AlertDialog.Backdrop
+        isOpen={isConfirmingDelete && !!openTask}
+        isKeyboardDismissDisabled={false}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsConfirmingDelete(false);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="sm:max-w-md">
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger">
+                <TrashIcon aria-hidden="true" className="size-5" />
+              </AlertDialog.Icon>
+              <AlertDialog.Heading>Delete this card?</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="flex flex-col gap-2 text-sm leading-5 text-muted">
+              <p>
+                <span className="font-medium text-foreground">
+                  {openTask?.reference ? `${openTask.reference} ` : ""}
+                  {openTask?.title}
+                </span>{" "}
+                will be permanently deleted, and so will everything on it — the
+                description, the technical notes, and the whole comment thread.
+                {subtaskCount > 0
+                  ? ` Its ${subtaskCount} subtask${
+                      subtaskCount === 1 ? "" : "s"
+                    } will be deleted too.`
+                  : ""}
+              </p>
+              {isIndexed && (
+                <p className="rounded-lg border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
+                  This card is indexed for AI search. Deleting it drops it from
+                  the index, so agents will no longer be able to pull or use
+                  anything from it.
+                </p>
+              )}
+              <p>This cannot be undone.</p>
+              {deleteError && (
+                <p className="rounded-lg border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
+                  {deleteError}
+                </p>
+              )}
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button
+                variant="secondary"
+                isDisabled={isDeletingTask}
+                onPress={() => setIsConfirmingDelete(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                isPending={isDeletingTask}
+                onPress={() => void handleDeleteTask()}
+              >
+                {isDeletingTask ? "Deleting..." : "Delete card"}
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </div>
   );
 }
