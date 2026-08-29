@@ -1521,11 +1521,13 @@ export class KanbanService implements OnModuleInit {
           board: board ? { id: board.id, name: board.name } : null,
           columns: columns.map((c) => ({ id: c.id, name: c.name })),
           column: columns.find((c) => c.id === task.columnId)?.name ?? null,
-          // Trimmed to id/title: an agent that needs more calls get_task on
-          // the subtask itself rather than paying for every body up front.
+          // Trimmed to id/reference/title: an agent that needs more calls
+          // get_task on the subtask itself rather than paying for every body
+          // up front. reference is included so a subsequent get_task can use
+          // it directly, without boardId.
           subtasks: boardTasks
             .filter((t) => t.parentTaskId === taskId)
-            .map((t) => ({ id: t.id, title: t.title })),
+            .map((t) => ({ id: t.id, reference: t.reference, title: t.title })),
           ancestors: this.buildAncestors(boardTasks, task),
           comments: comments.map((c) => ({
             id: c.id,

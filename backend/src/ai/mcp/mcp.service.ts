@@ -123,7 +123,7 @@ Actions:
 - patch_task_body: edit part of a task's description or technicalNotes in place, instead of resending the whole field. Takes the task identity, field ("description" or "technicalNotes"), and edits — an ordered list of {find, replace} pairs, each an exact string match against the current stored markdown, applied in sequence. Every find must match exactly once: if one is missing or appears more than once, the entire call fails and nothing is written, so a failed patch never leaves a half-edited body. Use this for every change to a body that already has content; update_task's whole-field write is for creating a body or replacing one on purpose.
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
-- get_task: get task with its comments, subtasks (id and title only — call get_task on one of them for its own body), ancestor chain, and the board and columns it lives on (identify the task)
+- get_task: get task with its comments, subtasks (id, reference, and title only — call get_task with a subtask's reference for its own body), ancestor chain, and the board and columns it lives on (identify the task)
 - create_comment: add a comment to a task (identify the task, plus content)
 
 IDENTIFYING A TASK:
