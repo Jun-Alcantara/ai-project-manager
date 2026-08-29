@@ -27,10 +27,19 @@ function serviceWith(task: Partial<KanbanTask>) {
       andWhere: () => taskRepo.createQueryBuilder(),
       getOne: () => Promise.resolve(stored),
     }),
-    save: (t: KanbanTask) => {
-      saved.push(t);
-      return Promise.resolve(t);
-    },
+  };
+  // Stands in for the pessimistic-write lock: the transaction hands the
+  // patch a manager whose findOne/save operate on the same `stored` row,
+  // same as a real locked re-read would.
+  const dataSource = {
+    transaction: (work: (manager: unknown) => Promise<unknown>) =>
+      work({
+        findOne: () => Promise.resolve(stored),
+        save: (t: KanbanTask) => {
+          saved.push(t);
+          return Promise.resolve(t);
+        },
+      }),
   };
 
   const service = new KanbanService(
@@ -42,6 +51,10 @@ function serviceWith(task: Partial<KanbanTask>) {
     null as never,
     null as never,
     null as never,
+    null as never,
+    null as never,
+    null as never,
+    dataSource as never,
   );
   return { service, stored, saved };
 }

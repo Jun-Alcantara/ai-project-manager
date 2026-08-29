@@ -34,7 +34,7 @@ describe('kanban_manage tool', () => {
         field: 'description',
         edits,
       },
-      { projectId: 'p1' },
+      { workspaceRoot: '/repo', projectId: 'p1' },
     );
 
     expect(calls).toHaveLength(1);

@@ -7,7 +7,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
@@ -164,6 +164,7 @@ export class KanbanService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly projectsService: ProjectsService,
     private readonly taskEmbeddings: TaskEmbeddingService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -1406,47 +1407,68 @@ export class KanbanService implements OnModuleInit {
             '`edits` must be a list of {find, replace} pairs, each quoting text exactly as it appears in the current body.',
           );
         }
-        const task = await this.resolveTaskParam(projectId, params);
-        const current = task[field] ?? '';
-        if (!current.trim()) {
-          throw new BadRequestException(
-            `${field} is empty on ${task.reference ?? task.id}, so there is nothing to patch. Use update_task to write the field for the first time.`,
-          );
-        }
-        let result: BodyPatchResult;
-        try {
-          result = applyBodyEdits(current, params.edits as BodyEdit[]);
-        } catch (err) {
-          if (err instanceof BodyPatchError) {
-            throw new BadRequestException(err.message);
+        // Resolves identity (reference, or taskId+boardId) against the
+        // project. The row this finds is re-fetched and locked below —
+        // nothing from this copy is read for the patch itself.
+        const identified = await this.resolveTaskParam(projectId, params);
+
+        // Without a lock, two overlapping calls can both read the same
+        // pre-edit text, both compute a valid patch against it, and the
+        // second save silently discards the first — each call's `find`
+        // matched once against what it saw, so nothing here would notice.
+        // `pessimistic_write` (SELECT ... FOR UPDATE) makes the second call
+        // wait for the first to commit and then read *its* result, so the
+        // second patch lands on top of the first instead of erasing it.
+        return this.dataSource.transaction(async (manager) => {
+          const task = await manager.findOne(KanbanTask, {
+            where: { id: identified.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (!task) {
+            throw new NotFoundException('Task not found');
           }
-          throw err;
-        }
-        // Same reason as update_task above: the stored block document is what
-        // the editor renders, and it is stale the moment the text moves.
-        if (field === 'description') {
-          task.description = result.text;
-          task.descriptionJson = null;
-        } else {
-          task.technicalNotes = result.text;
-          task.technicalNotesJson = null;
-        }
-        const patched = await this.taskRepo.save(task);
-        // Deliberately not the whole row: returning the full body invites the
-        // caller to hold it in context and send it back, which is the habit
-        // this action exists to break. The changed regions are what a caller
-        // needs to confirm the edit landed.
-        return JSON.stringify({
-          patched: true,
-          reference: patched.reference,
-          taskId: patched.id,
-          boardId: patched.boardId,
-          field,
-          editsApplied: result.edits.length,
-          before: result.before,
-          after: result.after,
-          edits: result.edits,
-          updatedAt: patched.updatedAt,
+          const current = task[field] ?? '';
+          if (!current.trim()) {
+            throw new BadRequestException(
+              `${field} is empty on ${task.reference ?? task.id}, so there is nothing to patch. Use update_task to write the field for the first time.`,
+            );
+          }
+          let result: BodyPatchResult;
+          try {
+            result = applyBodyEdits(current, params.edits as BodyEdit[]);
+          } catch (err) {
+            if (err instanceof BodyPatchError) {
+              throw new BadRequestException(err.message);
+            }
+            throw err;
+          }
+          // Same reason as update_task above: the stored block document is
+          // what the editor renders, and it is stale the moment the text
+          // moves.
+          if (field === 'description') {
+            task.description = result.text;
+            task.descriptionJson = null;
+          } else {
+            task.technicalNotes = result.text;
+            task.technicalNotesJson = null;
+          }
+          const patched = await manager.save(task);
+          // Deliberately not the whole row: returning the full body invites
+          // the caller to hold it in context and send it back, which is the
+          // habit this action exists to break. The changed regions are what
+          // a caller needs to confirm the edit landed.
+          return JSON.stringify({
+            patched: true,
+            reference: patched.reference,
+            taskId: patched.id,
+            boardId: patched.boardId,
+            field,
+            editsApplied: result.edits.length,
+            before: result.before,
+            after: result.after,
+            edits: result.edits,
+            updatedAt: patched.updatedAt,
+          });
         });
       }
 
