@@ -1,7 +1,37 @@
 import { Injectable } from '@nestjs/common';
+import { extname } from 'path';
 import { KanbanService } from '../../kanban/kanban.service';
 import { TaskEmbeddingService } from '../../embeddings/task-embedding.service';
+import { UploadsService } from '../../uploads/uploads.service';
 import { WorkspaceLinksService } from './workspace-links.service';
+
+/** Image mime types Claude's vision input actually accepts. */
+const VIEWABLE_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+]);
+
+/**
+ * Extensions accepted by `attach_task_image`, kept to the same set
+ * `VIEWABLE_IMAGE_TYPES` can read back — no point storing an image the agent
+ * could never look at again through this plugin.
+ */
+const ATTACHABLE_IMAGE_EXTENSIONS: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+};
+
+/**
+ * Well under the app's general 25MB upload ceiling: base64 in a tool
+ * argument is paid for in the calling agent's own context tokens, not just
+ * bandwidth, so an oversized image should fail fast with a clear error.
+ */
+const MAX_ATTACH_IMAGE_BYTES = 5 * 1024 * 1024;
 
 interface ProjectInfo {
   id: string;
@@ -54,6 +84,7 @@ export class McpService {
   constructor(
     private readonly kanbanService: KanbanService,
     private readonly taskEmbeddings: TaskEmbeddingService,
+    private readonly uploads: UploadsService,
     private readonly workspaceLinks: WorkspaceLinksService,
   ) {}
 
@@ -120,9 +151,10 @@ Actions:
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
 - create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
 - update_task: update a task's title, description, technical notes, branch, or blocker (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
+- patch_task_body: edit part of a task's description or technicalNotes in place, instead of resending the whole field. Takes the task identity, field ("description" or "technicalNotes"), and edits — an ordered list of {find, replace} pairs, each an exact string match against the current stored markdown, applied in sequence. Every find must match exactly once: if one is missing or appears more than once, the entire call fails and nothing is written, so a failed patch never leaves a half-edited body. Use this for every change to a body that already has content; update_task's whole-field write is for creating a body or replacing one on purpose.
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
-- get_task: get task with its comments, subtasks, ancestor chain, and the board and columns it lives on (identify the task)
+- get_task: get task with its comments, subtasks (id, reference, and title only — call get_task with a subtask's reference for its own body), ancestor chain, and the board and columns it lives on (identify the task)
 - create_comment: add a comment to a task (identify the task, plus content)
 
 IDENTIFYING A TASK:
@@ -142,6 +174,9 @@ A task has two separate bodies, shown as tabs in its card. Keep them apart.
 - description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
 - technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
 Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
+
+EDITING A BODY IN PLACE:
+A body you did not just write belongs to whoever wrote it — patch it, do not replace it. Copy each find verbatim out of a fresh get_task rather than retyping it or reusing text from earlier in the conversation: a card someone has opened in the browser comes back through the editor's markdown serialiser, and its spacing, list markers and escaping may differ from what was originally sent. Include the heading above a line, or the line after it, when a bare bullet would match in more than one place. There is no insert-at-a-point mode: to add a line, put the line before it in find and repeat that line plus the new one in replace. Deleting a numbered item means renumbering the ones that follow, in the same call. If a find fails to match, re-read the body — never fall back to update_task, which would overwrite everything anyone else has changed since.
 
 DESCRIPTION & COMMENT FORMATTING:
 Task descriptions, technical notes, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
@@ -194,8 +229,8 @@ BEST PRACTICES:
             enum: [
               'list_boards', 'get_board', 'create_board', 'update_board',
               'delete_board', 'create_column', 'update_column', 'delete_column',
-              'create_task', 'update_task', 'move_task', 'delete_task',
-              'get_task', 'create_comment',
+              'create_task', 'update_task', 'patch_task_body', 'move_task',
+              'delete_task', 'get_task', 'create_comment',
             ],
           },
           boardId: { type: 'string', description: 'Board ID' },
@@ -240,6 +275,33 @@ BEST PRACTICES:
             type: 'string',
             description:
               'Comment content as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. Same supported syntax as a task description.',
+          },
+          field: {
+            type: 'string',
+            enum: ['description', 'technicalNotes'],
+            description:
+              'Which body patch_task_body edits — the stakeholder-facing description or the implementer-facing technicalNotes.',
+          },
+          edits: {
+            type: 'array',
+            description:
+              'Ordered find/replace pairs for patch_task_body, applied in sequence to the current stored markdown. Every find must appear exactly once in the body as it stands; if any is missing or matches more than once, the whole call fails and the field is left untouched.',
+            items: {
+              type: 'object',
+              properties: {
+                find: {
+                  type: 'string',
+                  description:
+                    'Exact text to replace, copied verbatim from a fresh get_task — every space, list marker, blank line and line break. Extend it with surrounding lines until it appears exactly once.',
+                },
+                replace: {
+                  type: 'string',
+                  description:
+                    'What that text becomes. An empty string deletes it.',
+                },
+              },
+              required: ['find', 'replace'],
+            },
           },
           position: { type: 'number', description: 'Column or task position' },
         },
@@ -286,6 +348,55 @@ Two things to read carefully in the response:
           },
         },
         required: ['query'],
+      },
+    },
+    {
+      name: 'get_task_image',
+      description: `Fetch an image attachment so you can actually see it — not just its url.
+
+A task or comment body can reference an image as \`![alt](url)\` or as an image block. get_task and get_board hand that url back as plain text, which is a reference, not something you can look at. Call this with that exact url to get the image itself back as visible content.
+
+Only jpeg, png, gif and webp are viewable this way. Other attachment types — pdf, video, audio, zip, or an image format outside that list — cannot be viewed through this tool; there is currently no way to see or read those, only to know they exist.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description:
+              'The exact attachment url copied from a task or comment body.',
+          },
+        },
+        required: ['url'],
+      },
+    },
+    {
+      name: 'attach_task_image',
+      description: `Upload an image and get back a url for it — a screenshot, a diagram, a file from the repo.
+
+This only stores the image; it does not touch any task. Put the returned url into a body yourself, as \`![alt](url)\`, with update_task, patch_task_body, or create_comment — the same as any other image.
+
+Give it either \`filePath\` (an absolute path on this machine — the plugin reads and encodes the file itself, so you never handle the bytes) or \`data\`+\`filename\` (base64 bytes you already have). Prefer \`filePath\` whenever the image already exists on disk — a Playwright screenshot, a file from the repo — it is both simpler and more reliable than reproducing base64 by hand.
+
+Only jpeg, png, gif and webp are accepted, matching what get_task_image can read back. Max 5MB — resize anything bigger before calling this.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description:
+              'Absolute path to an image file on this machine, read and encoded locally by the plugin. Preferred over data for anything already on disk.',
+          },
+          data: {
+            type: 'string',
+            description:
+              'Base64-encoded image bytes, no `data:` url prefix. Only needed when filePath is not usable — e.g. bytes that exist only in memory.',
+          },
+          filename: {
+            type: 'string',
+            description:
+              'Filename with extension, e.g. "screenshot.png" — the extension determines the accepted type. Required with data; ignored when filePath is given, since the file\'s own basename is used instead.',
+          },
+        },
       },
     },
   ];
@@ -640,6 +751,37 @@ Two things to read carefully in the response:
           );
           break;
 
+        case 'get_task_image':
+          return this.handleGetTaskImage(request.id, args.url as string);
+
+        case 'attach_task_image':
+          // filePath is resolved into data+filename by the plugin's local
+          // proxy (mcp-server.js) before the call reaches here — this
+          // backend never reads the local filesystem of whoever is calling
+          // it. A filePath that arrives unresolved means the caller isn't
+          // that plugin (or its proxy failed to rewrite the call).
+          if (args.filePath && !args.data) {
+            return {
+              jsonrpc: '2.0',
+              id: request.id,
+              result: {
+                content: [{
+                  type: 'text',
+                  text: JSON.stringify({
+                    error:
+                      'filePath must be resolved to data+filename before reaching this backend — the ai-project-manager plugin does this automatically. If calling this endpoint directly, read the file yourself and pass its base64 data.',
+                  }),
+                }],
+                isError: true,
+              },
+            };
+          }
+          return this.handleAttachTaskImage(
+            request.id,
+            args.data as string,
+            args.filename as string,
+          );
+
         default:
           return {
             jsonrpc: '2.0',
@@ -666,5 +808,110 @@ Two things to read carefully in the response:
         },
       };
     }
+  }
+
+  /**
+   * Fetches an attachment url and, if it's a viewable image, returns it as an
+   * MCP image content block so the model actually sees it — text content
+   * alone is never enough for that.
+   */
+  private async handleGetTaskImage(
+    id: JsonRpcRequest['id'],
+    url: string,
+  ): Promise<JsonRpcResponse> {
+    const failed = (message: string): JsonRpcResponse => ({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify({ error: message }) }],
+        isError: true,
+      },
+    });
+
+    const key = this.extractUploadKey(url ?? '');
+    if (!key) return failed('That does not look like an attachment url');
+
+    const image = await this.uploads.getImageBytes(key);
+    if (!image) return failed('No attachment found at that url');
+    if (!VIEWABLE_IMAGE_TYPES.has(image.mimeType)) {
+      return failed(
+        `${image.mimeType} cannot be viewed through this tool; supported types are jpeg, png, gif, webp`,
+      );
+    }
+
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [
+          {
+            type: 'image',
+            data: image.data.toString('base64'),
+            mimeType: image.mimeType,
+          },
+        ],
+      },
+    };
+  }
+
+  /** The generated filename is the last path segment of an attachment url. */
+  private extractUploadKey(url: string): string {
+    const withoutQuery = url.split(/[?#]/)[0];
+    const segments = withoutQuery.split('/').filter(Boolean);
+    return segments[segments.length - 1] ?? '';
+  }
+
+  /**
+   * Stores an image and hands back its url — the write half of
+   * `get_task_image`. Placing that url into a body is left to
+   * update_task/patch_task_body/create_comment, so upload logic lives in one
+   * place regardless of which of those the caller uses next.
+   */
+  private async handleAttachTaskImage(
+    id: JsonRpcRequest['id'],
+    data: string,
+    filename: string,
+  ): Promise<JsonRpcResponse> {
+    const failed = (message: string): JsonRpcResponse => ({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify({ error: message }) }],
+        isError: true,
+      },
+    });
+
+    if (!data || !filename) {
+      return failed('Both data and filename are required');
+    }
+
+    const mimetype = ATTACHABLE_IMAGE_EXTENSIONS[extname(filename).toLowerCase()];
+    if (!mimetype) {
+      return failed(
+        'Only jpeg, png, gif and webp images can be attached this way — matching what get_task_image can read back',
+      );
+    }
+
+    const buffer = Buffer.from(data, 'base64');
+    if (buffer.length > MAX_ATTACH_IMAGE_BYTES) {
+      return failed(
+        `Image is ${(buffer.length / 1024 / 1024).toFixed(1)}MB, over the ${MAX_ATTACH_IMAGE_BYTES / 1024 / 1024}MB limit for this tool — resize it first`,
+      );
+    }
+
+    const { url } = await this.uploads.save({
+      originalname: filename,
+      mimetype,
+      size: buffer.length,
+      buffer,
+    });
+
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify({ url }) }],
+      },
+    };
   }
 }

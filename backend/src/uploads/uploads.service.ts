@@ -8,7 +8,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import { existsSync } from 'fs';
-import { mkdir, writeFile } from 'fs/promises';
+import { mkdir, readFile, writeFile } from 'fs/promises';
 import { extname, join } from 'path';
 
 /**
@@ -50,6 +50,24 @@ const BLOCKED_EXTENSIONS = new Set([
   '.mjs',
   '.php',
 ]);
+
+/**
+ * Disk mode never records the original Content-Type, so `getImageBytes`
+ * infers it from the extension baked into the generated filename.
+ */
+const IMAGE_EXTENSION_MIME_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.avif': 'image/avif',
+};
 
 /**
  * Attachment storage.
@@ -180,6 +198,51 @@ export class UploadsService {
       }),
       { expiresIn: SIGNED_URL_TTL_SECONDS },
     );
+  }
+
+  /**
+   * Raw bytes for an image attachment, for handing to a vision-capable MCP
+   * tool result — not a generic download path. Returns null when the key
+   * does not resolve to a stored file, and throws if it resolves to
+   * something that isn't an image.
+   */
+  async getImageBytes(
+    storedName: string,
+  ): Promise<{ data: Buffer; mimeType: string } | null> {
+    this.assertSafeKey(storedName);
+
+    let data: Buffer;
+    let mimeType: string;
+
+    if (this.s3) {
+      let object;
+      try {
+        object = await this.s3.send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: this.objectKey(storedName),
+          }),
+        );
+      } catch (error) {
+        if ((error as { name?: string }).name === 'NoSuchKey') return null;
+        throw error;
+      }
+      if (!object.Body) return null;
+      data = Buffer.from(await object.Body.transformToByteArray());
+      mimeType = object.ContentType ?? 'application/octet-stream';
+    } else {
+      const path = this.diskPath(storedName);
+      if (!path) return null;
+      data = await readFile(path);
+      mimeType =
+        IMAGE_EXTENSION_MIME_TYPES[extname(path).toLowerCase()] ??
+        'application/octet-stream';
+    }
+
+    if (!mimeType.startsWith('image/')) {
+      throw new BadRequestException('That attachment is not an image');
+    }
+    return { data, mimeType };
   }
 
   /** Absolute path for `storedName` in disk mode, or null if it is missing. */

@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../../auth/auth.module';
 import { KanbanModule } from '../../kanban/kanban.module';
 import { EmbeddingsModule } from '../../embeddings/embeddings.module';
+import { UploadsModule } from '../../uploads/uploads.module';
 import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { UserApiToken } from '../../entities/user-api-token.entity';
 import { WorkspaceLink } from '../../entities/workspace-link.entity';
@@ -38,6 +39,7 @@ import { WorkspaceLinksService } from './workspace-links.service';
     AuthModule,
     KanbanModule,
     EmbeddingsModule,
+    UploadsModule,
   ],
   controllers: [
     McpController,
