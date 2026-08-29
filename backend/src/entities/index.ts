@@ -24,6 +24,10 @@ export {
   KanbanTaskComment,
   type KanbanTaskCommentKind,
 } from './kanban-task-comment.entity';
+export { DocumentFolder } from './document-folder.entity';
+export { Document } from './document.entity';
+export { DocumentShare, type ShareRole } from './document-share.entity';
+export { FolderShare } from './folder-share.entity';
 export { Notification, type NotificationType } from './notification.entity';
 export {
   TaskEmbeddingChunk,
