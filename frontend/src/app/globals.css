@@ -22,6 +22,64 @@ body {
   --field-placeholder: #8b8b90;
 }
 
+/*
+ * Epic colours. Tokens rather than Tailwind's `dark:` variant for the same
+ * reason the field tokens above are: HeroUI's `dark:` falls back to the
+ * operating system's preference when the app carries no `.dark` class, so a
+ * chip written that way would go dark for a light-themed reader on a dark
+ * machine. These follow the app's own toggle and nothing else.
+ *
+ * Three per colour: the dot, the chip's tinted background, and its text. The
+ * keys match `EpicColor` on the backend and `KanbanEpicColor` on the client.
+ */
+:root {
+  --epic-slate: #64748b;
+  --epic-slate-bg: #64748b24;
+  --epic-slate-fg: #475569;
+  --epic-violet: #8b5cf6;
+  --epic-violet-bg: #8b5cf624;
+  --epic-violet-fg: #6d28d9;
+  --epic-blue: #3b82f6;
+  --epic-blue-bg: #3b82f624;
+  --epic-blue-fg: #1d4ed8;
+  --epic-cyan: #06b6d4;
+  --epic-cyan-bg: #06b6d424;
+  --epic-cyan-fg: #0e7490;
+  --epic-green: #22c55e;
+  --epic-green-bg: #22c55e24;
+  --epic-green-fg: #15803d;
+  --epic-amber: #f59e0b;
+  --epic-amber-bg: #f59e0b24;
+  --epic-amber-fg: #b45309;
+  --epic-orange: #f97316;
+  --epic-orange-bg: #f9731624;
+  --epic-orange-fg: #c2410c;
+  --epic-pink: #ec4899;
+  --epic-pink-bg: #ec489924;
+  --epic-pink-fg: #be185d;
+}
+
+/* Only the tint and the text move: the dot is the same hue either way. */
+.dark,
+[data-theme="dark"] {
+  --epic-slate-bg: #64748b38;
+  --epic-slate-fg: #cbd5e1;
+  --epic-violet-bg: #8b5cf638;
+  --epic-violet-fg: #c4b5fd;
+  --epic-blue-bg: #3b82f638;
+  --epic-blue-fg: #93c5fd;
+  --epic-cyan-bg: #06b6d438;
+  --epic-cyan-fg: #67e8f9;
+  --epic-green-bg: #22c55e38;
+  --epic-green-fg: #86efac;
+  --epic-amber-bg: #f59e0b38;
+  --epic-amber-fg: #fcd34d;
+  --epic-orange-bg: #f9731638;
+  --epic-orange-fg: #fdba74;
+  --epic-pink-bg: #ec489938;
+  --epic-pink-fg: #f9a8d4;
+}
+
 @property --gradient-angle {
   syntax: "<angle>";
   initial-value: 0deg;

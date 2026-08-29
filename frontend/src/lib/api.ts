@@ -19,10 +19,7 @@ export function streamUrl(path: string): string | null {
   return `${API_BASE}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
 }
 
-async function request<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     ...((options.headers as Record<string, string>) ?? {}),
@@ -210,7 +207,8 @@ export interface CloneJob {
   error: string | null;
 }
 
-export type CloneSessionStatus = "running" | "completed" | "failed" | "cancelled";
+export type CloneSessionStatus =
+  "running" | "completed" | "failed" | "cancelled";
 
 export interface CloneSession {
   projectId: string;
@@ -326,6 +324,31 @@ export interface KanbanBoard {
   updatedAt: string;
 }
 
+/**
+ * The palette an epic's colour is drawn from. A closed set, mirroring the
+ * backend's `EpicColor`: Tailwind cannot build a class out of a value it only
+ * sees at runtime, so each key maps to fixed classes in `lib/kanban-epics.ts`.
+ */
+export type KanbanEpicColor =
+  "slate" | "violet" | "blue" | "cyan" | "green" | "amber" | "orange" | "pink";
+
+/**
+ * A body of work spanning more tickets than one card can hold. An epic belongs
+ * to the project, not a board — it gathers tasks from any of them — and never
+ * sits in a column of its own.
+ */
+export interface KanbanEpic {
+  id: string;
+  projectId: string;
+  name: string;
+  color: KanbanEpicColor;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Tasks in this epic across every board, subtasks included. */
+  taskCount: number;
+}
+
 export interface KanbanColumn {
   id: string;
   boardId: string;
@@ -377,6 +400,10 @@ export interface KanbanTask {
     reference: string | null;
     title: string;
   } | null;
+  /** The epic this task belongs to, or null when it is in none. */
+  epicId: string | null;
+  /** Resolved from epicId by the server — enough to draw the chip. */
+  epic: { id: string; name: string; color: KanbanEpicColor } | null;
   /** Resolved from assigneeUserId by the server; null when unassigned. */
   assignee: {
     id: string;
@@ -758,10 +785,10 @@ export const api = {
 
     // Chat
     createChatSession(projectId: string, title: string, agentId?: string) {
-      return request<ChatSession>(
-        `/api/projects/${projectId}/chat/sessions`,
-        { method: "POST", body: JSON.stringify({ title, agentId }) },
-      );
+      return request<ChatSession>(`/api/projects/${projectId}/chat/sessions`, {
+        method: "POST",
+        body: JSON.stringify({ title, agentId }),
+      });
     },
 
     updateChatSessionAgent(
@@ -780,9 +807,7 @@ export const api = {
     },
 
     listChatSessions(projectId: string) {
-      return request<ChatSession[]>(
-        `/api/projects/${projectId}/chat/sessions`,
-      );
+      return request<ChatSession[]>(`/api/projects/${projectId}/chat/sessions`);
     },
 
     getChatSession(projectId: string, sessionId: string) {
@@ -806,13 +831,10 @@ export const api = {
     },
 
     saveFile(projectId: string, filePath: string, content: string) {
-      return request<{ path: string }>(
-        `/api/projects/${projectId}/files`,
-        {
-          method: "POST",
-          body: JSON.stringify({ path: filePath, content }),
-        },
-      );
+      return request<{ path: string }>(`/api/projects/${projectId}/files`, {
+        method: "POST",
+        body: JSON.stringify({ path: filePath, content }),
+      });
     },
 
     getContextDoc(projectId: string, docKey: string) {
@@ -894,6 +916,51 @@ export const api = {
       );
     },
 
+    /** Epics belong to the project, so they are listed once for every board. */
+    listKanbanEpics(projectId: string) {
+      return request<KanbanEpic[]>(`/api/projects/${projectId}/kanban/epics`);
+    },
+
+    createKanbanEpic(
+      projectId: string,
+      data: {
+        name: string;
+        color?: KanbanEpicColor;
+        description?: string;
+      },
+    ) {
+      return request<KanbanEpic>(`/api/projects/${projectId}/kanban/epics`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    updateKanbanEpic(
+      projectId: string,
+      epicId: string,
+      data: {
+        name?: string;
+        color?: KanbanEpicColor;
+        /** An empty string clears it. */
+        description?: string;
+      },
+    ) {
+      return request<KanbanEpic>(
+        `/api/projects/${projectId}/kanban/epics/${epicId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    /** The epic's tasks are not deleted — they simply lose their epic. */
+    removeKanbanEpic(projectId: string, epicId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/epics/${epicId}`,
+        {
+          method: "DELETE",
+        },
+      );
+    },
+
     updateKanbanBoard(
       projectId: string,
       boardId: string,
@@ -957,6 +1024,8 @@ export const api = {
         branch?: string | null;
         /** Task that must land first; null clears the dependency. */
         blockedByTaskId?: string | null;
+        /** Any epic in the project; null files the task under none. */
+        epicId?: string | null;
         position?: number;
       },
     ) {
@@ -984,6 +1053,8 @@ export const api = {
         dueDate?: string | null;
         /** Task that must land first; null clears the dependency. */
         blockedByTaskId?: string | null;
+        /** Any epic in the project; null files the task under none. */
+        epicId?: string | null;
       },
     ) {
       return request<KanbanTask>(
@@ -1065,11 +1136,7 @@ export const api = {
       );
     },
 
-    listKanbanComments(
-      projectId: string,
-      boardId: string,
-      taskId: string,
-    ) {
+    listKanbanComments(projectId: string, boardId: string, taskId: string) {
       return request<KanbanComment[]>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
       );
@@ -1090,13 +1157,15 @@ export const api = {
     // MCP
     mcp: {
       getTokens(projectId: string) {
-        return request<Array<{
-          id: string;
-          name: string;
-          tokenPrefix: string;
-          lastUsedAt: string | null;
-          createdAt: string;
-        }>>(`/api/projects/${projectId}/mcp/tokens`);
+        return request<
+          Array<{
+            id: string;
+            name: string;
+            tokenPrefix: string;
+            lastUsedAt: string | null;
+            createdAt: string;
+          }>
+        >(`/api/projects/${projectId}/mcp/tokens`);
       },
       createToken(projectId: string, name: string) {
         return request<{
@@ -1137,7 +1206,9 @@ export const api = {
         });
       },
       revokeAccountToken(tokenId: string) {
-        return request<void>(`/api/mcp/tokens/${tokenId}`, { method: "DELETE" });
+        return request<void>(`/api/mcp/tokens/${tokenId}`, {
+          method: "DELETE",
+        });
       },
 
       /**
@@ -1200,10 +1271,9 @@ export const api = {
         });
       },
       revoke(projectId: string, inviteId: string) {
-        return request<void>(
-          `/api/projects/${projectId}/invites/${inviteId}`,
-          { method: "DELETE" },
-        );
+        return request<void>(`/api/projects/${projectId}/invites/${inviteId}`, {
+          method: "DELETE",
+        });
       },
     },
   },
@@ -1236,16 +1306,21 @@ export const api = {
 
   slack: {
     getWorkspaces(projectId: string) {
-      return request<SlackWorkspace[]>(`/api/projects/${projectId}/slack/workspaces`);
+      return request<SlackWorkspace[]>(
+        `/api/projects/${projectId}/slack/workspaces`,
+      );
     },
     getAuthUrl(projectId: string) {
       const token = getToken();
       return `${API_BASE}/api/projects/${projectId}/slack/oauth?token=${encodeURIComponent(token ?? "")}`;
     },
     disconnect(projectId: string, workspaceId: string) {
-      return request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`, {
-        method: "DELETE",
-      });
+      return request<void>(
+        `/api/projects/${projectId}/slack/workspaces/${workspaceId}`,
+        {
+          method: "DELETE",
+        },
+      );
     },
   },
 

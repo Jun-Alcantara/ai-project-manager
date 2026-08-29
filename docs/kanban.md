@@ -56,11 +56,37 @@ A board belongs to one project. Each board has columns; each column holds tasks.
 | `id` | `uuid` PK | auto-generated |
 | `boardId` | `uuid` FK → `kanban_boards.id` | cascading delete |
 | `columnId` | `uuid` FK → `kanban_columns.id` | cascading delete |
+| `epicId` | `uuid` FK → `kanban_epics.id` | nullable, **SET NULL** — deleting an epic ungroups its tasks, it does not delete them |
 | `title` | `varchar` | required, max 200 chars |
 | `description` | `text` | nullable, markdown |
 | `position` | `double precision` | fractional ordering |
 | `createdAt` | `timestamptz` | auto |
 | `updatedAt` | `timestamptz` | auto |
+
+> **This table lags the entity** (noted 2026-08-25). `parentTaskId`,
+> `blockedByTaskId`, `assigneeUserId`, `dueDate`, `reference`, `branch`,
+> `descriptionJson`, `technicalNotes` and `technicalNotesJson` all exist on
+> `KanbanTask` and are missing above. `backend/src/entities/kanban-task.entity.ts`
+> is the source of truth.
+
+### `kanban_epics`
+
+A body of work larger than one card. An epic belongs to the **project**, not a
+board — one epic gathers tasks from every board — and it is not a card: it has
+no column and never moves through a workflow.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | auto-generated |
+| `projectId` | `uuid` FK → `projects.id` | cascading delete |
+| `name` | `varchar` | required, max 100 chars; unique per project, case-insensitively, enforced in the service |
+| `color` | `varchar` | one of `slate`, `violet`, `blue`, `cyan`, `green`, `amber`, `orange`, `pink`; defaults to `slate` |
+| `description` | `text` | nullable |
+| `createdAt` | `timestamptz` | auto |
+| `updatedAt` | `timestamptz` | auto |
+
+An epic is independent of `parentTaskId`: a task can be in an epic and still
+have subtasks, and a subtask can be filed into an epic directly.
 
 ### Default columns
 
@@ -94,6 +120,17 @@ All routes are under `/api/projects/:projectId/kanban` and require a valid JWT (
 ```json
 { "name": "Sprint 1", "description": "Optional board description" }
 ```
+
+### Epics
+
+Project-scoped, like the flat `GET /tasks` list — an epic is not board-scoped.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/epics` | JWT | List the project's epics, each with `taskCount` |
+| `POST` | `/epics` | JWT | Create an epic |
+| `PATCH` | `/epics/:epicId` | JWT | Update name, colour or description |
+| `DELETE` | `/epics/:epicId` | JWT | Delete the epic — its tasks stay, with `epicId` cleared |
 
 ### Columns
 

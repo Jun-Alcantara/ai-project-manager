@@ -230,6 +230,10 @@ export class TaskCommentAiService {
       `Task ${task.reference ?? task.id}: ${task.title}`,
     ];
 
+    // What larger piece of work this belongs to, when it belongs to one. Often
+    // the only thing on the card that answers "why does this ticket exist".
+    if (task.epic) parts.push(`Epic: ${task.epic.name}`);
+
     // Which branch the answer is about — the AI should not describe code from
     // a branch it isn't standing on.
     parts.push(

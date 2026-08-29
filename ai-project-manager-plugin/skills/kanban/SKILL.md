@@ -62,11 +62,18 @@ Two fields in the response change what you should say:
 
 | Action        | Requires                                        | Description                         |
 | ------------- | ----------------------------------------------- | ----------------------------------- |
-| `create_task`   | `boardId`, `columnId`, `title`, optional `description`, `technicalNotes`, `branch`, `position`, `parentTaskId` | Create task in a column — pass `parentTaskId` to nest it as a subtask |
-| `update_task`   | task identity                                     | Update task title, description, technical notes, or branch |
+| `create_task`   | `boardId`, `columnId`, `title`, optional `description`, `technicalNotes`, `branch`, `position`, `parentTaskId`, `epicName` | Create task in a column — pass `parentTaskId` to nest it as a subtask, `epicName` to file it under an epic |
+| `update_task`   | task identity                                     | Update task title, description, technical notes, branch, blocker, or epic |
 | `move_task`     | task identity, `columnId`, optional `position`      | Move task to different column — bottom of it if `position` is omitted |
 | `delete_task`   | `boardId`, `taskId`                                 | Delete a task                     |
 | `get_task`      | task identity                                     | Get task with its comments, subtasks, and the board and columns it lives on |
+
+### Epics
+
+| Action        | Requires                                       | Description                                     |
+| ------------- | ---------------------------------------------- | ----------------------------------------------- |
+| `list_epics`    | —                                              | Get the project's epics (name, colour, description, `taskCount`) |
+| `create_epic`   | `name`, optional `color`, `description`            | Create an epic — returns the existing one if the name is taken |
 
 ### Comments
 
@@ -91,6 +98,32 @@ and a running number — "Academe Portal - RFID Attendance System" gives
 `APRAS-001`, `APRAS-002`, and so on. It never changes and is never reused, so
 it is safe to put in a branch name or a commit message. Show it whenever you
 list tasks for a human; they cannot quote a uuid back at you.
+
+## Epics
+
+An epic is a body of work larger than one card — "the billing rewrite",
+"onboarding v2". Three things follow from what it is:
+
+- **It belongs to the project, not a board.** One epic gathers tasks from every
+  board, the way a blocker can point at a task on any board.
+- **It is not a card.** It never sits in a column and never moves through a
+  workflow. There is no "the epic is done" — only its tasks have a status.
+- **It is independent of subtasks.** A task can be in an epic *and* have
+  subtasks of its own, and a subtask can be filed into an epic directly.
+
+File a task with `epicName` on `create_task` or `update_task`, naming the epic
+as a human would — `"Billing rewrite"`, matched without regard to case. Pass an
+empty string to take the task out of its epic. A name that matches nothing is
+rejected, and the error lists the epics that do exist.
+
+**Call `list_epics` before you create one.** `create_epic` is idempotent by
+name, so running the same instruction twice will not leave two — but "Billing
+rewrite" and "Billing overhaul" are two epics, and only a human can tell you
+they were meant to be one. Only create an epic when nothing that exists fits.
+
+The optional `color` is one of `slate`, `violet`, `blue`, `cyan`, `green`,
+`amber`, `orange`, `pink`. It defaults to `slate`; there is no reason to set it
+unless the user asked for a particular colour.
 
 ## The branch field
 

@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { KanbanBoard } from './kanban-board.entity';
 import { KanbanColumn } from './kanban-column.entity';
+import { KanbanEpic } from './kanban-epic.entity';
 import { User } from './user.entity';
 
 @Entity('kanban_tasks')
@@ -50,6 +51,25 @@ export class KanbanTask {
   @ManyToOne(() => KanbanTask, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'blockedByTaskId' })
   blockedBy: KanbanTask | null;
+
+  /**
+   * The larger body of work this task belongs to, or null when it stands on its
+   * own. Any epic in the same project — an epic gathers work across boards.
+   * Cleared rather than cascaded when the epic is deleted: losing the epic
+   * ungroups the task, it does not delete the work.
+   *
+   * Independent of `parentTaskId`. A task can sit in an epic and still have
+   * subtasks, and a subtask can be filed into an epic directly. If a move
+   * between boards is ever added, one that crosses into another project has to
+   * clear this — the same rule `blockedByTaskId` would need.
+   */
+  @Index('IDX_kanban_tasks_epicId')
+  @Column({ type: 'uuid', nullable: true })
+  epicId: string | null;
+
+  @ManyToOne(() => KanbanEpic, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'epicId' })
+  epic: KanbanEpic | null;
 
   /**
    * Project member the task is assigned to. Cleared rather than cascaded when

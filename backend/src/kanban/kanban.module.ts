@@ -4,6 +4,7 @@ import { Project } from '../entities/project.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
+import { KanbanEpic } from '../entities/kanban-epic.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
@@ -20,6 +21,7 @@ import { KanbanService } from './kanban.service';
       KanbanBoard,
       KanbanColumn,
       KanbanTask,
+      KanbanEpic,
       KanbanTaskComment,
       User,
     ]),

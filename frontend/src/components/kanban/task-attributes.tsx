@@ -20,10 +20,13 @@ import {
   ChevronRightIcon,
   CodeBracketSquareIcon,
   NoSymbolIcon,
+  RectangleStackIcon,
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
+import { epicChipClasses, EPIC_COLOR_CLASSES } from "@/lib/kanban-epics";
 import type {
+  KanbanEpic,
   KanbanTask,
   ProjectMember,
   ProjectRepository,
@@ -33,6 +36,8 @@ import type {
 
 /** Sentinel key: Select can't carry null, and "" collapses to no selection. */
 const UNASSIGNED = "__unassigned__";
+/** The same trick for the epic picker — "in no epic" is a value, not an absence. */
+const NO_EPIC = "__no_epic__";
 
 interface TaskAttributesProps {
   /** Used to build the link to a blocker, which may live on another board. */
@@ -42,6 +47,11 @@ interface TaskAttributesProps {
   members: ProjectMember[];
   assigneeUserId: string | null;
   onAssigneeChange: (userId: string | null) => void;
+  /** Every epic in the project — an epic gathers work across boards. */
+  epics: KanbanEpic[];
+  /** The task's epic, resolved by the server; null when it is in none. */
+  epic: KanbanTask["epic"];
+  onEpicChange: (epicId: string | null) => void;
   /** Calendar day as YYYY-MM-DD, or null when there is no deadline. */
   dueDate: string | null;
   onDueDateChange: (dueDate: string | null) => void;
@@ -108,7 +118,9 @@ function formatDueDate(value: CalendarDate): string {
 }
 
 /** The label a task is picked and searched by: "APRAS-001 · Add the tap reader". */
-function taskLabel(task: Pick<ProjectTaskOption, "reference" | "title">): string {
+function taskLabel(
+  task: Pick<ProjectTaskOption, "reference" | "title">,
+): string {
   return task.reference ? `${task.reference} · ${task.title}` : task.title;
 }
 
@@ -118,6 +130,9 @@ export function TaskAttributes({
   members,
   assigneeUserId,
   onAssigneeChange,
+  epics,
+  epic,
+  onEpicChange,
   dueDate,
   onDueDateChange,
   branch,
@@ -137,6 +152,11 @@ export function TaskAttributes({
     assigneeUserId !== null && members.some((m) => m.userId === assigneeUserId);
   const selectedKey =
     assigneeUserId === null || !isKnownMember ? UNASSIGNED : assigneeUserId;
+
+  // An epic deleted in another tab would otherwise leave the trigger blank,
+  // hiding that the task was ever filed under one.
+  const isKnownEpic = epic !== null && epics.some((e) => e.id === epic.id);
+  const selectedEpicKey = epic === null || !isKnownEpic ? NO_EPIC : epic.id;
 
   // A task can't block itself, and the blocker has to be in the list for the
   // ComboBox to render its label — one loaded after the task, or since moved
@@ -215,6 +235,58 @@ export function TaskAttributes({
       {assigneeUserId !== null && !isKnownMember && (
         <p className="pb-1 pl-[7.5rem] text-xs text-muted">
           The assigned user is no longer a member of this project.
+        </p>
+      )}
+
+      <AttributeRow
+        icon={<RectangleStackIcon aria-hidden="true" className="size-3.5" />}
+        label="Epic"
+      >
+        <Select
+          aria-label="Epic"
+          selectedKey={selectedEpicKey}
+          onSelectionChange={(key) =>
+            onEpicChange(String(key) === NO_EPIC ? null : String(key))
+          }
+          isDisabled={isDisabled}
+        >
+          <Select.Trigger className="!w-fit gap-2 !px-2 !bg-transparent !text-current hover:!bg-transparent">
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover>
+            <ListBox>
+              <ListBox.Item id={NO_EPIC} textValue="No epic">
+                <span className="text-muted">No epic</span>
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+              {epics.map((option) => (
+                <ListBox.Item
+                  key={option.id}
+                  id={option.id}
+                  textValue={option.name}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`size-2 shrink-0 rounded-full ${
+                        EPIC_COLOR_CLASSES[option.color].dot
+                      }`}
+                    />
+                    <span className="truncate">{option.name}</span>
+                  </span>
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
+      </AttributeRow>
+
+      {epic !== null && !isKnownEpic && (
+        <p className="pb-1 pl-[7.5rem] text-xs text-muted">
+          <span className={epicChipClasses(epic.color)}>{epic.name}</span> no
+          longer exists.
         </p>
       )}
 

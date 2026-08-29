@@ -298,4 +298,8 @@ back — don't construct a URL by hand.
   Questions rather than quietly widening the ticket.
 - If the request is large enough to be several tickets, still file one ticket
   now — don't stop to propose a split. Note the suggested breakdown under Open
-  Questions, and offer in your report to split it into separate tickets.
+  Questions, and offer in your report to split it into separate tickets. If the
+  work already belongs to an epic, file the ticket into it with `epicName`;
+  `list_epics` first and reuse what is there rather than inventing a near
+  duplicate. Offer to create one only when the split actually happens — a
+  single ticket does not need an epic of its own.

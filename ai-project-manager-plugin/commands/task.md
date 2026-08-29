@@ -17,7 +17,7 @@ When invoked, do the following:
 7. Based on their choice:
    - **Create**: ask for column, title, and optional description, then run `kanban_manage` with `action: "create_task"`.
    - **Move**: ask which task (by title or reference), target column, and position, then run `kanban_manage` with `action: "move_task"`.
-   - **Update**: ask which task, then what to change (title, description, technical notes, or branch), then run `kanban_manage` with `action: "update_task"`.
+   - **Update**: ask which task, then what to change (title, description, technical notes, branch, or epic), then run `kanban_manage` with `action: "update_task"`.
    - **Comment**: ask which task and the comment text, then run `kanban_manage` with `action: "create_comment"`.
 
 Always use the exact IDs returned by the API. Do not guess or fabricate IDs.
@@ -33,6 +33,11 @@ criteria, tables for structured data, fenced code blocks with a language tag,
 and a blank line between blocks. Raw HTML and other unsupported syntax is
 flattened to plain text. The `kanban` skill has the full reference; a trivial
 task needs nothing more than a sentence or two.
+
+A task can belong to an epic — a body of work larger than one card, shared
+across every board in the project. File one with `epicName` on create or
+update, naming the epic as a human would; `list_epics` shows what exists, and
+an empty string takes the task back out. The `kanban` skill has the details.
 
 A task also has a second body, `technicalNotes` — the implementer-facing half,
 shown as its own tab on the card. Files, existing pieces, constraints go there

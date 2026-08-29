@@ -51,6 +51,7 @@ import {
   api,
   type KanbanBoardDetail,
   type KanbanColumn,
+  type KanbanEpic,
   type KanbanComment,
   type KanbanTask,
   type KanbanTaskDetail,
@@ -235,6 +236,9 @@ export default function KanbanBoardPage() {
   // Every task in the project — a blocker may live on another board, so this
   // cannot be built from the board that is open.
   const [projectTasks, setProjectTasks] = useState<ProjectTaskOption[]>([]);
+  // Epics belong to the project, not this board, so they are loaded once
+  // alongside the members and the blocker options.
+  const [epics, setEpics] = useState<KanbanEpic[]>([]);
   const [isSavingAttribute, setIsSavingAttribute] = useState(false);
 
   // Deleting the open card. The failure message lives here rather than in
@@ -313,6 +317,12 @@ export default function KanbanBoardPage() {
       .catch(() => {
         // the previously loaded options stay usable
       });
+    api.projects
+      .listKanbanEpics(projectId)
+      .then(setEpics)
+      .catch(() => {
+        // same: a stale epic list is better than a failed board
+      });
   }, [projectId, boardId]);
 
   // Unsaved body edits, flushed when the modal closes or navigates away. Both
@@ -390,6 +400,7 @@ export default function KanbanBoardPage() {
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
+      epicId?: string | null;
     }): Promise<boolean> => {
       const task = taskDetail?.task;
       if (!task) return false;
@@ -868,6 +879,7 @@ export default function KanbanBoardPage() {
           projectMembers,
           projectRepositories,
           allProjectTasks,
+          projectEpics,
         ] = await Promise.all([
           api.projects.getKanbanBoard(projectId, boardId),
           api.projects.get(projectId).catch(() => null),
@@ -877,6 +889,8 @@ export default function KanbanBoardPage() {
           api.projects.getRepositories(projectId).catch(() => []),
           // Blocker options, same deal — the board still works without them.
           api.projects.listProjectTasks(projectId).catch(() => []),
+          // Epic options, same deal again.
+          api.projects.listKanbanEpics(projectId).catch(() => []),
         ]);
         if (!cancelled) {
           setBoard(data);
@@ -884,6 +898,7 @@ export default function KanbanBoardPage() {
           setMembers(projectMembers);
           setRepositories(projectRepositories);
           setProjectTasks(allProjectTasks);
+          setEpics(projectEpics);
         }
       } catch (err) {
         if (!cancelled) {
@@ -1317,6 +1332,7 @@ export default function KanbanBoardPage() {
                                       >
                                         <KanbanTaskCard
                                           title={task.title}
+                                          epic={task.epic}
                                           reference={task.reference}
                                           hasDescription={!!task.description}
                                           subtaskCount={task.subtaskCount ?? 0}
@@ -1637,6 +1653,9 @@ export default function KanbanBoardPage() {
                         onAssigneeChange={(userId) =>
                           saveTaskFields({ assigneeUserId: userId })
                         }
+                        epics={epics}
+                        epic={taskDetail.task.epic}
+                        onEpicChange={(epicId) => saveTaskFields({ epicId })}
                         dueDate={taskDetail.task.dueDate}
                         onDueDateChange={(dueDate) =>
                           saveTaskFields({ dueDate })

@@ -21,6 +21,12 @@ export { KanbanBoard } from './kanban-board.entity';
 export { KanbanColumn } from './kanban-column.entity';
 export { KanbanTask } from './kanban-task.entity';
 export {
+  KanbanEpic,
+  EPIC_COLORS,
+  isEpicColor,
+  type EpicColor,
+} from './kanban-epic.entity';
+export {
   KanbanTaskComment,
   type KanbanTaskCommentKind,
 } from './kanban-task-comment.entity';

@@ -12,8 +12,10 @@ import {
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
 import type { KanbanBoardDetail, KanbanTask } from "@/lib/api";
+import { epicChipClasses, EPIC_COLOR_CLASSES } from "@/lib/kanban-epics";
 import {
   groupBoardTasks,
+  NO_EPIC_GROUP_ID,
   type TaskGroup,
   type TaskGroupBy,
 } from "@/lib/kanban-view";
@@ -21,6 +23,7 @@ import {
 // Widths shared by every row so the right-hand cells line up down the whole
 // list, and drop out together as the viewport narrows.
 const REFERENCE_CELL = "hidden w-24 shrink-0 truncate sm:block";
+const EPIC_CELL = "hidden w-32 shrink-0 xl:block";
 const DUE_CELL = "hidden w-16 shrink-0 text-right md:block";
 const ASSIGNEE_CELL = "hidden w-40 shrink-0 items-center gap-2 lg:flex";
 
@@ -51,11 +54,20 @@ function initials(person: { firstName: string; lastName: string }): string {
 function TaskRow({
   task,
   today,
+  statusName,
+  showEpic,
   isDragging,
   onOpen,
 }: {
   task: KanbanTask;
   today: string;
+  /**
+   * The task's column, shown only when the rows are not already grouped by it —
+   * a row grouped by epic would otherwise say nothing about where it stands.
+   */
+  statusName: string | null;
+  /** Hidden when the group header already names the epic. */
+  showEpic: boolean;
   isDragging: boolean;
   onOpen: () => void;
 }) {
@@ -78,6 +90,25 @@ function TaskRow({
       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
         {task.title}
       </span>
+
+      {statusName && (
+        <span className="hidden shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted sm:block">
+          {statusName}
+        </span>
+      )}
+
+      {showEpic && (
+        <span className={EPIC_CELL}>
+          {task.epic && (
+            <span
+              className={epicChipClasses(task.epic.color)}
+              title={task.epic.name}
+            >
+              <span className="truncate">{task.epic.name}</span>
+            </span>
+          )}
+        </span>
+      )}
 
       <div className="flex shrink-0 items-center gap-2 text-muted">
         {blocker && (
@@ -142,10 +173,15 @@ function TaskRow({
 function GroupBody({
   group,
   today,
+  statusNames,
+  showEpic,
   onOpenTask,
 }: {
   group: TaskGroup;
   today: string;
+  /** Column names by id, or null when the grouping already is the column. */
+  statusNames: Map<string, string> | null;
+  showEpic: boolean;
   onOpenTask: (taskId: string) => void;
 }) {
   const rows = group.tasks.map((task, index) =>
@@ -160,6 +196,8 @@ function GroupBody({
             <TaskRow
               task={task}
               today={today}
+              statusName={statusNames?.get(task.columnId) ?? null}
+              showEpic={showEpic}
               isDragging={snapshot.isDragging}
               onOpen={() => onOpenTask(task.id)}
             />
@@ -171,6 +209,8 @@ function GroupBody({
         key={task.id}
         task={task}
         today={today}
+        statusName={statusNames?.get(task.columnId) ?? null}
+        showEpic={showEpic}
         isDragging={false}
         onOpen={() => onOpenTask(task.id)}
       />
@@ -234,6 +274,17 @@ export function KanbanTaskListView({
   );
   const today = todayIso();
 
+  // Whatever the grouping already says is left off the rows: grouped by status
+  // every row in a group shares a column, grouped by epic they share an epic.
+  const statusNames = useMemo(
+    () =>
+      groupBy === "status"
+        ? null
+        : new Map(board.columns.map((column) => [column.id, column.name])),
+    [board.columns, groupBy],
+  );
+  const showEpic = groupBy !== "epic";
+
   const toggleGroup = (groupId: string) => {
     setCollapsedGroupIds((previous) => {
       const next = new Set(previous);
@@ -272,7 +323,21 @@ export function KanbanTaskListView({
                     isCollapsed ? "-rotate-90" : ""
                   }`}
                 />
-                <span className="truncate text-sm font-semibold text-foreground">
+                {group.color && (
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full ${
+                      EPIC_COLOR_CLASSES[group.color].dot
+                    }`}
+                  />
+                )}
+                <span
+                  className={`truncate text-sm font-semibold ${
+                    group.id === NO_EPIC_GROUP_ID
+                      ? "text-muted"
+                      : "text-foreground"
+                  }`}
+                >
                   {group.name}
                 </span>
                 <Chip color="default" size="sm">
@@ -293,7 +358,13 @@ export function KanbanTaskListView({
             </header>
 
             {!isCollapsed && (
-              <GroupBody group={group} today={today} onOpenTask={onOpenTask} />
+              <GroupBody
+                group={group}
+                today={today}
+                statusNames={statusNames}
+                showEpic={showEpic}
+                onOpenTask={onOpenTask}
+              />
             )}
           </section>
         );

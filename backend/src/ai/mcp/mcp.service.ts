@@ -124,6 +124,8 @@ Actions:
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
 - get_task: get task with its comments, subtasks, ancestor chain, and the board and columns it lives on (identify the task)
 - create_comment: add a comment to a task (identify the task, plus content)
+- list_epics: get the project's epics (id, name, colour, description, taskCount)
+- create_epic: create an epic, or return the existing one if the name is already taken (requires name, optional color, optional description)
 
 IDENTIFYING A TASK:
 update_task, move_task, get_task and create_comment take the task either way:
@@ -136,6 +138,10 @@ branch holds the git branch the work for this task lives on. Set it when you cut
 
 BLOCKERS:
 blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Clear it by passing an empty string. A task cannot block itself, and a chain that would loop back on itself is rejected.
+
+EPICS:
+An epic is a body of work larger than one card — "the billing rewrite". It belongs to the project, not a board, so one epic can gather tasks from every board, and it is not a card itself: it never sits in a column and never moves.
+epicName files a task into one, by name ("Billing rewrite"), on create_task and update_task. Clear it by passing an empty string. Call list_epics first and reuse what is there; only create one when nothing fits. create_epic is idempotent by name, so running the same instruction twice will not leave two.
 
 THE TWO HALVES OF A TASK:
 A task has two separate bodies, shown as tabs in its card. Keep them apart.
@@ -195,7 +201,7 @@ BEST PRACTICES:
               'list_boards', 'get_board', 'create_board', 'update_board',
               'delete_board', 'create_column', 'update_column', 'delete_column',
               'create_task', 'update_task', 'move_task', 'delete_task',
-              'get_task', 'create_comment',
+              'get_task', 'create_comment', 'list_epics', 'create_epic',
             ],
           },
           boardId: { type: 'string', description: 'Board ID' },
@@ -214,7 +220,10 @@ BEST PRACTICES:
             description:
               'Parent task ID (optional for create_task) — nests the new task as a subtask instead of a board card. Must be a top-level task; subtasks cannot have subtasks.',
           },
-          name: { type: 'string', description: 'Board or column name' },
+          name: {
+            type: 'string',
+            description: 'Board, column or epic name',
+          },
           title: { type: 'string', description: 'Task title' },
           description: {
             type: 'string',
@@ -235,6 +244,19 @@ BEST PRACTICES:
             type: 'string',
             description:
               'Reference of the task that blocks this one, e.g. "APRAS-001" (optional for create_task, update_task). Any task in the project, on any board. Pass an empty string to clear it.',
+          },
+          epicName: {
+            type: 'string',
+            description:
+              'Name of the epic this task belongs to, e.g. "Billing rewrite" (optional for create_task, update_task). Any epic in the project — an epic spans boards. Pass an empty string to take the task out of its epic. Unknown names are rejected with the list of epics that do exist; use create_epic first if none fits.',
+          },
+          color: {
+            type: 'string',
+            description: 'Epic colour (optional for create_epic).',
+            enum: [
+              'slate', 'violet', 'blue', 'cyan',
+              'green', 'amber', 'orange', 'pink',
+            ],
           },
           content: {
             type: 'string',

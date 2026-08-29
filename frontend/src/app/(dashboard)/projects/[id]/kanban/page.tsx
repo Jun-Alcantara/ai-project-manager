@@ -16,6 +16,7 @@ import {
 } from "@heroui/react";
 import { PlusIcon, TrashIcon, ViewColumnsIcon } from "@heroicons/react/24/outline";
 import { api, type KanbanBoard } from "@/lib/api";
+import { EpicsSection } from "@/components/kanban/epics-section";
 
 export default function KanbanBoardsPage() {
   const params = useParams<{ id: string }>();
@@ -212,6 +213,8 @@ export default function KanbanBoardsPage() {
           ))}
         </div>
       )}
+
+      <EpicsSection projectId={projectId} />
 
       <Modal.Backdrop
         isOpen={isCreateOpen}

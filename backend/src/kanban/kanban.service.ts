@@ -14,6 +14,12 @@ import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import {
+  KanbanEpic,
+  EPIC_COLORS,
+  isEpicColor,
+  type EpicColor,
+} from '../entities/kanban-epic.entity';
+import {
   KanbanTaskComment,
   type KanbanTaskCommentKind,
 } from '../entities/kanban-task-comment.entity';
@@ -32,6 +38,8 @@ import {
   MoveTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
+  CreateEpicDto,
+  UpdateEpicDto,
 } from './dto/kanban.dto';
 import { RealtimeService } from '../events/realtime.service';
 import { AiRunsService } from '../events/ai-runs.service';
@@ -67,10 +75,29 @@ export interface TaskBlocker {
   title: string;
 }
 
-export type TaskView = Omit<KanbanTask, 'assignee' | 'blockedBy'> & {
+/** The epic a task belongs to, summarised — enough to draw its chip. */
+export interface TaskEpicRef {
+  id: string;
+  name: string;
+  color: EpicColor;
+}
+
+export type TaskView = Omit<KanbanTask, 'assignee' | 'blockedBy' | 'epic'> & {
   assignee: TaskAssignee | null;
   blockedBy: TaskBlocker | null;
+  epic: TaskEpicRef | null;
 };
+
+/**
+ * An epic as the client reads it. `taskCount` spans every board in the project
+ * and includes subtasks: if someone deliberately filed a subtask into an epic,
+ * it is in the epic. There is no progress figure — "done" does not exist in
+ * this schema, only whichever column a card happens to sit in, and every board
+ * names its own.
+ */
+export interface EpicView extends KanbanEpic {
+  taskCount: number;
+}
 
 /** One option in the "Blocked By" picker: every task in the project. */
 export interface ProjectTaskOption {
@@ -149,6 +176,8 @@ export class KanbanService implements OnModuleInit {
     private readonly columnRepo: Repository<KanbanColumn>,
     @InjectRepository(KanbanTask)
     private readonly taskRepo: Repository<KanbanTask>,
+    @InjectRepository(KanbanEpic)
+    private readonly epicRepo: Repository<KanbanEpic>,
     @InjectRepository(KanbanTaskComment)
     private readonly commentRepo: Repository<KanbanTaskComment>,
     @InjectRepository(User)
@@ -318,6 +347,47 @@ export class KanbanService implements OnModuleInit {
     return task;
   }
 
+  /**
+   * Finds an epic by name anywhere in the project. An epic has no reference —
+   * its name is its handle — so this is how an agent asking to file something
+   * "under Billing" is answered. Case-insensitive, like the reference lookup
+   * above.
+   */
+  private async findEpicByName(
+    projectId: string,
+    name: string,
+  ): Promise<KanbanEpic> {
+    const matches = await this.epicRepo
+      .createQueryBuilder('epic')
+      .where('epic.projectId = :projectId', { projectId })
+      .andWhere('UPPER(epic.name) = :name', {
+        name: name.trim().toUpperCase(),
+      })
+      .getMany();
+    if (matches.length === 0) {
+      const known = await this.epicRepo.find({
+        where: { projectId },
+        order: { createdAt: 'ASC' },
+      });
+      throw new NotFoundException(
+        known.length === 0
+          ? `No epic named "${name}" — this project has no epics yet. Create one with create_epic.`
+          : `No epic named "${name}" in this project. Existing epics: ${known
+              .map((epic) => epic.name)
+              .join(', ')}`,
+      );
+    }
+    // The name check on write is case-insensitive, so this should be
+    // unreachable — but two writers racing can still land two, and picking one
+    // silently would file the work somewhere nobody asked for.
+    if (matches.length > 1) {
+      throw new BadRequestException(
+        `More than one epic named "${name}" in this project — rename one of them first`,
+      );
+    }
+    return matches[0];
+  }
+
   /** Resolves the assignee of each task in one query, keyed by user id. */
   private async loadAssignees(
     tasks: KanbanTask[],
@@ -380,14 +450,40 @@ export class KanbanService implements OnModuleInit {
     );
   }
 
+  /** Resolves the epic of each task in one query, keyed by epic id. */
+  private async loadEpics(
+    tasks: KanbanTask[],
+  ): Promise<Map<string, TaskEpicRef>> {
+    const ids = [
+      ...new Set(
+        tasks.map((task) => task.epicId).filter((id): id is string => !!id),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+
+    const epics = await this.epicRepo.find({ where: { id: In(ids) } });
+    return new Map(
+      epics.map((epic) => [
+        epic.id,
+        { id: epic.id, name: epic.name, color: epic.color },
+      ]),
+    );
+  }
+
   private toTaskView(
     task: KanbanTask,
     assignees: Map<string, TaskAssignee>,
     blockers: Map<string, TaskBlocker>,
+    epics: Map<string, TaskEpicRef>,
   ): TaskView {
-    // Drop the relation properties so neither a full User row nor a whole
-    // blocking task can ride along in the response.
-    const { assignee: _assignee, blockedBy: _blockedBy, ...rest } = task;
+    // Drop the relation properties so neither a full User row, a whole blocking
+    // task, nor an entire epic can ride along in the response.
+    const {
+      assignee: _assignee,
+      blockedBy: _blockedBy,
+      epic: _epic,
+      ...rest
+    } = task;
     return {
       ...rest,
       assignee: task.assigneeUserId
@@ -396,15 +492,19 @@ export class KanbanService implements OnModuleInit {
       blockedBy: task.blockedByTaskId
         ? (blockers.get(task.blockedByTaskId) ?? null)
         : null,
+      epic: task.epicId ? (epics.get(task.epicId) ?? null) : null,
     };
   }
 
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
-    const [assignees, blockers] = await Promise.all([
+    const [assignees, blockers, epics] = await Promise.all([
       this.loadAssignees(tasks),
       this.loadBlockers(tasks),
+      this.loadEpics(tasks),
     ]);
-    return tasks.map((task) => this.toTaskView(task, assignees, blockers));
+    return tasks.map((task) =>
+      this.toTaskView(task, assignees, blockers, epics),
+    );
   }
 
   /**
@@ -478,6 +578,57 @@ export class KanbanService implements OnModuleInit {
   }
 
   /**
+   * An epic gathers work across boards, so the check is against the project —
+   * but never outside it, or a task would sit in an epic its own viewers cannot
+   * see. There is deliberately no cycle walk of the kind the blocker check
+   * above does: an epic is not a task, so there is no chain to loop.
+   */
+  private async assertEpicAllowed(
+    projectId: string,
+    epicId: string | null | undefined,
+  ): Promise<void> {
+    if (!epicId) return;
+    const epic = await this.epicRepo.findOne({
+      where: { id: epicId, projectId },
+    });
+    if (!epic) {
+      throw new BadRequestException(
+        'A task can only belong to an epic in the same project',
+      );
+    }
+  }
+
+  /**
+   * An epic's name is its handle — it has no reference, and "file this under
+   * Billing" is how an agent addresses one — so a project cannot hold two that
+   * differ only in case. Enforced here rather than by a unique index because
+   * the index would have to be on lower(name), which TypeORM's synchronize
+   * cannot reproduce: a developer's database would then quietly enforce a
+   * different rule from production's.
+   */
+  private async assertEpicNameFree(
+    projectId: string,
+    name: string,
+    exceptEpicId?: string,
+  ): Promise<void> {
+    const query = this.epicRepo
+      .createQueryBuilder('epic')
+      .where('epic.projectId = :projectId', { projectId })
+      .andWhere('UPPER(epic.name) = :name', {
+        name: name.trim().toUpperCase(),
+      });
+    if (exceptEpicId) {
+      query.andWhere('epic.id != :exceptEpicId', { exceptEpicId });
+    }
+    const existing = await query.getOne();
+    if (existing) {
+      throw new BadRequestException(
+        `An epic named "${existing.name}" already exists in this project`,
+      );
+    }
+  }
+
+  /**
    * Every task in the project, across every board — what the "Blocked By"
    * picker offers. Flat and summarised: the picker needs a label and a way to
    * group, not the bodies.
@@ -506,6 +657,107 @@ export class KanbanService implements OnModuleInit {
         'task.title AS title',
       ])
       .getRawMany<ProjectTaskOption>();
+  }
+
+  /**
+   * Every epic in the project, oldest first — the order boards are listed in.
+   * The counts come back as one grouped query rather than one per epic, for the
+   * reason `countCommentsByTask` gives.
+   */
+  async listEpics(projectId: string, userId: string): Promise<EpicView[]> {
+    await this.projectsService.findOne(projectId, userId);
+    const epics = await this.epicRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    const counts = await this.countTasksByEpic(projectId);
+    return epics.map((epic) => ({
+      ...epic,
+      taskCount: counts.get(epic.id) ?? 0,
+    }));
+  }
+
+  private async countTasksByEpic(
+    projectId: string,
+  ): Promise<Map<string, number>> {
+    const rows = await this.taskRepo
+      .createQueryBuilder('task')
+      .innerJoin(KanbanBoard, 'board', 'board.id = task.boardId')
+      .select('task.epicId', 'epicId')
+      .addSelect('COUNT(*)', 'count')
+      .where('board.projectId = :projectId', { projectId })
+      .andWhere('task.epicId IS NOT NULL')
+      .groupBy('task.epicId')
+      .getRawMany<{ epicId: string; count: string }>();
+    return new Map(rows.map((row) => [row.epicId, Number(row.count)]));
+  }
+
+  async createEpic(
+    projectId: string,
+    dto: CreateEpicDto,
+    userId: string,
+  ): Promise<EpicView> {
+    await this.projectsService.findOne(projectId, userId);
+    await this.assertEpicNameFree(projectId, dto.name);
+    const epic = await this.epicRepo.save(
+      this.epicRepo.create({
+        projectId,
+        name: dto.name.trim(),
+        color: dto.color ?? 'slate',
+        description: dto.description?.trim() || null,
+      }),
+    );
+    return { ...epic, taskCount: 0 };
+  }
+
+  async updateEpic(
+    projectId: string,
+    epicId: string,
+    dto: UpdateEpicDto,
+    userId: string,
+  ): Promise<EpicView> {
+    const epic = await this.findEpic(projectId, epicId, userId);
+    if (dto.name !== undefined) {
+      await this.assertEpicNameFree(projectId, dto.name, epicId);
+    }
+    // Assigned field by field rather than with Object.assign: the DTO instance
+    // carries every declared key, so assigning it whole would write `undefined`
+    // over the fields this PATCH left out. Same trap `updateTask` filters for.
+    if (dto.name !== undefined) epic.name = dto.name.trim();
+    if (dto.color !== undefined) epic.color = dto.color;
+    if (dto.description !== undefined) {
+      epic.description = dto.description.trim() || null;
+    }
+    const saved = await this.epicRepo.save(epic);
+    const counts = await this.countTasksByEpic(projectId);
+    return { ...saved, taskCount: counts.get(saved.id) ?? 0 };
+  }
+
+  /**
+   * Deleting an epic does not delete its work. The foreign key clears `epicId`
+   * on every task pointing at it, on every board, and the tasks stay where they
+   * are — which is why the confirmation the client shows has to say so.
+   */
+  async removeEpic(
+    projectId: string,
+    epicId: string,
+    userId: string,
+  ): Promise<void> {
+    const epic = await this.findEpic(projectId, epicId, userId);
+    await this.epicRepo.remove(epic);
+  }
+
+  private async findEpic(
+    projectId: string,
+    epicId: string,
+    userId: string,
+  ): Promise<KanbanEpic> {
+    await this.projectsService.findOne(projectId, userId);
+    const epic = await this.epicRepo.findOne({
+      where: { id: epicId, projectId },
+    });
+    if (!epic) throw new NotFoundException('Epic not found');
+    return epic;
   }
 
   async listBoards(projectId: string, userId: string): Promise<KanbanBoard[]> {
@@ -701,6 +953,7 @@ export class KanbanService implements OnModuleInit {
     // No id yet, so nothing to self-block or cycle through — only the "same
     // project" half of the check can apply here.
     await this.assertBlockerAllowed(projectId, '', dto.blockedByTaskId);
+    await this.assertEpicAllowed(projectId, dto.epicId);
     const position =
       dto.position ??
       (dto.parentTaskId
@@ -721,6 +974,7 @@ export class KanbanService implements OnModuleInit {
         assigneeUserId: dto.assigneeUserId ?? null,
         dueDate: dto.dueDate ?? null,
         blockedByTaskId: dto.blockedByTaskId ?? null,
+        epicId: dto.epicId ?? null,
         position,
       }),
     );
@@ -738,6 +992,7 @@ export class KanbanService implements OnModuleInit {
     const task = await this.findTask(boardId, taskId);
     await this.assertAssignable(projectId, dto.assigneeUserId);
     await this.assertBlockerAllowed(projectId, taskId, dto.blockedByTaskId);
+    await this.assertEpicAllowed(projectId, dto.epicId);
     // ValidationPipe hands back a DTO instance carrying every declared field as
     // an own key, so a PATCH of one field would otherwise assign `undefined`
     // over the rest and blank them out in the response.
@@ -762,19 +1017,30 @@ export class KanbanService implements OnModuleInit {
     return (await this.toTaskViews([saved]))[0];
   }
 
+  /**
+   * A move stays inside one board: the destination column is resolved against
+   * `boardId` and `boardId` itself is never written. Worth knowing before adding
+   * a cross-board move — one that crossed into another project would have to
+   * clear `epicId` and `blockedByTaskId`, which both point within a project.
+   */
   async moveTask(
     projectId: string,
     boardId: string,
     taskId: string,
     dto: MoveTaskDto,
     userId: string,
-  ): Promise<KanbanTask> {
+  ): Promise<TaskView> {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     await this.findColumn(boardId, dto.columnId);
     task.columnId = dto.columnId;
     task.position = dto.position;
-    return this.taskRepo.save(task);
+    const saved = await this.taskRepo.save(task);
+    // Returns the same view every other task write returns. It used to hand
+    // back the raw row, which meant a dragged card came back without its
+    // assignee, blocker or epic resolved — a shape the client's own type had
+    // never matched.
+    return (await this.toTaskViews([saved]))[0];
   }
 
   async removeTask(
@@ -1214,6 +1480,21 @@ export class KanbanService implements OnModuleInit {
     return (await this.findTaskByReference(projectId, reference)).id;
   }
 
+  /**
+   * Turns a tool's `epicName` into an epic id, on the same three-way contract
+   * as the blocker above: undefined said nothing, an empty string clears the
+   * epic, a name resolves or throws.
+   */
+  private async resolveEpicParam(
+    projectId: string,
+    params: Record<string, unknown>,
+  ): Promise<string | null | undefined> {
+    const name = params.epicName;
+    if (name === undefined) return undefined;
+    if (typeof name !== 'string' || !name.trim()) return null;
+    return (await this.findEpicByName(projectId, name)).id;
+  }
+
   async executeToolAction(
     projectId: string,
     action: string,
@@ -1340,6 +1621,7 @@ export class KanbanService implements OnModuleInit {
         const blockedByTaskId =
           (await this.resolveBlockerParam(projectId, params)) ?? null;
         await this.assertBlockerAllowed(projectId, '', blockedByTaskId);
+        const epicId = (await this.resolveEpicParam(projectId, params)) ?? null;
         const position =
           (sanitize(params.position) as number) ??
           (parentTaskId
@@ -1353,6 +1635,7 @@ export class KanbanService implements OnModuleInit {
             reference: await this.nextReference(projectId),
             branch: (sanitize(params.branch) as string) ?? null,
             blockedByTaskId,
+            epicId,
             title: params.title as string,
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
@@ -1374,6 +1657,8 @@ export class KanbanService implements OnModuleInit {
           await this.assertBlockerAllowed(projectId, task.id, blocker);
           task.blockedByTaskId = blocker;
         }
+        const epic = await this.resolveEpicParam(projectId, params);
+        if (epic !== undefined) task.epicId = epic;
         // Markdown-only writers: the stored block document is stale the moment
         // the text behind it changes, and it is what the editor renders.
         if (params.description !== undefined) {
@@ -1486,9 +1771,52 @@ export class KanbanService implements OnModuleInit {
         return JSON.stringify(comment);
       }
 
+      case 'list_epics': {
+        const epics = await this.epicRepo.find({
+          where: { projectId },
+          order: { createdAt: 'ASC' },
+        });
+        const counts = await this.countTasksByEpic(projectId);
+        return JSON.stringify(
+          epics.map((epic) => ({
+            ...epic,
+            taskCount: counts.get(epic.id) ?? 0,
+          })),
+        );
+      }
+
+      case 'create_epic': {
+        const name = ((params.name as string) ?? '').trim();
+        // Idempotent by name, which is what makes this safe to hand an agent:
+        // two runs of the same instruction file into one epic rather than
+        // leaving the project full of near-duplicates.
+        const existing = await this.epicRepo
+          .createQueryBuilder('epic')
+          .where('epic.projectId = :projectId', { projectId })
+          .andWhere('UPPER(epic.name) = :name', { name: name.toUpperCase() })
+          .getOne();
+        if (existing) return JSON.stringify(existing);
+
+        const color = params.color as EpicColor | undefined;
+        if (color && !isEpicColor(color)) {
+          return JSON.stringify({
+            error: `Unknown colour: ${color}. Available: ${EPIC_COLORS.join(', ')}`,
+          });
+        }
+        const epic = await this.epicRepo.save(
+          this.epicRepo.create({
+            projectId,
+            name,
+            color: color ?? 'slate',
+            description: (sanitize(params.description) as string) ?? null,
+          }),
+        );
+        return JSON.stringify(epic);
+      }
+
       default:
         return JSON.stringify({
-          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment`,
+          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment, list_epics, create_epic`,
         });
     }
   }

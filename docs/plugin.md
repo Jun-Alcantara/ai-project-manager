@@ -195,12 +195,26 @@ server-side on every call.
 | `create_column` | `boardId`, `name` | `position` | column |
 | `update_column` | `boardId`, `columnId`, `name` | — | updated column |
 | `delete_column` | `boardId`, `columnId` | — | `{ deleted: true }` — cascades to its tasks |
-| `create_task` | `boardId`, `columnId`, `title` | `description`, `position`, `parentTaskId` | task |
-| `update_task` | `boardId`, `taskId` | `title`, `description` | updated task |
+| `create_task` | `boardId`, `columnId`, `title` | `description`, `position`, `parentTaskId`, `epicName` | task |
+| `update_task` | `boardId`, `taskId` | `title`, `description`, `epicName` | updated task |
 | `move_task` | `boardId`, `taskId`, `columnId`, `position` | — | updated task |
 | `delete_task` | `boardId`, `taskId` | — | `{ deleted: true }` — cascades to subtasks |
 | `get_task` | `boardId`, `taskId` | — | `{ task, subtasks, ancestors, comments }` |
 | `create_comment` | `boardId`, `taskId`, `content` | — | comment |
+| `list_epics` | — | — | array of epics, each with `taskCount` |
+| `create_epic` | `name` | `color`, `description` | epic — the existing one if the name is already taken |
+
+> This table lags the tool schema (noted 2026-08-25): `reference`,
+> `technicalNotes`, `branch` and `blockedByReference` are accepted on the task
+> actions and are missing above. `backend/src/ai/mcp/mcp.service.ts` is the
+> source of truth.
+
+**Epics.** An epic is a body of work larger than one card, belonging to the project rather than
+a board — so one epic gathers tasks from every board, and it is never a card itself. File a task
+with `epicName` (matched without regard to case) on `create_task` or `update_task`; an empty
+string takes it back out, and a name that matches nothing is rejected with the list of epics that
+do exist. `create_epic` is idempotent by name, so an agent running the same instruction twice
+does not leave two.
 
 **Subtasks.** Pass `parentTaskId` to `create_task` to nest the new task under an existing one
 instead of placing a standalone card on the board. Nesting is **one level deep** — passing the ID

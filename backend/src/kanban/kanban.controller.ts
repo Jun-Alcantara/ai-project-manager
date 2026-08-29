@@ -27,6 +27,8 @@ import {
   MoveTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
+  CreateEpicDto,
+  UpdateEpicDto,
 } from './dto/kanban.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -53,6 +55,49 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.listProjectTasks(projectId, req.user.id);
+  }
+
+  /**
+   * Epics are project-scoped, not board-scoped — one gathers work from every
+   * board — so they sit up here beside the flat task list rather than under
+   * `boards/:boardId`.
+   */
+  @Get('epics')
+  listEpics(
+    @Param('projectId') projectId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listEpics(projectId, req.user.id);
+  }
+
+  @Post('epics')
+  createEpic(
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateEpicDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createEpic(projectId, dto, req.user.id);
+  }
+
+  @Patch('epics/:epicId')
+  updateEpic(
+    @Param('projectId') projectId: string,
+    @Param('epicId') epicId: string,
+    @Body() dto: UpdateEpicDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateEpic(projectId, epicId, dto, req.user.id);
+  }
+
+  /** The epic's tasks are not deleted with it — they simply lose their epic. */
+  @Delete('epics/:epicId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeEpic(
+    @Param('projectId') projectId: string,
+    @Param('epicId') epicId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.removeEpic(projectId, epicId, req.user.id);
   }
 
   @Get('boards')

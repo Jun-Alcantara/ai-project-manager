@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -9,6 +10,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { EPIC_COLORS, type EpicColor } from '../../entities';
 
 export class CreateBoardDto {
   @IsString()
@@ -56,6 +58,41 @@ export class UpdateColumnDto {
   @IsOptional()
   @IsNumber()
   position?: number;
+}
+
+export class CreateEpicDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  name: string;
+
+  // Omitted means the default, which is deliberately the neutral one: an epic
+  // an agent created without saying anything still renders.
+  @IsOptional()
+  @IsIn(EPIC_COLORS)
+  color?: EpicColor;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string;
+}
+
+export class UpdateEpicDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  name?: string;
+
+  @IsOptional()
+  @IsIn(EPIC_COLORS)
+  color?: EpicColor;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string;
 }
 
 export class CreateTaskDto {
@@ -114,6 +151,13 @@ export class CreateTaskDto {
   @IsUUID()
   blockedByTaskId?: string | null;
 
+  // Any epic in the same project — an epic gathers work across boards. Null
+  // takes the task out of its epic.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  epicId?: string | null;
+
   @IsOptional()
   @IsNumber()
   position?: number;
@@ -168,6 +212,13 @@ export class UpdateTaskDto {
   @ValidateIf((_, value) => value !== null)
   @IsUUID()
   blockedByTaskId?: string | null;
+
+  // Any epic in the same project — an epic gathers work across boards. Null
+  // takes the task out of its epic.
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  epicId?: string | null;
 }
 
 export class MoveTaskDto {
