@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button, Separator } from "@heroui/react";
 import {
+  BookOpenIcon,
   ChatBubbleLeftRightIcon,
   Cog6ToothIcon,
   CpuChipIcon,
@@ -74,6 +75,7 @@ const MODULE_ICONS: Record<
   users: UserGroupIcon,
   slack: Cog6ToothIcon,
   kanban: ViewColumnsIcon,
+  documents: BookOpenIcon,
   agent_connection: LinkIcon,
 };
 
@@ -118,7 +120,9 @@ export default function DashboardLayout({
   const isChatPage = pathname.includes("/chat");
 
   const isWidePage =
-    pathname.includes("/project-context") || pathname.includes("/kanban");
+    pathname.includes("/project-context") ||
+    pathname.includes("/kanban") ||
+    pathname.includes("/documents");
 
   const isFullWidth = /\/projects\/[^/]+\/kanban\/[^/]+/.test(pathname);
 

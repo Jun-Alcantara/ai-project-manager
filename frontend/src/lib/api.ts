@@ -103,6 +103,7 @@ export type ModuleKey =
   | "users"
   | "slack"
   | "kanban"
+  | "documents"
   | "agent_connection";
 
 export interface ModuleDefinition {
@@ -520,6 +521,60 @@ export interface ProjectMember {
   globalRoleId: string | null;
   globalRoleKey: string | null;
   globalRoleName: string | null;
+}
+
+// Documents -------------------------------------------------------------
+//
+// A document is private to its owner until shared. `accessLevel` is the
+// effective level the current user has: 'owner' (full — edit, delete, share),
+// 'edit', or 'view'. Sharing never grants delete.
+
+export type DocumentAccessLevel = "owner" | "edit" | "view";
+export type ShareRole = "view" | "edit";
+
+export interface DocumentOwner {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export interface DocumentFolder {
+  id: string;
+  projectId: string;
+  ownerUserId: string;
+  name: string;
+  owner: DocumentOwner | null;
+  accessLevel: DocumentAccessLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Document {
+  id: string;
+  projectId: string;
+  folderId: string | null;
+  ownerUserId: string;
+  title: string;
+  owner: DocumentOwner | null;
+  accessLevel: DocumentAccessLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A document with its body: the markdown and the BlockNote block tree. */
+export interface DocumentDetail extends Document {
+  /** Lossy markdown — what the AI and MCP tools read. */
+  content: string | null;
+  /** The BlockNote block document; a future line comment anchors on a block id. */
+  contentJson: unknown[] | null;
+}
+
+export interface DocumentShare {
+  id: string;
+  userId: string;
+  role: ShareRole;
+  user: DocumentOwner;
 }
 
 export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
@@ -1205,6 +1260,143 @@ export const api = {
           { method: "DELETE" },
         );
       },
+    },
+
+    // Documents
+    listDocuments(projectId: string) {
+      return request<Document[]>(`/api/projects/${projectId}/documents`);
+    },
+
+    createDocument(
+      projectId: string,
+      data: {
+        title: string;
+        content?: string;
+        contentJson?: unknown[];
+        folderId?: string | null;
+      },
+    ) {
+      return request<Document>(`/api/projects/${projectId}/documents`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    getDocument(projectId: string, documentId: string) {
+      return request<DocumentDetail>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+      );
+    },
+
+    updateDocument(
+      projectId: string,
+      documentId: string,
+      data: {
+        title?: string;
+        content?: string;
+        contentJson?: unknown[];
+        /** Null moves the document back to the root. */
+        folderId?: string | null;
+      },
+    ) {
+      return request<Document>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeDocument(projectId: string, documentId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listDocumentShares(projectId: string, documentId: string) {
+      return request<DocumentShare[]>(
+        `/api/projects/${projectId}/documents/${documentId}/shares`,
+      );
+    },
+
+    createDocumentShare(
+      projectId: string,
+      documentId: string,
+      data: { userId: string; role: ShareRole },
+    ) {
+      return request<DocumentShare>(
+        `/api/projects/${projectId}/documents/${documentId}/shares`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    removeDocumentShare(
+      projectId: string,
+      documentId: string,
+      userId: string,
+    ) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/${documentId}/shares/${userId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listFolders(projectId: string) {
+      return request<DocumentFolder[]>(
+        `/api/projects/${projectId}/documents/folders`,
+      );
+    },
+
+    createFolder(projectId: string, data: { name: string }) {
+      return request<DocumentFolder>(
+        `/api/projects/${projectId}/documents/folders`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    updateFolder(
+      projectId: string,
+      folderId: string,
+      data: { name: string },
+    ) {
+      return request<DocumentFolder>(
+        `/api/projects/${projectId}/documents/folders/${folderId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeFolder(projectId: string, folderId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/folders/${folderId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listFolderShares(projectId: string, folderId: string) {
+      return request<DocumentShare[]>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares`,
+      );
+    },
+
+    createFolderShare(
+      projectId: string,
+      folderId: string,
+      data: { userId: string; role: ShareRole },
+    ) {
+      return request<DocumentShare>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    removeFolderShare(
+      projectId: string,
+      folderId: string,
+      userId: string,
+    ) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares/${userId}`,
+        { method: "DELETE" },
+      );
     },
   },
 

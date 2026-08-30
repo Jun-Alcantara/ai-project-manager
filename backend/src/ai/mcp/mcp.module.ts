@@ -4,6 +4,7 @@ import { AuthModule } from '../../auth/auth.module';
 import { KanbanModule } from '../../kanban/kanban.module';
 import { EmbeddingsModule } from '../../embeddings/embeddings.module';
 import { UploadsModule } from '../../uploads/uploads.module';
+import { DocumentsModule } from '../../documents/documents.module';
 import { ProjectApiToken } from '../../entities/project-api-token.entity';
 import { UserApiToken } from '../../entities/user-api-token.entity';
 import { WorkspaceLink } from '../../entities/workspace-link.entity';
@@ -40,6 +41,7 @@ import { WorkspaceLinksService } from './workspace-links.service';
     KanbanModule,
     EmbeddingsModule,
     UploadsModule,
+    DocumentsModule,
   ],
   controllers: [
     McpController,

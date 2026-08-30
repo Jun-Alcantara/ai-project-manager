@@ -31,6 +31,7 @@ const DEVELOPER_DEFAULT_PERMISSIONS: ModuleKey[] = [
   'project_context',
   'chat',
   'kanban',
+  'documents',
   'agent_connection',
 ];
 
