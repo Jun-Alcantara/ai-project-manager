@@ -4,6 +4,9 @@ import { KanbanService } from '../../kanban/kanban.service';
 import { TaskEmbeddingService } from '../../embeddings/task-embedding.service';
 import { UploadsService } from '../../uploads/uploads.service';
 import { WorkspaceLinksService } from './workspace-links.service';
+import { DocumentsService } from '../../documents/documents.service';
+import { FoldersService } from '../../documents/folders.service';
+import type { OwnerView } from '../../documents/views';
 
 /** Image mime types Claude's vision input actually accepts. */
 const VIEWABLE_IMAGE_TYPES = new Set([
@@ -86,6 +89,8 @@ export class McpService {
     private readonly taskEmbeddings: TaskEmbeddingService,
     private readonly uploads: UploadsService,
     private readonly workspaceLinks: WorkspaceLinksService,
+    private readonly documents: DocumentsService,
+    private readonly folders: FoldersService,
   ) {}
 
   /** Tools for choosing and binding a project. Always available. */
@@ -397,6 +402,49 @@ Only jpeg, png, gif and webp are accepted, matching what get_task_image can read
               'Filename with extension, e.g. "screenshot.png" — the extension determines the accepted type. Required with data; ignored when filePath is given, since the file\'s own basename is used instead.',
           },
         },
+      },
+    },
+    {
+      name: 'list_documents',
+      description: `List every document in the current project that you have access to — owned outright, or shared with you directly or through the folder it sits in.
+
+Each entry has the document's id (needed for get_document), title, folder ({id, name}, or null if it sits at the project root), owner, and accessLevel ("owner", "edit", or "view"). An empty list does not mean the project has no documents — a document is private until its owner shares it or its folder, so this only ever shows what you can actually reach.`,
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'get_document',
+      description: `Read one document's content and metadata by its id, from list_documents.
+
+Content comes back as GitHub-Flavored Markdown — the same format task descriptions use. An image inside it shows as \`![alt](url)\`, which is a reference, not something you can see; call get_document_image with that exact url to view it.
+
+A document you have no access to reads as "Document not found", the same as one that does not exist — it never reveals that a document is there but private.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'Document id, from list_documents.',
+          },
+        },
+        required: ['documentId'],
+      },
+    },
+    {
+      name: 'get_document_image',
+      description: `Fetch an image attachment from a document's content so you can actually see it — not just its url.
+
+get_document hands an embedded image back as \`![alt](url)\`, which is plain text. Call this with that exact url to get the image itself back as visible content.
+
+Only jpeg, png, gif and webp are viewable this way. Other attachment types — pdf, video, audio, zip, or an image format outside that list — cannot be viewed through this tool; there is currently no way to see or read those, only to know they exist.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: "The exact attachment url copied from a document's content.",
+          },
+        },
+        required: ['url'],
       },
     },
   ];
@@ -752,7 +800,14 @@ Only jpeg, png, gif and webp are accepted, matching what get_task_image can read
           break;
 
         case 'get_task_image':
-          return this.handleGetTaskImage(request.id, args.url as string);
+        case 'get_document_image':
+          // Awaited, not just returned: a rejection here (e.g. a url that
+          // isn't a valid attachment reference) must settle inside this try
+          // block to reach the catch below — a returned-but-unawaited
+          // promise leaves the try before it rejects, so the catch never
+          // sees it and the error escapes as an unhandled rejection instead
+          // of the isError response callers expect.
+          return await this.handleGetImage(request.id, args.url as string);
 
         case 'attach_task_image':
           // filePath is resolved into data+filename by the plugin's local
@@ -776,11 +831,33 @@ Only jpeg, png, gif and webp are accepted, matching what get_task_image can read
               },
             };
           }
-          return this.handleAttachTaskImage(
+          // Same reasoning as get_task_image/get_document_image above.
+          return await this.handleAttachTaskImage(
             request.id,
             args.data as string,
             args.filename as string,
           );
+
+        case 'list_documents':
+          text = JSON.stringify(
+            await this.listDocumentsForTool(project.id, userId),
+            null,
+            2,
+          );
+          break;
+
+        case 'get_document': {
+          const documentId = args.documentId;
+          if (typeof documentId !== 'string' || !documentId) {
+            throw new Error('documentId is required — get one from list_documents');
+          }
+          text = JSON.stringify(
+            await this.getDocumentForTool(project.id, documentId, userId),
+            null,
+            2,
+          );
+          break;
+        }
 
         default:
           return {
@@ -813,9 +890,11 @@ Only jpeg, png, gif and webp are accepted, matching what get_task_image can read
   /**
    * Fetches an attachment url and, if it's a viewable image, returns it as an
    * MCP image content block so the model actually sees it — text content
-   * alone is never enough for that.
+   * alone is never enough for that. Shared by get_task_image and
+   * get_document_image: an upload's key/bytes lookup does not care which
+   * entity's body referenced it.
    */
-  private async handleGetTaskImage(
+  private async handleGetImage(
     id: JsonRpcRequest['id'],
     url: string,
   ): Promise<JsonRpcResponse> {
@@ -912,6 +991,66 @@ Only jpeg, png, gif and webp are accepted, matching what get_task_image can read
       result: {
         content: [{ type: 'text', text: JSON.stringify({ url }) }],
       },
+    };
+  }
+
+  /** list_documents' shape: flat, each document's folder resolved to a name. */
+  private async listDocumentsForTool(
+    projectId: string,
+    userId: string,
+  ): Promise<unknown[]> {
+    const [docs, folderList] = await Promise.all([
+      this.documents.listDocuments(projectId, userId),
+      this.folders.listFolders(projectId, userId),
+    ]);
+    const folderNames = new Map(folderList.map((f) => [f.id, f.name]));
+    return docs.map((doc) => ({
+      id: doc.id,
+      title: doc.title,
+      folder: doc.folderId
+        ? { id: doc.folderId, name: folderNames.get(doc.folderId) ?? null }
+        : null,
+      owner: this.formatOwner(doc.owner),
+      accessLevel: doc.accessLevel,
+      updatedAt: doc.updatedAt,
+    }));
+  }
+
+  /** get_document's shape: the same metadata as list_documents, plus content. */
+  private async getDocumentForTool(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<unknown> {
+    const [doc, folderList] = await Promise.all([
+      this.documents.getDocument(projectId, documentId, userId),
+      this.folders.listFolders(projectId, userId),
+    ]);
+    return {
+      id: doc.id,
+      title: doc.title,
+      folder: doc.folderId
+        ? {
+            id: doc.folderId,
+            name: folderList.find((f) => f.id === doc.folderId)?.name ?? null,
+          }
+        : null,
+      owner: this.formatOwner(doc.owner),
+      accessLevel: doc.accessLevel,
+      content: doc.content,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+    };
+  }
+
+  private formatOwner(
+    owner: OwnerView | null,
+  ): { id: string; name: string; email: string } | null {
+    if (!owner) return null;
+    return {
+      id: owner.id,
+      name: `${owner.firstName} ${owner.lastName}`.trim(),
+      email: owner.email,
     };
   }
 }
