@@ -632,6 +632,30 @@ export interface SlackWorkspace {
   createdAt: string;
 }
 
+/**
+ * Why the Slack Notification card looks the way it does.
+ *
+ * `unmatched` and `unavailable` are separate on purpose: the first means Slack
+ * answered and this email is not in the workspace (the person links manually);
+ * the second means the bot token predates the `users:read.email` scope so no
+ * lookup is possible (a Super Admin reconnects the workspace).
+ */
+export type SlackNotificationState =
+  | "linked"
+  | "matched"
+  | "unmatched"
+  | "unavailable"
+  | "no_workspace";
+
+export interface SlackNotificationStatus {
+  state: SlackNotificationState;
+  dmEnabled: boolean;
+  accountEmail: string;
+  slackEmail: string | null;
+  slackUserName: string | null;
+  teamNames: string[];
+}
+
 export const api = {
   getApiBase() {
     return API_BASE;
@@ -1438,6 +1462,36 @@ export const api = {
       return request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`, {
         method: "DELETE",
       });
+    },
+    getNotificationStatus(projectId: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications`,
+      );
+    },
+    setNotificationPreference(projectId: string, dmEnabled: boolean) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications`,
+        { method: "PATCH", body: JSON.stringify({ dmEnabled }) },
+      );
+    },
+    /** Looks the email up in Slack and DMs a code to that account. */
+    sendSlackVerificationCode(projectId: string, email: string) {
+      return request<{ slackUserName: string; teamName: string }>(
+        `/api/projects/${projectId}/slack/notifications/verify`,
+        { method: "POST", body: JSON.stringify({ email }) },
+      );
+    },
+    confirmSlackVerificationCode(projectId: string, code: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications/confirm`,
+        { method: "POST", body: JSON.stringify({ code }) },
+      );
+    },
+    unlinkSlackAccount(projectId: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications/link`,
+        { method: "DELETE" },
+      );
     },
   },
 
