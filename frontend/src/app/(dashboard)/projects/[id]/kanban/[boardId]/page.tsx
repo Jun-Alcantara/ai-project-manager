@@ -36,7 +36,6 @@ import {
 import {
   ArrowLeftIcon,
   Bars3BottomLeftIcon,
-  ChatBubbleLeftRightIcon,
   CheckIcon,
   ChevronLeftIcon,
   CircleStackIcon,
@@ -44,7 +43,6 @@ import {
   PencilIcon,
   PencilSquareIcon,
   PlusIcon,
-  ShareIcon,
   SparklesIcon,
   TrashIcon,
   ViewColumnsIcon,
@@ -137,16 +135,12 @@ type TaskBodyKey = "description" | "technical";
 function BodyTab({
   id,
   label,
-  shortLabel,
   icon,
   activeBody,
   onSelect,
 }: {
   id: TaskBodyKey;
   label: string;
-  /** Mobile stand-in. Both tabs plus the Edit control do not fit a phone at
-   *  full length, and a clipped label is worse than a shorter one. */
-  shortLabel: string;
   icon: ReactNode;
   activeBody: TaskBodyKey;
   onSelect: (id: TaskBodyKey) => void;
@@ -160,59 +154,14 @@ function BodyTab({
       onClick={() => onSelect(id)}
       // -mb-px so the active underline sits on the container's rule rather than
       // above it.
-      className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors ${
+      className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors ${
         isActive
           ? "border-accent font-medium text-foreground"
           : "border-transparent text-muted hover:text-foreground"
       }`}
     >
       {icon}
-      <span className="md:hidden">{shortLabel}</span>
-      <span className="hidden md:inline">{label}</span>
-    </button>
-  );
-}
-
-/**
- * One half of the mobile pane switcher. Full-width halves rather than a
- * compact row: this is the thumb target that reaches the comments, and it is
- * the only way to them below `md`.
- */
-function MobilePaneTab({
-  id,
-  label,
-  icon,
-  count,
-  activePane,
-  onSelect,
-}: {
-  id: "details" | "comments";
-  label: string;
-  icon: ReactNode;
-  count?: number;
-  activePane: "details" | "comments";
-  onSelect: (id: "details" | "comments") => void;
-}) {
-  const isActive = activePane === id;
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={isActive}
-      onClick={() => onSelect(id)}
-      className={`flex flex-1 items-center justify-center gap-2 px-3 py-3 text-sm transition-colors ${
-        isActive
-          ? "font-medium text-accent"
-          : "text-muted hover:text-foreground"
-      }`}
-    >
-      {icon}
       {label}
-      {count !== undefined && count > 0 && (
-        <span className="rounded-full bg-default px-1.5 py-0.5 text-[10px] font-medium text-muted">
-          {count}
-        </span>
-      )}
     </button>
   );
 }
@@ -265,18 +214,6 @@ export default function KanbanBoardPage() {
   const [isEmbedding, setIsEmbedding] = useState(false);
   const [embedError, setEmbedError] = useState<string | null>(null);
   const embedding = taskDetail?.embedding ?? null;
-
-  // Share: the deep link is just the current URL, which already carries
-  // ?taskId. Flips to a confirmation for a beat, the same as the other
-  // copy-link controls in the app.
-  const [isLinkCopied, setIsLinkCopied] = useState(false);
-
-  // Mobile only: the detail and comment panes sit side by side from `md` up,
-  // but a phone has room for one at a time, so a bottom tab bar swaps them.
-  // Ignored entirely at desktop widths, where both panes are always shown.
-  const [mobilePane, setMobilePane] = useState<"details" | "comments">(
-    "details",
-  );
 
   // Assignable people. Loaded once for the board rather than per task modal.
   const [members, setMembers] = useState<ProjectMember[]>([]);
@@ -573,9 +510,6 @@ export default function KanbanBoardPage() {
       setEmbedError(null);
       setAiReplyError(null);
       setDraft(readDraft(taskId));
-      setIsLinkCopied(false);
-      // A new task opens on its details, the same as the body tabs do.
-      setMobilePane("details");
       try {
         const detail = await api.projects.getKanbanTask(
           projectId,
@@ -619,24 +553,6 @@ export default function KanbanBoardPage() {
     void flushBodies();
     setTaskIdInUrl(null, "replace");
   }, [flushBodies, setTaskIdInUrl]);
-
-  // Built from the open task rather than read off window.location: the URL is
-  // a render behind while the router settles, and sharing the previous task's
-  // link is worse than sharing none.
-  const handleShareTask = useCallback(async () => {
-    if (!openTaskId) return;
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("taskId", openTaskId);
-    const url = `${window.location.origin}${pathname}?${params.toString()}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setIsLinkCopied(true);
-      setTimeout(() => setIsLinkCopied(false), 2000);
-    } catch {
-      // Clipboard can be blocked (e.g. a non-secure origin). The same link is
-      // in the address bar, so there is nothing to recover here.
-    }
-  }, [openTaskId, pathname, searchParams]);
 
   // The URL is the single source of truth for which task is open, so Back and
   // Forward move between tasks instead of only in and out of the board.
@@ -1598,17 +1514,11 @@ export default function KanbanBoardPage() {
           if (!open) closeTask();
         }}
       >
-        {/* The container's own gutter is what insets the dialog, so it has to
-            go too for the sheet to reach the edges. */}
-        <Modal.Container placement="center" className="max-md:!p-0">
-          {/* Edge to edge on a phone: a 90vw sheet wastes the only axis that
-              is scarce there. Desktop keeps the inset dialog. */}
-          <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0 max-md:!h-[100dvh] max-md:!max-h-[100dvh] max-md:!w-screen max-md:!max-w-none max-md:!rounded-none">
+        <Modal.Container placement="center">
+          <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0">
             <Modal.CloseTrigger className="!top-3" />
-            <Modal.Header className="border-b border-border px-4 py-3 !mb-0 md:px-6 md:py-4">
-              {/* One row on desktop. On mobile the breadcrumb and the actions
-                  each get their own, so neither has to wrap around the other. */}
-              <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
+            <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
+              <div className="flex items-center gap-3">
                 {/* Sized to 1rem — the `text-xs` line-height beside it — so
                     the caret can't grow the header. */}
                 {parentTask && (
@@ -1624,32 +1534,17 @@ export default function KanbanBoardPage() {
                 )}
                 {/* `flex-1` so the row claims the space between the crumbs and the
                     action cluster — without it the nav is sized by its content and
-                    the rename input has no room to grow into. `pr-8` clears the
-                    close trigger, which floats over the header — on mobile this
-                    row is the one sitting under it. */}
-                <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 pr-8 text-xs text-muted md:pr-0">
-                  {/* The project and board names are the two crumbs a phone
-                      can spare: the screen they were reached from. Dropping
-                      them keeps the reference and title on one line. */}
-                  <span className="hidden md:inline">
-                    {projectName || "Project"}
-                  </span>
-                  <span className="hidden text-[10px] md:inline">&rsaquo;</span>
-                  <span className="hidden md:inline">
-                    {board?.name ?? "Board"}
-                  </span>
-                  {ancestors.map((ancestor, index) => (
+                    the rename input has no room to grow into. */}
+                <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs text-muted">
+                  <span>{projectName || "Project"}</span>
+                  <span className="text-[10px]">&rsaquo;</span>
+                  <span>{board?.name ?? "Board"}</span>
+                  {ancestors.map((ancestor) => (
                     <span
                       key={ancestor.id}
                       className="flex items-center gap-1.5"
                     >
-                      {/* The board crumb it would follow is hidden on mobile,
-                          so the leading separator goes with it. */}
-                      <span
-                        className={`text-[10px] ${index === 0 ? "hidden md:inline" : ""}`}
-                      >
-                        &rsaquo;
-                      </span>
+                      <span className="text-[10px]">&rsaquo;</span>
                       <button
                         type="button"
                         onClick={() => openTaskById(ancestor.id)}
@@ -1659,11 +1554,7 @@ export default function KanbanBoardPage() {
                       </button>
                     </span>
                   ))}
-                  <span
-                    className={`text-[10px] ${ancestors.length === 0 ? "hidden md:inline" : ""}`}
-                  >
-                    &rsaquo;
-                  </span>
+                  <span className="text-[10px]">&rsaquo;</span>
                   {/* The reference is what gets quoted in a branch name or a
                       commit message, so it sits where it can be copied. */}
                   {!!openTask?.reference && (
@@ -1684,7 +1575,7 @@ export default function KanbanBoardPage() {
                 {/* Right-hand action cluster. `pr-8` keeps it clear of the
                     close trigger, which floats over the header. */}
                 {taskDetail && (
-                  <div className="flex shrink-0 items-center gap-2 md:ml-auto md:pr-8">
+                  <div className="ml-auto flex shrink-0 items-center gap-2 pr-8">
                     {embeddingChip && (
                       <Chip
                         color={embeddingChip.color}
@@ -1695,22 +1586,6 @@ export default function KanbanBoardPage() {
                         {embeddingChip.label}
                       </Chip>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="gap-1.5 text-xs text-muted"
-                      aria-label={
-                        isLinkCopied ? "Link copied" : "Copy link to this task"
-                      }
-                      onPress={handleShareTask}
-                    >
-                      {isLinkCopied ? (
-                        <CheckIcon aria-hidden="true" className="size-3.5" />
-                      ) : (
-                        <ShareIcon aria-hidden="true" className="size-3.5" />
-                      )}
-                      {isLinkCopied ? "Copied" : "Share"}
-                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1753,14 +1628,7 @@ export default function KanbanBoardPage() {
                   </div>
                 ) : (
                   <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-12">
-                    {/* Hidden, never unmounted: the body editors hold the
-                        unsaved edit, and a remount would rehydrate them from
-                        the server's stale copy. */}
-                    <div
-                      className={`flex flex-col overflow-y-auto md:col-span-7 p-4 md:p-6 ${
-                        mobilePane === "details" ? "" : "max-md:hidden"
-                      }`}
-                    >
+                    <div className="flex flex-col overflow-y-auto md:col-span-7 p-6">
                       <TaskAttributes
                         projectId={projectId}
                         taskId={taskDetail.task.id}
@@ -1785,19 +1653,11 @@ export default function KanbanBoardPage() {
                       {/* Two bodies, one at a time: the requirements a
                           stakeholder reads, and the notes the implementer
                           needs. */}
-                      <div className="flex items-end justify-between gap-2 border-b border-border md:gap-4">
-                        {/* Scrolls rather than wraps: two full labels plus the
-                            Edit control do not fit a phone, and a wrapped tab
-                            row reads as two unrelated rows. */}
-                        <div
-                          role="tablist"
-                          aria-label="Task content"
-                          className="flex min-w-0 flex-nowrap overflow-x-auto"
-                        >
+                      <div className="flex items-end justify-between gap-4 border-b border-border">
+                        <div role="tablist" aria-label="Task content">
                           <BodyTab
                             id="description"
                             label="Business Requirements"
-                            shortLabel="Business"
                             icon={
                               <Bars3BottomLeftIcon
                                 aria-hidden="true"
@@ -1810,7 +1670,6 @@ export default function KanbanBoardPage() {
                           <BodyTab
                             id="technical"
                             label="Technical Details"
-                            shortLabel="Technical"
                             icon={
                               <CodeBracketIcon
                                 aria-hidden="true"
@@ -1825,7 +1684,7 @@ export default function KanbanBoardPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="mb-1 shrink-0 gap-1.5 text-xs"
+                            className="mb-1 gap-1.5 text-xs"
                             onPress={() => {
                               setEditingBody(null);
                               flushBodies();
@@ -1841,7 +1700,7 @@ export default function KanbanBoardPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="mb-1 shrink-0 gap-1.5 text-xs text-muted"
+                            className="mb-1 gap-1.5 text-xs text-muted"
                             onPress={() => setEditingBody(activeBody)}
                           >
                             <PencilSquareIcon
@@ -1950,11 +1809,7 @@ export default function KanbanBoardPage() {
                         </button>
                       </div>
                     </div>
-                    <div
-                      className={`flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border px-4 py-4 md:py-6 md:pl-6 md:pr-6 ${
-                        mobilePane === "comments" ? "" : "max-md:hidden"
-                      }`}
-                    >
+                    <div className="flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border md:pl-6 py-6 pr-6">
                       <div
                         ref={threadRef}
                         className="min-h-0 flex-1 overflow-y-auto"
@@ -2017,42 +1872,6 @@ export default function KanbanBoardPage() {
                 )}
               </Modal.Body>
             </div>
-            {/* Mobile pane switcher. Sits outside the scroll area so it stays
-                reachable, and only exists below `md`, where the two panes
-                can't share the screen. */}
-            {taskDetail && (
-              <div
-                role="tablist"
-                aria-label="Task panes"
-                className="flex shrink-0 border-t border-border bg-surface md:hidden"
-              >
-                <MobilePaneTab
-                  id="details"
-                  label="Details"
-                  icon={
-                    <Bars3BottomLeftIcon
-                      aria-hidden="true"
-                      className="size-4"
-                    />
-                  }
-                  activePane={mobilePane}
-                  onSelect={setMobilePane}
-                />
-                <MobilePaneTab
-                  id="comments"
-                  label="Comments"
-                  count={comments.length}
-                  icon={
-                    <ChatBubbleLeftRightIcon
-                      aria-hidden="true"
-                      className="size-4"
-                    />
-                  }
-                  activePane={mobilePane}
-                  onSelect={setMobilePane}
-                />
-              </div>
-            )}
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
