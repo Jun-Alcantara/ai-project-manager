@@ -1,4 +1,9 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull } from 'typeorm';
@@ -7,6 +12,8 @@ import * as crypto from 'crypto';
 import { SlackWorkspace } from '../entities/slack-workspace.entity';
 import { ChatSession } from '../entities/chat-session.entity';
 import { Project } from '../entities/project.entity';
+import { SlackNotificationPreference } from '../entities/slack-notification-preference.entity';
+import { SlackNotifierService } from './slack-notifier.service';
 import { AiService } from '../ai/ai.service';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -75,6 +82,58 @@ export interface SlackSlashCommandPayload {
   response_url: string;
 }
 
+/** A connected workspace as the client may see it — no bot token. */
+export type SlackWorkspaceSummary = Omit<
+  SlackWorkspace,
+  'accessTokenEncrypted' | 'project'
+>;
+
+/**
+ * What the Slack Notification card renders from.
+ *
+ * `state` is deliberately five-valued rather than a boolean "matched". The
+ * difference between "we checked and found nothing" and "we could not check"
+ * is the whole difference between a person needing to link their account and a
+ * Super Admin needing to reconnect the workspace, and collapsing the two makes
+ * the card tell the wrong person to do something.
+ */
+export type SlackNotificationState =
+  /** A verified manual link exists. */
+  | 'linked'
+  /** Their login email resolves to a Slack account in a connected workspace. */
+  | 'matched'
+  /** We asked Slack and their login email is not in any connected workspace. */
+  | 'unmatched'
+  /** No connected workspace's token carries `users:read.email`. */
+  | 'unavailable'
+  /** The project has no active workspace at all. */
+  | 'no_workspace';
+
+export interface SlackNotificationStatus {
+  state: SlackNotificationState;
+  dmEnabled: boolean;
+  /** The login email the automatic match is attempted against. */
+  accountEmail: string;
+  /** Address we deliver to: the verified one when linked, else the matched one. */
+  slackEmail: string | null;
+  slackUserName: string | null;
+  /** For the `unavailable` and `unmatched` copy. */
+  teamNames: string[];
+}
+
+/** How long a verification code posted into Slack stays usable. */
+const SLACK_VERIFY_TTL_MS = 10 * 60 * 1000;
+
+/** Wrong guesses allowed before the pending code is burned. */
+const SLACK_VERIFY_MAX_ATTEMPTS = 5;
+
+/**
+ * Minimum gap between two code requests by the same person. The code is DMed
+ * to whatever address they type, so without this the endpoint is a way to
+ * repeatedly ping a colleague in Slack.
+ */
+const SLACK_VERIFY_RESEND_COOLDOWN_MS = 60 * 1000;
+
 @Injectable()
 export class SlackService {
   private readonly logger = new Logger(SlackService.name);
@@ -88,6 +147,27 @@ export class SlackService {
     }
   >();
 
+  /**
+   * Codes waiting to be pasted back, keyed `projectId:userId`.
+   *
+   * In memory on purpose, mirroring `activeTimers` above: these live ten
+   * minutes and losing them on a restart costs the user one click to resend.
+   * Persisting a short-lived secret buys nothing and adds a row to clean up.
+   */
+  private readonly pendingSlackVerifications = new Map<
+    string,
+    {
+      code: string;
+      email: string;
+      slackUserId: string;
+      slackUserName: string;
+      slackWorkspaceId: string;
+      sentAt: number;
+      expiresAt: number;
+      attempts: number;
+    }
+  >();
+
   constructor(
     private readonly configService: ConfigService,
     private readonly aiService: AiService,
@@ -97,6 +177,9 @@ export class SlackService {
     private readonly sessionRepo: Repository<ChatSession>,
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
+    @InjectRepository(SlackNotificationPreference)
+    private readonly notificationPreferenceRepo: Repository<SlackNotificationPreference>,
+    private readonly notifier: SlackNotifierService,
   ) {}
 
   handleEvent(body: SlackRequestBody): { challenge?: string } | void {
@@ -446,6 +529,12 @@ export class SlackService {
       'channels:read',
       'team:read',
       'users:read',
+      // Needed by users.lookupByEmail, which is how a person's login email is
+      // matched to their Slack account. Plain `users:read` returns profiles
+      // with the email field absent, so a workspace connected before this was
+      // added answers every lookup with `missing_scope` until someone runs
+      // "Add to Slack" again.
+      'users:read.email',
     ].join(',');
 
     const params = new URLSearchParams({
@@ -525,11 +614,270 @@ export class SlackService {
     return this.slackWorkspaceRepo.save(workspace);
   }
 
-  async getWorkspaces(projectId: string): Promise<SlackWorkspace[]> {
+  /**
+   * The connected workspaces, minus the bot token.
+   *
+   * `select` is not cosmetic: a bare `find()` serialises the whole entity, and
+   * `accessTokenEncrypted` would then be handed to every caller who can read
+   * this project's Slack settings. The column is the one field on the row that
+   * must never leave the server.
+   */
+  async getWorkspaces(projectId: string): Promise<SlackWorkspaceSummary[]> {
     return this.slackWorkspaceRepo.find({
       where: { projectId },
       order: { createdAt: 'DESC' },
+      select: {
+        id: true,
+        projectId: true,
+        teamId: true,
+        teamName: true,
+        botUserId: true,
+        scopes: true,
+        isActive: true,
+        createdAt: true,
+      },
     });
+  }
+
+  // ---------------------------------------------------------------- notifications
+  //
+  // The Slack calls these settings need — email lookup and DM delivery — live
+  // in `SlackNotifierService` rather than here, because `NotificationsModule`
+  // needs the same two and cannot import this module without closing a cycle.
+  // Delegating keeps one implementation instead of a second copy.
+
+  private activeWorkspaces(projectId: string): Promise<SlackWorkspace[]> {
+    return this.notifier.activeWorkspaces(projectId);
+  }
+
+  async getNotificationStatus(
+    projectId: string,
+    userId: string,
+    accountEmail: string,
+  ): Promise<SlackNotificationStatus> {
+    const workspaces = await this.activeWorkspaces(projectId);
+    const preference = await this.notificationPreferenceRepo.findOne({
+      where: { projectId, userId },
+    });
+    const dmEnabled = preference?.dmEnabled ?? true;
+    const teamNames = workspaces.map((w) => w.teamName);
+
+    if (workspaces.length === 0) {
+      return {
+        state: 'no_workspace',
+        dmEnabled,
+        accountEmail,
+        slackEmail: null,
+        slackUserName: null,
+        teamNames,
+      };
+    }
+
+    // A verified link wins over the email match, and costs no API call.
+    if (preference?.slackUserId) {
+      return {
+        state: 'linked',
+        dmEnabled,
+        accountEmail,
+        slackEmail: preference.verifiedEmail,
+        slackUserName: preference.slackUserName,
+        teamNames,
+      };
+    }
+
+    const match = await this.notifier.lookupByEmail(workspaces, accountEmail);
+    if (match.outcome === 'found') {
+      return {
+        state: 'matched',
+        dmEnabled,
+        accountEmail,
+        slackEmail: accountEmail,
+        slackUserName: match.name,
+        teamNames,
+      };
+    }
+
+    return {
+      state: match.outcome === 'unavailable' ? 'unavailable' : 'unmatched',
+      dmEnabled,
+      accountEmail,
+      slackEmail: null,
+      slackUserName: null,
+      teamNames,
+    };
+  }
+
+  async setDmEnabled(
+    projectId: string,
+    userId: string,
+    dmEnabled: boolean,
+  ): Promise<void> {
+    const existing = await this.notificationPreferenceRepo.findOne({
+      where: { projectId, userId },
+    });
+    if (existing) {
+      existing.dmEnabled = dmEnabled;
+      await this.notificationPreferenceRepo.save(existing);
+      return;
+    }
+    await this.notificationPreferenceRepo.save(
+      this.notificationPreferenceRepo.create({ projectId, userId, dmEnabled }),
+    );
+  }
+
+  /**
+   * Looks up `email` in Slack and, on a hit, DMs a code to that account.
+   *
+   * The code is the proof of control: it is only ever readable inside the Slack
+   * account being claimed, so someone typing a colleague's address learns
+   * nothing and links nothing. The cooldown is what stops the endpoint from
+   * being used to ping that colleague repeatedly.
+   */
+  async startEmailVerification(
+    projectId: string,
+    userId: string,
+    email: string,
+  ): Promise<{ slackUserName: string; teamName: string }> {
+    const normalized = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw new BadRequestException(
+        'That does not look like an email address.',
+      );
+    }
+
+    const pendingKey = `${projectId}:${userId}`;
+    const pending = this.pendingSlackVerifications.get(pendingKey);
+    if (
+      pending &&
+      Date.now() - pending.sentAt < SLACK_VERIFY_RESEND_COOLDOWN_MS
+    ) {
+      const wait = Math.ceil(
+        (SLACK_VERIFY_RESEND_COOLDOWN_MS - (Date.now() - pending.sentAt)) /
+          1000,
+      );
+      throw new BadRequestException(
+        `A code was just sent. Try again in ${wait} seconds.`,
+      );
+    }
+
+    const workspaces = await this.activeWorkspaces(projectId);
+    if (workspaces.length === 0) {
+      throw new BadRequestException(
+        'No Slack workspace is connected to this project.',
+      );
+    }
+
+    const match = await this.notifier.lookupByEmail(workspaces, normalized);
+    if (match.outcome === 'unavailable') {
+      throw new BadRequestException(
+        'This workspace needs to be reconnected before email addresses can be checked. Ask a Super Admin to click "Add to Slack" again.',
+      );
+    }
+    if (match.outcome === 'not_found') {
+      throw new NotFoundException(
+        'No Slack account in this workspace uses that email address.',
+      );
+    }
+
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const client = new WebClient(
+      this.decryptToken(match.workspace.accessTokenEncrypted),
+    );
+
+    try {
+      await this.notifier.postDirectMessage(
+        client,
+        match.slackUserId,
+        `Your verification code is *${code}*.\n` +
+          'Paste it back into the Slack Notification settings to start getting notified here. ' +
+          'It expires in 10 minutes. If you did not ask for this, ignore this message.',
+      );
+    } catch (err) {
+      const errorCode = this.notifier.slackErrorCode(err);
+      this.logger.warn(`Verification DM failed: ${errorCode}`);
+      throw new BadRequestException(
+        `Slack refused to deliver the code (${errorCode}).`,
+      );
+    }
+
+    this.pendingSlackVerifications.set(pendingKey, {
+      code,
+      email: normalized,
+      slackUserId: match.slackUserId,
+      slackUserName: match.name,
+      slackWorkspaceId: match.workspace.id,
+      sentAt: Date.now(),
+      expiresAt: Date.now() + SLACK_VERIFY_TTL_MS,
+      attempts: 0,
+    });
+
+    return { slackUserName: match.name, teamName: match.workspace.teamName };
+  }
+
+  async confirmEmailVerification(
+    projectId: string,
+    userId: string,
+    code: string,
+  ): Promise<{ slackUserName: string; verifiedEmail: string }> {
+    const pendingKey = `${projectId}:${userId}`;
+    const pending = this.pendingSlackVerifications.get(pendingKey);
+
+    if (!pending || pending.expiresAt < Date.now()) {
+      this.pendingSlackVerifications.delete(pendingKey);
+      throw new BadRequestException(
+        'That code has expired. Request a new one.',
+      );
+    }
+
+    if (pending.code !== code.trim()) {
+      pending.attempts += 1;
+      // Burning the code on repeated wrong guesses is what keeps six digits
+      // from being brute-forceable.
+      if (pending.attempts >= SLACK_VERIFY_MAX_ATTEMPTS) {
+        this.pendingSlackVerifications.delete(pendingKey);
+        throw new BadRequestException(
+          'Too many wrong codes. Request a new one.',
+        );
+      }
+      throw new BadRequestException('That code is not right.');
+    }
+
+    const existing = await this.notificationPreferenceRepo.findOne({
+      where: { projectId, userId },
+    });
+    const row =
+      existing ??
+      this.notificationPreferenceRepo.create({
+        projectId,
+        userId,
+        dmEnabled: true,
+      });
+
+    row.slackUserId = pending.slackUserId;
+    row.slackWorkspaceId = pending.slackWorkspaceId;
+    row.verifiedEmail = pending.email;
+    row.slackUserName = pending.slackUserName;
+    await this.notificationPreferenceRepo.save(row);
+
+    this.pendingSlackVerifications.delete(pendingKey);
+    return {
+      slackUserName: pending.slackUserName,
+      verifiedEmail: pending.email,
+    };
+  }
+
+  async unlinkSlackAccount(projectId: string, userId: string): Promise<void> {
+    this.pendingSlackVerifications.delete(`${projectId}:${userId}`);
+    const existing = await this.notificationPreferenceRepo.findOne({
+      where: { projectId, userId },
+    });
+    if (!existing) return;
+
+    existing.slackUserId = null;
+    existing.slackWorkspaceId = null;
+    existing.verifiedEmail = null;
+    existing.slackUserName = null;
+    await this.notificationPreferenceRepo.save(existing);
   }
 
   async disconnectWorkspace(

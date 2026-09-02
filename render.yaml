@@ -161,22 +161,19 @@ services:
         sync: false
       - key: GITHUB_CALLBACK_URL
         sync: false
-      # Slack is deliberately not wired for the first deploy. Nothing reads
-      # these at boot — SlackService and the signing guard both look them up
-      # per request — so the app starts and runs fine without them, and the
-      # Slack pages simply fail when used.
-      #
-      # To turn it on later, uncomment these, set them in the dashboard, and
-      # point SLACK_REDIRECT_URI at
-      # https://aijoe-api.onrender.com/api/slack/oauth/callback
-      # - key: SLACK_CLIENT_ID
-      #   sync: false
-      # - key: SLACK_CLIENT_SECRET
-      #   sync: false
-      # - key: SLACK_SIGNING_SECRET
-      #   sync: false
-      # - key: SLACK_REDIRECT_URI
-      #   sync: false
+      # Slack. The redirect URI is pinned rather than prompted because the
+      # fallback in slack.service.ts:436 is wrong for this topology — it builds
+      # the callback off FRONTEND_URL, which points at the Next app, while the
+      # route lives on this service (slack-oauth.controller.ts:9). Leaving it
+      # unset sends users to a 404 on the frontend.
+      - key: SLACK_REDIRECT_URI
+        value: https://aijoe-api.onrender.com/api/slack/oauth/callback
+      - key: SLACK_CLIENT_ID
+        sync: false
+      - key: SLACK_CLIENT_SECRET
+        sync: false
+      - key: SLACK_SIGNING_SECRET
+        sync: false
 
   # --------------------------------------------------------------- frontend
   - type: web

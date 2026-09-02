@@ -378,9 +378,14 @@ export class TaskEmbeddingService implements OnModuleInit {
     return { task, comments: await this.loadComments([taskId]) };
   }
 
+  /**
+   * `kind: 'message'` only. A comment the AI left to explain why it could not
+   * answer is a status report, not knowledge about the ticket — indexing one
+   * would put "the workspace has no clone" into search results forever.
+   */
   private loadComments(taskIds: string[]): Promise<KanbanTaskComment[]> {
     return this.commentRepo.find({
-      where: { taskId: In(taskIds) },
+      where: { taskId: In(taskIds), kind: 'message' },
       order: { createdAt: 'ASC' },
     });
   }

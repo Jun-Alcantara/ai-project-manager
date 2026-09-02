@@ -20,7 +20,15 @@ export { ToolCall } from './tool-call.entity';
 export { KanbanBoard } from './kanban-board.entity';
 export { KanbanColumn } from './kanban-column.entity';
 export { KanbanTask } from './kanban-task.entity';
-export { KanbanTaskComment } from './kanban-task-comment.entity';
+export {
+  KanbanTaskComment,
+  type KanbanTaskCommentKind,
+} from './kanban-task-comment.entity';
+export { DocumentFolder } from './document-folder.entity';
+export { Document } from './document.entity';
+export { DocumentShare, type ShareRole } from './document-share.entity';
+export { FolderShare } from './folder-share.entity';
+export { Notification, type NotificationType } from './notification.entity';
 export {
   TaskEmbeddingChunk,
   type EmbeddingSourceType,

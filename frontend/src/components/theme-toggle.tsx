@@ -76,7 +76,9 @@ export function ThemeToggle() {
       aria-label="Toggle color theme"
     >
       {isDark ? <SunIcon /> : <MoonIcon />}
-      {isDark ? "Light" : "Dark"}
+      {/* `sidebar-hide` only bites inside the collapsed sidebar rail (see
+          globals.css); everywhere else this renders as an ordinary label. */}
+      <span className="sidebar-hide">{isDark ? "Light" : "Dark"}</span>
     </Button>
   );
 }

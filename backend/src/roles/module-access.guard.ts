@@ -11,6 +11,7 @@ import type { ModuleKey } from '../common/modules';
 import { MODULES } from '../common/modules';
 import { RolesService } from './roles.service';
 import {
+  DEFAULT_SUPER_ADMIN_MESSAGE,
   REQUIRED_MODULE_KEY,
   REQUIRE_SUPER_ADMIN_KEY,
 } from './require-module.decorator';
@@ -39,7 +40,7 @@ export class ModuleAccessGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const superAdminOnly = this.reflector.getAllAndOverride<boolean>(
+    const superAdminOnly = this.reflector.getAllAndOverride<boolean | string>(
       REQUIRE_SUPER_ADMIN_KEY,
       [context.getHandler(), context.getClass()],
     );
@@ -70,7 +71,9 @@ export class ModuleAccessGuard implements CanActivate {
 
     if (superAdminOnly && !this.rolesService.isSuperAdminKey(roleKey)) {
       throw new ForbiddenException(
-        'Only a Super Admin can manage roles and permissions.',
+        typeof superAdminOnly === 'string'
+          ? superAdminOnly
+          : DEFAULT_SUPER_ADMIN_MESSAGE,
       );
     }
 

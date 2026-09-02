@@ -15,6 +15,15 @@ export const RequireModule = (module: ModuleKey) =>
 
 export const REQUIRE_SUPER_ADMIN_KEY = 'requireSuperAdmin';
 
-/** For role administration itself, which no permission bit can unlock. */
-export const RequireSuperAdmin = () =>
-  SetMetadata(REQUIRE_SUPER_ADMIN_KEY, true);
+export const DEFAULT_SUPER_ADMIN_MESSAGE =
+  'Only a Super Admin can manage roles and permissions.';
+
+/**
+ * For actions no permission bit can unlock — role administration itself, and
+ * settings that hand out access to an external system.
+ *
+ * `reason` replaces the 403 message, so a route outside role administration
+ * does not tell the caller it was refused for the wrong thing.
+ */
+export const RequireSuperAdmin = (reason?: string) =>
+  SetMetadata(REQUIRE_SUPER_ADMIN_KEY, reason ?? true);

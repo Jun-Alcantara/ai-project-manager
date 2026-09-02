@@ -5,6 +5,20 @@ function getToken(): string | null {
   return localStorage.getItem("auth_token");
 }
 
+/**
+ * The URL of a server-sent-events endpoint, token and all.
+ *
+ * `EventSource` cannot set an Authorization header, so a stream authenticates
+ * from the query string instead — the shape the backend expects. Returns null
+ * when there is no session to authenticate with, which is the caller's cue not
+ * to open one.
+ */
+export function streamUrl(path: string): string | null {
+  const token = getToken();
+  if (!token) return null;
+  return `${API_BASE}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -89,6 +103,7 @@ export type ModuleKey =
   | "users"
   | "slack"
   | "kanban"
+  | "documents"
   | "agent_connection";
 
 export interface ModuleDefinition {
@@ -375,6 +390,8 @@ export interface KanbanTask {
   updatedAt: string;
   /** Number of direct subtasks. Present on board and subtask listings. */
   subtaskCount?: number;
+  /** Number of comments. Present on board and subtask listings. */
+  commentCount?: number;
 }
 
 /** One option in the "Blocked By" picker: every task in the project, flat. */
@@ -393,16 +410,41 @@ export interface KanbanBoardDetail extends KanbanBoard {
   columns: (KanbanColumn & { tasks: KanbanTask[] })[];
 }
 
+/** `error` marks a note the AI left about why it could not answer. */
+export type KanbanCommentKind = "message" | "error";
+
 export interface KanbanComment {
   id: string;
   taskId: string;
   userId: string | null;
   /** Set when the comment came from an agent: the name of the MCP token used. */
   agentName: string | null;
+  /** Markdown. The canonical body — this is what the AI and MCP tools read. */
   content: string;
+  /** The BlockNote block tree behind the markdown, when one was stored. */
+  contentJson: unknown[] | null;
+  kind: KanbanCommentKind;
+  /** When the author last edited it, or null if they never did. */
+  editedAt: string | null;
   createdAt: string;
   updatedAt: string;
   user: { id: string; firstName: string; lastName: string } | null;
+}
+
+/** One notice in the sidebar inbox. */
+export interface AppNotification {
+  id: string;
+  type: "comment_mention";
+  projectId: string;
+  boardId: string;
+  taskId: string;
+  commentId: string | null;
+  actorName: string;
+  taskReference: string | null;
+  taskTitle: string;
+  excerpt: string;
+  readAt: string | null;
+  createdAt: string;
 }
 
 /**
@@ -426,6 +468,11 @@ export interface KanbanTaskDetail {
   ancestors: { id: string; title: string }[];
   /** Null when the task has never been indexed. */
   embedding: TaskEmbeddingState | null;
+  /**
+   * Whether an AI reply is in flight for this task right now, so a reader who
+   * opens the card mid-run sees the answer is coming rather than an empty wait.
+   */
+  aiReplyRunning: boolean;
 }
 
 /** A pending request from a CLI/editor to be granted an account token. */
@@ -474,6 +521,60 @@ export interface ProjectMember {
   globalRoleId: string | null;
   globalRoleKey: string | null;
   globalRoleName: string | null;
+}
+
+// Documents -------------------------------------------------------------
+//
+// A document is private to its owner until shared. `accessLevel` is the
+// effective level the current user has: 'owner' (full — edit, delete, share),
+// 'edit', or 'view'. Sharing never grants delete.
+
+export type DocumentAccessLevel = "owner" | "edit" | "view";
+export type ShareRole = "view" | "edit";
+
+export interface DocumentOwner {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export interface DocumentFolder {
+  id: string;
+  projectId: string;
+  ownerUserId: string;
+  name: string;
+  owner: DocumentOwner | null;
+  accessLevel: DocumentAccessLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Document {
+  id: string;
+  projectId: string;
+  folderId: string | null;
+  ownerUserId: string;
+  title: string;
+  owner: DocumentOwner | null;
+  accessLevel: DocumentAccessLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A document with its body: the markdown and the BlockNote block tree. */
+export interface DocumentDetail extends Document {
+  /** Lossy markdown — what the AI and MCP tools read. */
+  content: string | null;
+  /** The BlockNote block document; a future line comment anchors on a block id. */
+  contentJson: unknown[] | null;
+}
+
+export interface DocumentShare {
+  id: string;
+  userId: string;
+  role: ShareRole;
+  user: DocumentOwner;
 }
 
 export type ProjectInviteStatus = "active" | "revoked" | "expired" | "used_up";
@@ -529,6 +630,30 @@ export interface SlackWorkspace {
   scopes: string[];
   isActive: boolean;
   createdAt: string;
+}
+
+/**
+ * Why the Slack Notification card looks the way it does.
+ *
+ * `unmatched` and `unavailable` are separate on purpose: the first means Slack
+ * answered and this email is not in the workspace (the person links manually);
+ * the second means the bot token predates the `users:read.email` scope so no
+ * lookup is possible (a Super Admin reconnects the workspace).
+ */
+export type SlackNotificationState =
+  | "linked"
+  | "matched"
+  | "unmatched"
+  | "unavailable"
+  | "no_workspace";
+
+export interface SlackNotificationStatus {
+  state: SlackNotificationState;
+  dmEnabled: boolean;
+  accountEmail: string;
+  slackEmail: string | null;
+  slackUserName: string | null;
+  teamNames: string[];
 }
 
 export const api = {
@@ -986,7 +1111,7 @@ export const api = {
       projectId: string,
       boardId: string,
       taskId: string,
-      data: { content: string },
+      data: { content: string; contentJson?: unknown[] },
     ) {
       return request<KanbanComment>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,
@@ -996,13 +1121,26 @@ export const api = {
 
     /**
      * Asks the AI to answer the newest comment on the task, which has to
-     * mention `@ai`. Resolves with the comment it posted — the request stays
-     * open for the whole run, which is as long as the AI takes to read code.
+     * mention `@ai`. Resolves as soon as the run is accepted — the answer, or
+     * the reason there isn't one, arrives on the board's event stream instead.
      */
     requestKanbanAiReply(projectId: string, boardId: string, taskId: string) {
-      return request<KanbanComment>(
+      return request<{ started: true }>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/ai-reply`,
         { method: "POST" },
+      );
+    },
+
+    updateKanbanComment(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      commentId: string,
+      data: { content: string; contentJson?: unknown[] },
+    ) {
+      return request<KanbanComment>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments/${commentId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
       );
     },
 
@@ -1147,6 +1285,143 @@ export const api = {
         );
       },
     },
+
+    // Documents
+    listDocuments(projectId: string) {
+      return request<Document[]>(`/api/projects/${projectId}/documents`);
+    },
+
+    createDocument(
+      projectId: string,
+      data: {
+        title: string;
+        content?: string;
+        contentJson?: unknown[];
+        folderId?: string | null;
+      },
+    ) {
+      return request<Document>(`/api/projects/${projectId}/documents`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    getDocument(projectId: string, documentId: string) {
+      return request<DocumentDetail>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+      );
+    },
+
+    updateDocument(
+      projectId: string,
+      documentId: string,
+      data: {
+        title?: string;
+        content?: string;
+        contentJson?: unknown[];
+        /** Null moves the document back to the root. */
+        folderId?: string | null;
+      },
+    ) {
+      return request<Document>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeDocument(projectId: string, documentId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/${documentId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listDocumentShares(projectId: string, documentId: string) {
+      return request<DocumentShare[]>(
+        `/api/projects/${projectId}/documents/${documentId}/shares`,
+      );
+    },
+
+    createDocumentShare(
+      projectId: string,
+      documentId: string,
+      data: { userId: string; role: ShareRole },
+    ) {
+      return request<DocumentShare>(
+        `/api/projects/${projectId}/documents/${documentId}/shares`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    removeDocumentShare(
+      projectId: string,
+      documentId: string,
+      userId: string,
+    ) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/${documentId}/shares/${userId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listFolders(projectId: string) {
+      return request<DocumentFolder[]>(
+        `/api/projects/${projectId}/documents/folders`,
+      );
+    },
+
+    createFolder(projectId: string, data: { name: string }) {
+      return request<DocumentFolder>(
+        `/api/projects/${projectId}/documents/folders`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    updateFolder(
+      projectId: string,
+      folderId: string,
+      data: { name: string },
+    ) {
+      return request<DocumentFolder>(
+        `/api/projects/${projectId}/documents/folders/${folderId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    removeFolder(projectId: string, folderId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/folders/${folderId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    listFolderShares(projectId: string, folderId: string) {
+      return request<DocumentShare[]>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares`,
+      );
+    },
+
+    createFolderShare(
+      projectId: string,
+      folderId: string,
+      data: { userId: string; role: ShareRole },
+    ) {
+      return request<DocumentShare>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    removeFolderShare(
+      projectId: string,
+      folderId: string,
+      userId: string,
+    ) {
+      return request<void>(
+        `/api/projects/${projectId}/documents/folders/${folderId}/shares/${userId}`,
+        { method: "DELETE" },
+      );
+    },
   },
 
   invites: {
@@ -1187,6 +1462,57 @@ export const api = {
       return request<void>(`/api/projects/${projectId}/slack/workspaces/${workspaceId}`, {
         method: "DELETE",
       });
+    },
+    getNotificationStatus(projectId: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications`,
+      );
+    },
+    setNotificationPreference(projectId: string, dmEnabled: boolean) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications`,
+        { method: "PATCH", body: JSON.stringify({ dmEnabled }) },
+      );
+    },
+    /** Looks the email up in Slack and DMs a code to that account. */
+    sendSlackVerificationCode(projectId: string, email: string) {
+      return request<{ slackUserName: string; teamName: string }>(
+        `/api/projects/${projectId}/slack/notifications/verify`,
+        { method: "POST", body: JSON.stringify({ email }) },
+      );
+    },
+    confirmSlackVerificationCode(projectId: string, code: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications/confirm`,
+        { method: "POST", body: JSON.stringify({ code }) },
+      );
+    },
+    unlinkSlackAccount(projectId: string) {
+      return request<SlackNotificationStatus>(
+        `/api/projects/${projectId}/slack/notifications/link`,
+        { method: "DELETE" },
+      );
+    },
+  },
+
+  /**
+   * The sidebar inbox. Account-wide rather than per-project: the bell is on
+   * screen whether or not a project is open.
+   */
+  notifications: {
+    list() {
+      return request<AppNotification[]>("/api/notifications");
+    },
+    unreadCount() {
+      return request<{ count: number }>("/api/notifications/unread-count");
+    },
+    markRead(id: string) {
+      return request<AppNotification>(`/api/notifications/${id}/read`, {
+        method: "POST",
+      });
+    },
+    markAllRead() {
+      return request<void>("/api/notifications/read-all", { method: "POST" });
     },
   },
 };

@@ -18,6 +18,7 @@ export const MODULE_KEYS = [
   'users',
   'slack',
   'kanban',
+  'documents',
   'agent_connection',
 ] as const;
 
@@ -60,6 +61,12 @@ export const MODULES: ModuleDefinition[] = [
     key: 'kanban',
     label: 'Kanban',
     description: 'Boards, columns, and tasks.',
+  },
+  {
+    key: 'documents',
+    label: 'Documents',
+    description:
+      'Notion-like documents and folders, shared with members per view or edit.',
   },
   {
     key: 'agent_connection',

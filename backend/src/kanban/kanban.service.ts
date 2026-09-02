@@ -1,19 +1,29 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
-import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import {
+  KanbanTaskComment,
+  type KanbanTaskCommentKind,
+} from '../entities/kanban-task-comment.entity';
 import { ProjectsService } from '../projects/projects.service';
+import {
+  applyBodyEdits,
+  BodyPatchError,
+  type BodyEdit,
+  type BodyPatchResult,
+} from './body-patch';
 import {
   TaskEmbeddingService,
   type TaskEmbeddingStateView,
@@ -27,7 +37,12 @@ import {
   UpdateTaskDto,
   MoveTaskDto,
   CreateTaskCommentDto,
+  UpdateTaskCommentDto,
 } from './dto/kanban.dto';
+import { RealtimeService } from '../events/realtime.service';
+import { AiRunsService } from '../events/ai-runs.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { mentionedUserIds, toExcerpt } from './mentions';
 
 const POSITION_STEP = 1024;
 const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
@@ -75,7 +90,11 @@ export interface ProjectTaskOption {
   title: string;
 }
 
-export type TaskWithSubtaskCount = TaskView & { subtaskCount: number };
+export type TaskWithSubtaskCount = TaskView & {
+  subtaskCount: number;
+  /** How many comments the card carries, so the board can show it unopened. */
+  commentCount: number;
+};
 
 export interface BoardWithContent extends KanbanBoard {
   columns: (KanbanColumn & { tasks: TaskWithSubtaskCount[] })[];
@@ -97,6 +116,12 @@ export interface TaskWithDetails {
    * indexed.
    */
   embedding: TaskEmbeddingStateView | null;
+  /**
+   * Whether an AI reply is in flight right now. Sent on open so a reader who
+   * arrives mid-run sees that an answer is coming, rather than only the tab
+   * that asked for it.
+   */
+  aiReplyRunning: boolean;
 }
 
 export interface CommentWithUser {
@@ -106,6 +131,12 @@ export interface CommentWithUser {
   /** Set when the comment came from an agent: the name of its MCP token. */
   agentName: string | null;
   content: string;
+  /** The block tree behind the markdown, when one was stored. */
+  contentJson: unknown[] | null;
+  /** `error` marks a note the AI left about why it could not answer. */
+  kind: KanbanTaskCommentKind;
+  /** When the author last edited the body, or null if they never did. */
+  editedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   user: { id: string; firstName: string; lastName: string } | null;
@@ -128,8 +159,12 @@ export class KanbanService implements OnModuleInit {
     private readonly commentRepo: Repository<KanbanTaskComment>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    private readonly realtime: RealtimeService,
+    private readonly aiRuns: AiRunsService,
+    private readonly notifications: NotificationsService,
     private readonly projectsService: ProjectsService,
     private readonly taskEmbeddings: TaskEmbeddingService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -551,7 +586,11 @@ export class KanbanService implements OnModuleInit {
     }
   }
 
-  /** Annotates each task with its assignee and how many direct children it has. */
+  /**
+   * Annotates each task with its assignee, how many direct children it has, and
+   * how many comments are on it — the last so the board can mark the cards
+   * carrying a conversation without opening any of them.
+   */
   private async withSubtaskCounts(
     tasks: KanbanTask[],
   ): Promise<TaskWithSubtaskCount[]> {
@@ -560,11 +599,40 @@ export class KanbanService implements OnModuleInit {
       if (!task.parentTaskId) continue;
       counts.set(task.parentTaskId, (counts.get(task.parentTaskId) ?? 0) + 1);
     }
-    const views = await this.toTaskViews(tasks);
+    const [views, commentCounts] = await Promise.all([
+      this.toTaskViews(tasks),
+      this.countCommentsByTask(tasks.map((t) => t.id)),
+    ]);
     return views.map((task) => ({
       ...task,
       subtaskCount: counts.get(task.id) ?? 0,
+      commentCount: commentCounts.get(task.id) ?? 0,
     }));
+  }
+
+  /**
+   * One grouped count for the whole board rather than a query per card — this
+   * runs on every board load, and a column of thirty tasks would otherwise be
+   * thirty round trips.
+   */
+  private async countCommentsByTask(
+    taskIds: string[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (taskIds.length === 0) return counts;
+
+    const rows = await this.commentRepo
+      .createQueryBuilder('comment')
+      .select('comment.taskId', 'taskId')
+      .addSelect('COUNT(*)', 'count')
+      .where('comment.taskId IN (:...taskIds)', { taskIds })
+      .groupBy('comment.taskId')
+      .getRawMany<{ taskId: string; count: string }>();
+
+    for (const row of rows) {
+      counts.set(row.taskId, Number(row.count));
+    }
+    return counts;
   }
 
   async updateBoard(
@@ -752,23 +820,93 @@ export class KanbanService implements OnModuleInit {
       subtasks,
       ancestors: this.buildAncestors(boardTasks, task),
       embedding: await this.taskEmbeddings.getState(taskId),
-      comments: comments.map((c) => ({
-        id: c.id,
-        taskId: c.taskId,
-        userId: c.userId,
-        agentName: c.agentName,
-        content: c.content,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        user: c.user
-          ? {
-              id: c.user.id,
-              firstName: c.user.firstName,
-              lastName: c.user.lastName,
-            }
-          : null,
-      })),
+      aiReplyRunning: this.aiRuns.isRunning(taskId),
+      comments: comments.map((c) => this.toCommentView(c)),
     };
+  }
+
+  /** The only place a comment row becomes a comment the client can see. */
+  private toCommentView(comment: KanbanTaskComment): CommentWithUser {
+    return {
+      id: comment.id,
+      taskId: comment.taskId,
+      userId: comment.userId,
+      agentName: comment.agentName,
+      content: comment.content,
+      contentJson: comment.contentJson,
+      kind: comment.kind,
+      editedAt: comment.editedAt,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      user: comment.user
+        ? {
+            id: comment.user.id,
+            firstName: comment.user.firstName,
+            lastName: comment.user.lastName,
+          }
+        : null,
+    };
+  }
+
+  /** Reloads a saved comment with its author attached, ready to hand back. */
+  private async loadCommentView(id: string): Promise<CommentWithUser> {
+    const fresh = await this.commentRepo.findOne({
+      where: { id },
+      relations: { user: true },
+    });
+    if (!fresh) throw new NotFoundException('Comment not found');
+    return this.toCommentView(fresh);
+  }
+
+  /**
+   * Announces a comment to everyone watching the board and files a notice for
+   * anyone it mentions by name.
+   *
+   * Both are deliberately best-effort and awaited after the write: a comment
+   * that saved must not fail its request because a listener or the inbox
+   * misbehaved. `publishToBoard` already swallows per-listener errors.
+   */
+  private async announceComment(
+    projectId: string,
+    boardId: string,
+    task: KanbanTask,
+    comment: CommentWithUser,
+    actorName: string,
+  ): Promise<void> {
+    this.realtime.publishToBoard(boardId, {
+      type: 'comment.created',
+      taskId: comment.taskId,
+      comment,
+    });
+
+    const mentioned = mentionedUserIds(comment.content);
+    if (mentioned.length === 0) return;
+
+    try {
+      await this.notifications.notifyMentions(mentioned, comment.userId, {
+        projectId,
+        boardId,
+        taskId: task.id,
+        commentId: comment.id,
+        actorName,
+        taskReference: task.reference,
+        taskTitle: task.title,
+        excerpt: toExcerpt(comment.content),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not file mention notices for comment ${comment.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /** How a comment's author is named in someone else's inbox. */
+  private async actorName(userId: string | null, agentName: string | null) {
+    if (!userId) return agentName ?? 'The AI';
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    return user ? `${user.firstName} ${user.lastName}`.trim() : 'Someone';
   }
 
   async createComment(
@@ -779,31 +917,25 @@ export class KanbanService implements OnModuleInit {
     userId: string,
   ): Promise<CommentWithUser> {
     await this.findBoard(projectId, boardId, userId);
-    await this.findTask(boardId, taskId);
+    const task = await this.findTask(boardId, taskId);
     const comment = await this.commentRepo.save(
-      this.commentRepo.create({ taskId, userId, content: dto.content }),
+      this.commentRepo.create({
+        taskId,
+        userId,
+        content: dto.content,
+        contentJson: dto.contentJson ?? null,
+      }),
     );
-    const fresh = await this.commentRepo.findOne({
-      where: { id: comment.id },
-      relations: { user: true },
-    });
-    if (!fresh) throw new NotFoundException('Comment not found');
-    return {
-      id: fresh.id,
-      taskId: fresh.taskId,
-      userId: fresh.userId,
-      agentName: fresh.agentName,
-      content: fresh.content,
-      createdAt: fresh.createdAt,
-      updatedAt: fresh.updatedAt,
-      user: fresh.user
-        ? {
-            id: fresh.user.id,
-            firstName: fresh.user.firstName,
-            lastName: fresh.user.lastName,
-          }
-        : null,
-    };
+
+    const view = await this.loadCommentView(comment.id);
+    await this.announceComment(
+      projectId,
+      boardId,
+      task,
+      view,
+      await this.actorName(userId, null),
+    );
+    return view;
   }
 
   async listComments(
@@ -819,24 +951,83 @@ export class KanbanService implements OnModuleInit {
       relations: { user: true },
       order: { createdAt: 'ASC' },
     });
-    return comments.map((c) => ({
-      id: c.id,
-      taskId: c.taskId,
-      userId: c.userId,
-      agentName: c.agentName,
-      content: c.content,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
-      user: c.user
-        ? {
-            id: c.user.id,
-            firstName: c.user.firstName,
-            lastName: c.user.lastName,
-          }
-        : null,
-    }));
+    return comments.map((c) => this.toCommentView(c));
   }
 
+  /**
+   * Edits a comment in place. Only its author, and only a comment a person
+   * wrote: an AI or agent comment is append-only, so what the thread shows is
+   * always what the agent actually said. Removing one is still allowed.
+   */
+  async updateComment(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    commentId: string,
+    dto: UpdateTaskCommentDto,
+    userId: string,
+  ): Promise<CommentWithUser> {
+    await this.findBoard(projectId, boardId, userId);
+    const task = await this.findTask(boardId, taskId);
+    const comment = await this.commentRepo.findOne({
+      where: { id: commentId, taskId },
+    });
+    if (!comment) throw new NotFoundException('Comment not found');
+
+    if (comment.userId === null) {
+      throw new ForbiddenException(
+        'Comments left by the AI or a coding agent cannot be edited.',
+      );
+    }
+    if (comment.userId !== userId) {
+      throw new ForbiddenException('You can only edit your own comments.');
+    }
+
+    comment.content = dto.content;
+    comment.contentJson = dto.contentJson ?? null;
+    comment.editedAt = new Date();
+    await this.commentRepo.save(comment);
+
+    const view = await this.loadCommentView(comment.id);
+    this.realtime.publishToBoard(boardId, {
+      type: 'comment.updated',
+      taskId,
+      comment: view,
+    });
+
+    // An edit can add a mention that was not there when the comment was
+    // posted, and the person named in it has still not been told.
+    const mentioned = mentionedUserIds(view.content);
+    if (mentioned.length > 0) {
+      try {
+        await this.notifications.notifyMentions(mentioned, userId, {
+          projectId,
+          boardId,
+          taskId,
+          commentId: view.id,
+          actorName: await this.actorName(userId, null),
+          taskReference: task.reference,
+          taskTitle: task.title,
+          excerpt: toExcerpt(view.content),
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Could not file mention notices for edited comment ${view.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    return view;
+  }
+
+  /**
+   * Removes a comment. Its author can always remove their own. A comment with
+   * no author came from the AI or a coding agent, and a project owner can
+   * remove one of those — otherwise a wrong or half-finished answer would sit
+   * in the thread with nobody able to take it down.
+   */
   async deleteComment(
     projectId: string,
     boardId: string,
@@ -850,10 +1041,28 @@ export class KanbanService implements OnModuleInit {
       where: { id: commentId, taskId },
     });
     if (!comment) throw new NotFoundException('Comment not found');
-    if (comment.userId !== userId) {
-      throw new NotFoundException('Comment not found');
+
+    if (comment.userId === null) {
+      const role = await this.projectsService.getRole(projectId, userId);
+      if (role !== 'owner') {
+        throw new ForbiddenException(
+          'Only a project owner can delete a comment left by the AI or a coding agent.',
+        );
+      }
+    } else if (comment.userId !== userId) {
+      throw new ForbiddenException('You can only delete your own comments.');
     }
+
     await this.commentRepo.remove(comment);
+    // The notice stays — "you were mentioned" is still true — but it stops
+    // pointing at a comment that is no longer in the thread.
+    await this.notifications.detachComment(commentId);
+
+    this.realtime.publishToBoard(boardId, {
+      type: 'comment.deleted',
+      taskId,
+      commentId,
+    });
   }
 
   private async findBoard(
@@ -933,7 +1142,9 @@ export class KanbanService implements OnModuleInit {
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
       ancestors.unshift({ id: current.id, title: current.title });
-      current = current.parentTaskId ? byId.get(current.parentTaskId) : undefined;
+      current = current.parentTaskId
+        ? byId.get(current.parentTaskId)
+        : undefined;
     }
     return ancestors;
   }
@@ -1127,7 +1338,8 @@ export class KanbanService implements OnModuleInit {
         const columnId = params.columnId as string;
         await this.findBoardByProject(boardId, projectId);
         await this.findColumnByBoard(columnId, boardId);
-        const parentTaskId = sanitize(params.parentTaskId) as string | undefined;
+        const parentTaskId = sanitize(params.parentTaskId) as
+          string | undefined;
         if (parentTaskId) {
           const parent = await this.findTaskByBoard(parentTaskId, boardId);
           this.assertCanHaveSubtasks(parent);
@@ -1183,6 +1395,83 @@ export class KanbanService implements OnModuleInit {
         return JSON.stringify(updated);
       }
 
+      case 'patch_task_body': {
+        const field = params.field as string;
+        if (field !== 'description' && field !== 'technicalNotes') {
+          throw new BadRequestException(
+            `field must be "description" or "technicalNotes"; got ${JSON.stringify(params.field)}.`,
+          );
+        }
+        if (!Array.isArray(params.edits)) {
+          throw new BadRequestException(
+            '`edits` must be a list of {find, replace} pairs, each quoting text exactly as it appears in the current body.',
+          );
+        }
+        // Resolves identity (reference, or taskId+boardId) against the
+        // project. The row this finds is re-fetched and locked below —
+        // nothing from this copy is read for the patch itself.
+        const identified = await this.resolveTaskParam(projectId, params);
+
+        // Without a lock, two overlapping calls can both read the same
+        // pre-edit text, both compute a valid patch against it, and the
+        // second save silently discards the first — each call's `find`
+        // matched once against what it saw, so nothing here would notice.
+        // `pessimistic_write` (SELECT ... FOR UPDATE) makes the second call
+        // wait for the first to commit and then read *its* result, so the
+        // second patch lands on top of the first instead of erasing it.
+        return this.dataSource.transaction(async (manager) => {
+          const task = await manager.findOne(KanbanTask, {
+            where: { id: identified.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (!task) {
+            throw new NotFoundException('Task not found');
+          }
+          const current = task[field] ?? '';
+          if (!current.trim()) {
+            throw new BadRequestException(
+              `${field} is empty on ${task.reference ?? task.id}, so there is nothing to patch. Use update_task to write the field for the first time.`,
+            );
+          }
+          let result: BodyPatchResult;
+          try {
+            result = applyBodyEdits(current, params.edits as BodyEdit[]);
+          } catch (err) {
+            if (err instanceof BodyPatchError) {
+              throw new BadRequestException(err.message);
+            }
+            throw err;
+          }
+          // Same reason as update_task above: the stored block document is
+          // what the editor renders, and it is stale the moment the text
+          // moves.
+          if (field === 'description') {
+            task.description = result.text;
+            task.descriptionJson = null;
+          } else {
+            task.technicalNotes = result.text;
+            task.technicalNotesJson = null;
+          }
+          const patched = await manager.save(task);
+          // Deliberately not the whole row: returning the full body invites
+          // the caller to hold it in context and send it back, which is the
+          // habit this action exists to break. The changed regions are what
+          // a caller needs to confirm the edit landed.
+          return JSON.stringify({
+            patched: true,
+            reference: patched.reference,
+            taskId: patched.id,
+            boardId: patched.boardId,
+            field,
+            editsApplied: result.edits.length,
+            before: result.before,
+            after: result.after,
+            edits: result.edits,
+            updatedAt: patched.updatedAt,
+          });
+        });
+      }
+
       case 'move_task': {
         const columnId = params.columnId as string;
         const task = await this.resolveTaskParam(projectId, params);
@@ -1232,9 +1521,13 @@ export class KanbanService implements OnModuleInit {
           board: board ? { id: board.id, name: board.name } : null,
           columns: columns.map((c) => ({ id: c.id, name: c.name })),
           column: columns.find((c) => c.id === task.columnId)?.name ?? null,
-          subtasks: (await this.withSubtaskCounts(boardTasks)).filter(
-            (t) => t.parentTaskId === taskId,
-          ),
+          // Trimmed to id/reference/title: an agent that needs more calls
+          // get_task on the subtask itself rather than paying for every body
+          // up front. reference is included so a subsequent get_task can use
+          // it directly, without boardId.
+          subtasks: boardTasks
+            .filter((t) => t.parentTaskId === taskId)
+            .map((t) => ({ id: t.id, reference: t.reference, title: t.title })),
           ancestors: this.buildAncestors(boardTasks, task),
           comments: comments.map((c) => ({
             id: c.id,
@@ -1267,12 +1560,23 @@ export class KanbanService implements OnModuleInit {
             content: params.content as string,
           }),
         );
+        // An agent writing into a thread someone has open is exactly the case
+        // the live thread exists for, so this path announces itself the same
+        // way the web composer does.
+        const view = await this.loadCommentView(comment.id);
+        await this.announceComment(
+          projectId,
+          task.boardId,
+          task,
+          view,
+          await this.actorName(comment.userId, comment.agentName),
+        );
         return JSON.stringify(comment);
       }
 
       default:
         return JSON.stringify({
-          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, move_task, delete_task, get_task, create_comment`,
+          error: `Unknown action: ${action}. Available: list_boards, get_board, create_board, update_board, delete_board, create_column, update_column, delete_column, create_task, update_task, patch_task_body, move_task, delete_task, get_task, create_comment`,
         });
     }
   }

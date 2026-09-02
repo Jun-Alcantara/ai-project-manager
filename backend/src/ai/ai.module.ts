@@ -21,6 +21,7 @@ import { FeatureDocumentationController } from './feature-documentation.controll
 import { TaskCommentAiService } from './task-comment-ai.service';
 import { TaskCommentAiController } from './task-comment-ai.controller';
 import { GitModule } from '../git/git.module';
+import { EventsModule } from '../events/events.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { GitModule } from '../git/git.module';
     AuthModule,
     KanbanModule,
     GitModule,
+    EventsModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

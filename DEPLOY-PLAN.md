@@ -358,11 +358,7 @@ Super Admin is unassigned until that user registers.`, which is expected.
 
 - GitHub OAuth app → callback `https://aijoe-api.onrender.com/api/auth/github/callback`,
   and set `GITHUB_CALLBACK_URL` to match.
-- Slack is switched off for this deploy — the `SLACK_*` vars are commented out
-  in `render.yaml`. Nothing reads them at boot, so the app runs fine without
-  them and only the Slack pages fail if used. To enable later: uncomment,
-  set them in the dashboard, and point `SLACK_REDIRECT_URI` at
-  `https://aijoe-api.onrender.com/api/slack/oauth/callback`.
+- Slack app → see Phase 9.
 
 ---
 
@@ -413,3 +409,48 @@ Consequences worth remembering:
   would fix.
 - Costs roughly $16/mo of Render on the starter/basic-256mb plans, plus
   DeepSeek API usage, which will dominate. Set a spend limit on the key.
+
+---
+
+## Phase 9 — Slack
+
+`SLACK_REDIRECT_URI` is pinned in `render.yaml` rather than prompted. The
+fallback in `slack.service.ts:436` builds the callback from `FRONTEND_URL`,
+which points at the Next app, while the route actually lives on the API
+(`slack-oauth.controller.ts:9`). Unset, OAuth lands on a 404.
+
+### Slack app configuration
+
+At https://api.slack.com/apps, on the app used for this project:
+
+| Section | Value |
+|---|---|
+| OAuth & Permissions → Redirect URLs | `https://aijoe-api.onrender.com/api/slack/oauth/callback` |
+| Event Subscriptions → Request URL | `https://aijoe-api.onrender.com/api/slack/events` |
+| Slash Commands → Request URL | `https://aijoe-api.onrender.com/api/slack/commands` |
+
+Bot scopes, as requested by `getAuthorizationUrl()`: `app_mentions:read`,
+`chat:write`, `channels:history`, `channels:read`, `team:read`, `users:read`.
+
+Event subscription: `app_mention`.
+
+### Render environment
+
+Set on `aijoe-api`: `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`,
+`SLACK_SIGNING_SECRET`. All three from Basic Information → App Credentials.
+
+### Connecting a workspace
+
+Per project, through the app's Slack settings page — that runs the OAuth flow
+and stores an encrypted bot token in `slack_workspaces`.
+
+The Linode row was **not** migrated. It could be, now that `ENCRYPTION_KEY`
+matches: the table's columns are identical between the two schemas. Re-running
+OAuth is cleaner though, and gets a token with the current scope list.
+
+### Event URL verification
+
+Slack POSTs a `url_verification` challenge when the Request URL is saved, and
+expects the echoed `challenge` within 3 seconds. On a starter instance that has
+idled, the first request can be slow — if verification fails, hit the API once
+in a browser to wake it, then retry immediately.

@@ -4,7 +4,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as fs from 'fs';
 import { Project } from '../entities/project.entity';
-import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import {
+  KanbanTaskComment,
+  type KanbanTaskCommentKind,
+} from '../entities/kanban-task-comment.entity';
 import {
   KanbanService,
   type CommentWithUser,
@@ -21,23 +24,15 @@ import { listImportsTool } from './tools/list-imports.tool';
 import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { checkoutTaskBranch, type RepoCheckout } from './workspace-git';
 import { GitService } from '../git/git.service';
-
-/**
- * How the AI is addressed in a comment. Deliberately narrow — `@ai` and
- * nothing else — so a comment can talk *about* AI without summoning it, and
- * so an email address or a handle like `foo@aim` can't trigger a run.
- */
-const MENTION_PATTERN = /(?:^|[^\w@/])@ai\b/i;
+import { mentionsAi } from '../kanban/mentions';
+import { RealtimeService } from '../events/realtime.service';
+import { AiRunsService } from '../events/ai-runs.service';
 
 /** Comments are read in a modal, not a terminal — a wall of text is unusable. */
 const MAX_ANSWER_CHARS = 6000;
 
 /** Enough thread for the question to make sense without blowing the context. */
 const MAX_THREAD_COMMENTS = 12;
-
-export function mentionsAi(content: string): boolean {
-  return MENTION_PATTERN.test(content);
-}
 
 const SYSTEM_PROMPT = [
   'You are a senior engineer answering a question left in a comment on a',
@@ -67,9 +62,6 @@ const SYSTEM_PROMPT = [
 export class TaskCommentAiService {
   private readonly logger = new Logger(TaskCommentAiService.name);
 
-  /** Tasks with a reply in flight — one mention shouldn't start two runs. */
-  private readonly running = new Set<string>();
-
   constructor(
     @InjectRepository(Project)
     private readonly projectRepo: Repository<Project>,
@@ -78,14 +70,26 @@ export class TaskCommentAiService {
     private readonly configService: ConfigService,
     private readonly kanbanService: KanbanService,
     private readonly gitService: GitService,
+    private readonly realtime: RealtimeService,
+    private readonly aiRuns: AiRunsService,
   ) {}
 
-  async reply(
+  /**
+   * Starts a reply and returns as soon as the run is accepted. The answer
+   * arrives on the board's stream, not on this response.
+   *
+   * The blocking version tied the answer to the browser tab that asked for it:
+   * closing the card, reloading, or a proxy timing out all left a run whose
+   * result nobody was told about. Now the only thing the caller waits for is
+   * the checks — a missing mention, a missing workspace, a run already going —
+   * which are the failures it can actually do something about.
+   */
+  async requestReply(
     projectId: string,
     boardId: string,
     taskId: string,
     userId: string,
-  ): Promise<CommentWithUser> {
+  ): Promise<{ started: true }> {
     // Doubles as the access check: a non-member can't read the task either.
     const detail = await this.kanbanService.getTask(
       projectId,
@@ -104,24 +108,40 @@ export class TaskCommentAiService {
       );
     }
 
-    if (this.running.has(taskId)) {
+    if (!this.aiRuns.start(taskId)) {
       throw new BadRequestException(
         'The AI is already replying on this task. Wait for it to finish.',
       );
     }
 
-    const workspaceRoot = resolveWorkspaceRoot(
-      this.configService.get<string>('WORKSPACE_ROOT'),
-      projectId,
-    );
-    if (!fs.existsSync(workspaceRoot)) {
-      throw new BadRequestException(
-        'This project has no workspace yet. Clone its repositories first.',
-      );
-    }
+    this.realtime.publishToBoard(boardId, { type: 'ai.started', taskId });
 
-    this.running.add(taskId);
+    // Deliberately not awaited: this is the whole point of the change. Every
+    // exit path inside `run` finishes the flag and posts something to the
+    // thread, so there is no way out of it that leaves the card spinning.
+    void this.run(projectId, boardId, taskId, detail, question);
+
+    return { started: true };
+  }
+
+  private async run(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    detail: TaskWithDetails,
+    question: CommentWithUser,
+  ): Promise<void> {
     try {
+      const workspaceRoot = resolveWorkspaceRoot(
+        this.configService.get<string>('WORKSPACE_ROOT'),
+        projectId,
+      );
+      if (!fs.existsSync(workspaceRoot)) {
+        throw new BadRequestException(
+          'This project has no workspace yet. Clone its repositories first.',
+        );
+      }
+
       const checkouts = await checkoutTaskBranch(
         workspaceRoot,
         detail.task.branch,
@@ -143,9 +163,23 @@ export class TaskCommentAiService {
         ),
       );
 
-      return this.saveReply(taskId, answer);
+      await this.post(boardId, taskId, answer, 'message');
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'The AI run failed unexpectedly.';
+      this.logger.warn(`AI reply on task ${taskId} failed: ${reason}`);
+      // Written into the thread rather than returned: nobody is holding a
+      // response any more, and a failure the reader never sees is the bug
+      // this replaced.
+      await this.post(
+        boardId,
+        taskId,
+        `The AI could not answer this one.\n\n${reason}`,
+        'error',
+      );
     } finally {
-      this.running.delete(taskId);
+      this.aiRuns.finish(taskId);
+      this.realtime.publishToBoard(boardId, { type: 'ai.finished', taskId });
     }
   }
 
@@ -244,26 +278,46 @@ export class TaskCommentAiService {
     return parts.join('\n');
   }
 
-  private async saveReply(
+  /** Saves what the run produced and puts it on the board's stream. */
+  private async post(
+    boardId: string,
     taskId: string,
     content: string,
-  ): Promise<CommentWithUser> {
-    // agentName stays null: it names the MCP token a comment arrived through,
-    // and this one never left the app.
-    const saved = await this.commentRepo.save(
-      this.commentRepo.create({ taskId, userId: null, content }),
-    );
-    this.logger.log(`Posted an AI reply on task ${taskId}`);
+    kind: KanbanTaskCommentKind,
+  ): Promise<void> {
+    try {
+      // agentName stays null: it names the MCP token a comment arrived
+      // through, and this one never left the app.
+      const saved = await this.commentRepo.save(
+        this.commentRepo.create({ taskId, userId: null, content, kind }),
+      );
+      this.logger.log(`Posted an AI ${kind} on task ${taskId}`);
 
-    return {
-      id: saved.id,
-      taskId: saved.taskId,
-      userId: null,
-      agentName: null,
-      content: saved.content,
-      createdAt: saved.createdAt,
-      updatedAt: saved.updatedAt,
-      user: null,
-    };
+      this.realtime.publishToBoard(boardId, {
+        type: 'comment.created',
+        taskId,
+        comment: {
+          id: saved.id,
+          taskId: saved.taskId,
+          userId: null,
+          agentName: null,
+          content: saved.content,
+          contentJson: null,
+          kind: saved.kind,
+          editedAt: null,
+          createdAt: saved.createdAt,
+          updatedAt: saved.updatedAt,
+          user: null,
+        },
+      });
+    } catch (err) {
+      // Last resort. Nothing above can recover from this, and throwing here
+      // would only escape into an unhandled rejection.
+      this.logger.error(
+        `Could not save the AI ${kind} on task ${taskId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 }

@@ -22,3 +22,6 @@ coverage/
 
 # The Linode export: password hashes, encrypted git tokens, real user emails.
 backend/scripts/linode-migration/stage-data.sql
+
+# Per-machine Claude Code overrides (local backend URL, token file path).
+.claude/settings.local.json
