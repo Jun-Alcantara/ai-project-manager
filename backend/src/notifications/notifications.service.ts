@@ -4,6 +4,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import { Notification } from '../entities/notification.entity';
 import { ProjectMember } from '../entities/project-member.entity';
 import { RealtimeService } from '../events/realtime.service';
+import { SlackNotifierService } from '../slack/slack-notifier.service';
 import type { NotificationView } from '../events/realtime.types';
 
 /** How many notices the sidebar list asks for. Older ones stay readable by date. */
@@ -28,6 +29,7 @@ export class NotificationsService {
     @InjectRepository(ProjectMember)
     private readonly memberRepo: Repository<ProjectMember>,
     private readonly realtime: RealtimeService,
+    private readonly slackNotifier: SlackNotifierService,
   ) {}
 
   /**
@@ -47,8 +49,11 @@ export class NotificationsService {
     const targets = userIds.filter((id) => id !== actorUserId);
     if (targets.length === 0) return;
 
+    // `user` is loaded because the Slack fan-out below matches on the member's
+    // login email, and doing it here costs no extra query per recipient.
     const members = await this.memberRepo.find({
       where: { projectId: notice.projectId, userId: In(targets) },
+      relations: { user: true },
     });
     if (members.length === 0) return;
 
@@ -74,6 +79,28 @@ export class NotificationsService {
       this.realtime.publishToUser(notification.userId, {
         type: 'notification.created',
         notification: this.toView(notification),
+      });
+    }
+
+    // Slack delivery is fire-and-forget. Each DM costs at least one Slack API
+    // round trip — two when the recipient is resolved by email — and the person
+    // posting the comment must not wait on any of that, nor have their comment
+    // fail because Slack is down. `sendMentionDm` never throws; whether a given
+    // person is reachable and has DMs switched on is decided in there.
+    const emailByUserId = new Map(
+      members.map((member) => [member.userId, member.user?.email]),
+    );
+    for (const notification of saved) {
+      const email = emailByUserId.get(notification.userId);
+      if (!email) continue;
+      void this.slackNotifier.sendMentionDm(notification.userId, email, {
+        projectId: notice.projectId,
+        boardId: notice.boardId,
+        taskId: notice.taskId,
+        actorName: notice.actorName,
+        taskReference: notice.taskReference,
+        taskTitle: notice.taskTitle,
+        excerpt: notice.excerpt,
       });
     }
   }

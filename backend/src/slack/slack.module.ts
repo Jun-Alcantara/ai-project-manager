@@ -12,6 +12,7 @@ import { SlackController } from './slack.controller';
 import { SlackOAuthController } from './slack-oauth.controller';
 import { SlackProjectController } from './slack-project.controller';
 import { SlackService } from './slack.service';
+import { SlackNotifierModule } from './slack-notifier.module';
 import { SlackSigningGuard } from './slack-signing.guard';
 
 @Module({
@@ -24,6 +25,7 @@ import { SlackSigningGuard } from './slack-signing.guard';
     ]),
     AuthModule,
     AiModule,
+    SlackNotifierModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
