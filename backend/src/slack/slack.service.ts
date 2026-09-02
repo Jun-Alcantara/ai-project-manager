@@ -13,6 +13,7 @@ import { SlackWorkspace } from '../entities/slack-workspace.entity';
 import { ChatSession } from '../entities/chat-session.entity';
 import { Project } from '../entities/project.entity';
 import { SlackNotificationPreference } from '../entities/slack-notification-preference.entity';
+import { SlackNotifierService } from './slack-notifier.service';
 import { AiService } from '../ai/ai.service';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -178,6 +179,7 @@ export class SlackService {
     private readonly projectRepo: Repository<Project>,
     @InjectRepository(SlackNotificationPreference)
     private readonly notificationPreferenceRepo: Repository<SlackNotificationPreference>,
+    private readonly notifier: SlackNotifierService,
   ) {}
 
   handleEvent(body: SlackRequestBody): { challenge?: string } | void {
@@ -637,101 +639,15 @@ export class SlackService {
     });
   }
 
-  /**
-   * DMs one Slack user from a workspace's bot.
-   *
-   * `chat.postMessage` with a user id in `channel` is the path that works on
-   * `chat:write` alone. If a workspace's token insists on a real IM channel we
-   * fall back to `conversations.open`, which costs an `im:write` scope the
-   * current tokens do not have — so that branch surfaces its own Slack error
-   * rather than pretending to have delivered.
-   */
-  private async postDirectMessage(
-    client: WebClient,
-    slackUserId: string,
-    text: string,
-  ): Promise<void> {
-    try {
-      await client.chat.postMessage({ channel: slackUserId, text });
-      return;
-    } catch (err) {
-      const first = this.slackErrorCode(err);
-      if (first !== 'channel_not_found') throw err;
-
-      const opened = await client.conversations.open({ users: slackUserId });
-      await client.chat.postMessage({
-        channel: opened.channel!.id!,
-        text,
-      });
-    }
-  }
-
-  /** Slack's WebClient hides the useful string in `err.data.error`. */
-  private slackErrorCode(err: unknown): string {
-    const data = (err as { data?: { error?: string } })?.data;
-    if (data?.error) return data.error;
-    return err instanceof Error ? err.message : String(err);
-  }
-
   // ---------------------------------------------------------------- notifications
-
-  /**
-   * Finds the Slack account for `email` across the project's active workspaces.
-   *
-   * Three outcomes, not two. `missing_scope` means the workspace was connected
-   * before `users:read.email` was requested and no lookup is possible at all —
-   * reporting that as "not found" would tell the person to link an account when
-   * the real fix is for a Super Admin to reconnect the workspace.
-   */
-  private async lookupByEmail(
-    workspaces: SlackWorkspace[],
-    email: string,
-  ): Promise<
-    | { outcome: 'found'; slackUserId: string; name: string; workspace: SlackWorkspace }
-    | { outcome: 'not_found' }
-    | { outcome: 'unavailable' }
-  > {
-    let anyWorkspaceCouldCheck = false;
-
-    for (const workspace of workspaces) {
-      const client = new WebClient(
-        this.decryptToken(workspace.accessTokenEncrypted),
-      );
-      try {
-        const res = await client.users.lookupByEmail({ email });
-        anyWorkspaceCouldCheck = true;
-        if (res.user?.id) {
-          return {
-            outcome: 'found',
-            slackUserId: res.user.id,
-            name:
-              res.user.profile?.real_name ?? res.user.name ?? res.user.id,
-            workspace,
-          };
-        }
-      } catch (err) {
-        const code = this.slackErrorCode(err);
-        if (code === 'users_not_found') {
-          // A definite answer from this workspace; keep trying the others.
-          anyWorkspaceCouldCheck = true;
-          continue;
-        }
-        this.logger.debug(
-          `lookupByEmail on ${workspace.teamName} failed: ${code}`,
-        );
-      }
-    }
-
-    return anyWorkspaceCouldCheck
-      ? { outcome: 'not_found' }
-      : { outcome: 'unavailable' };
-  }
+  //
+  // The Slack calls these settings need — email lookup and DM delivery — live
+  // in `SlackNotifierService` rather than here, because `NotificationsModule`
+  // needs the same two and cannot import this module without closing a cycle.
+  // Delegating keeps one implementation instead of a second copy.
 
   private activeWorkspaces(projectId: string): Promise<SlackWorkspace[]> {
-    return this.slackWorkspaceRepo.find({
-      where: { projectId, isActive: true },
-      order: { createdAt: 'DESC' },
-    });
+    return this.notifier.activeWorkspaces(projectId);
   }
 
   async getNotificationStatus(
@@ -769,7 +685,7 @@ export class SlackService {
       };
     }
 
-    const match = await this.lookupByEmail(workspaces, accountEmail);
+    const match = await this.notifier.lookupByEmail(workspaces, accountEmail);
     if (match.outcome === 'found') {
       return {
         state: 'matched',
@@ -824,7 +740,9 @@ export class SlackService {
   ): Promise<{ slackUserName: string; teamName: string }> {
     const normalized = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new BadRequestException('That does not look like an email address.');
+      throw new BadRequestException(
+        'That does not look like an email address.',
+      );
     }
 
     const pendingKey = `${projectId}:${userId}`;
@@ -834,7 +752,8 @@ export class SlackService {
       Date.now() - pending.sentAt < SLACK_VERIFY_RESEND_COOLDOWN_MS
     ) {
       const wait = Math.ceil(
-        (SLACK_VERIFY_RESEND_COOLDOWN_MS - (Date.now() - pending.sentAt)) / 1000,
+        (SLACK_VERIFY_RESEND_COOLDOWN_MS - (Date.now() - pending.sentAt)) /
+          1000,
       );
       throw new BadRequestException(
         `A code was just sent. Try again in ${wait} seconds.`,
@@ -848,7 +767,7 @@ export class SlackService {
       );
     }
 
-    const match = await this.lookupByEmail(workspaces, normalized);
+    const match = await this.notifier.lookupByEmail(workspaces, normalized);
     if (match.outcome === 'unavailable') {
       throw new BadRequestException(
         'This workspace needs to be reconnected before email addresses can be checked. Ask a Super Admin to click "Add to Slack" again.',
@@ -866,7 +785,7 @@ export class SlackService {
     );
 
     try {
-      await this.postDirectMessage(
+      await this.notifier.postDirectMessage(
         client,
         match.slackUserId,
         `Your verification code is *${code}*.\n` +
@@ -874,7 +793,7 @@ export class SlackService {
           'It expires in 10 minutes. If you did not ask for this, ignore this message.',
       );
     } catch (err) {
-      const errorCode = this.slackErrorCode(err);
+      const errorCode = this.notifier.slackErrorCode(err);
       this.logger.warn(`Verification DM failed: ${errorCode}`);
       throw new BadRequestException(
         `Slack refused to deliver the code (${errorCode}).`,
