@@ -68,6 +68,56 @@ function branchUrl(repository: Repository, branch: string): string {
 }
 
 /**
+ * The shared shape of an editable value: reads as plain text, takes a soft
+ * fill on hover and focus to say it can be clicked.
+ *
+ * Four values here come from three different HeroUI primitives, each shipping
+ * its own field chrome — a boxed select, a bare date trigger and a full-width
+ * input. One definition is what keeps them from drifting apart again.
+ *
+ * The `!` prefixes are load-bearing: Tailwind utilities sit in a layer below
+ * HeroUI's component CSS, so an unprefixed background loses to the control's
+ * own.
+ */
+const VALUE_CONTROL_BASE =
+  "!h-auto min-h-7 !w-fit !max-w-full gap-1.5 !rounded-md !border-transparent " +
+  "!bg-transparent !pl-2 !py-0.5 !font-sans text-sm !font-normal !leading-5 " +
+  "!text-foreground !shadow-none transition-colors hover:!bg-default " +
+  "data-[focused]:!bg-default data-[pressed]:!bg-default";
+
+/** For controls whose indicator sits in the flex row, like the DatePicker. */
+const VALUE_CONTROL = `${VALUE_CONTROL_BASE} !pr-2`;
+
+/**
+ * HeroUI positions the Select's chevron absolutely instead of laying it out in
+ * the row, so the trigger has to reserve the space itself. With a plain
+ * `pr-2` the chevron is painted straight over the end of the assignee's name.
+ */
+const VALUE_CONTROL_INSET_INDICATOR = `${VALUE_CONTROL_BASE} !pr-7`;
+
+/**
+ * Chevrons, calendar glyphs and clear buttons are what made these rows read as
+ * form controls rather than facts. They stay out of the way until the pointer
+ * is on the row, so at rest each line is a label and its value.
+ *
+ * Opacity rather than `hidden`: the space stays reserved, so nothing shifts as
+ * they appear. Below `md` they are always shown — there is no hover on a
+ * touch screen, and an invisible-but-tappable control is worse than a visible
+ * one.
+ */
+const VALUE_AFFORDANCE =
+  "shrink-0 !text-muted opacity-0 transition-opacity group-hover:opacity-100 " +
+  "group-focus-within:opacity-100 max-md:opacity-100";
+
+/**
+ * A value that has no editor behind it. Matches the metrics of VALUE_CONTROL
+ * so the column edge holds, but takes no hover fill — nothing happens on
+ * click, and pretending otherwise is worse than looking inert.
+ */
+const VALUE_STATIC =
+  "inline-flex min-h-7 items-center px-2 py-0.5 font-sans text-sm font-normal leading-5";
+
+/**
  * One attribute per line, on a two-column grid: the labels share one edge and
  * the values share another. Pushing values to the far right instead leaves
  * three ragged ends, since each control is a different width.
@@ -88,8 +138,9 @@ function AttributeRow({
         {label}
       </span>
       {/* Every control carries its own 8px of padding, so the column is pulled
-          back by the same amount to line the text up with the grid edge. */}
-      <div className="-ml-2 flex min-w-0 items-center">{children}</div>
+          back by the same amount to line the text up with the grid edge.
+          `group` is what lets the row's affordances wait for a hover. */}
+      <div className="group -ml-2 flex min-w-0 items-center">{children}</div>
     </div>
   );
 }
@@ -176,13 +227,9 @@ export function TaskAttributes({
           }
           isDisabled={isDisabled}
         >
-          {/* Tailwind utilities sit in a layer below HeroUI's component CSS, so
-              the trigger's `bg-field`/`text-field-foreground` only yield to an
-              important override. Inheriting the color keeps the value the same
-              weight as the Deadline value beside it. */}
-          <Select.Trigger className="!w-fit gap-2 !px-2 !bg-transparent !text-current hover:!bg-transparent">
+          <Select.Trigger className={VALUE_CONTROL_INSET_INDICATOR}>
             <Select.Value />
-            <Select.Indicator />
+            <Select.Indicator className={VALUE_AFFORDANCE} />
           </Select.Trigger>
           <Select.Popover>
             <ListBox>
@@ -231,16 +278,13 @@ export function TaskAttributes({
             }
             isDisabled={isDisabled}
           >
-            <DatePicker.Trigger
-              ref={dueTriggerRef}
-              className="!w-fit gap-2 !px-2 text-sm"
-            >
+            <DatePicker.Trigger ref={dueTriggerRef} className={VALUE_CONTROL}>
               {dueValue ? (
                 formatDueDate(dueValue)
               ) : (
                 <span className="text-muted">Set a deadline</span>
               )}
-              <DatePicker.TriggerIndicator />
+              <DatePicker.TriggerIndicator className={VALUE_AFFORDANCE} />
             </DatePicker.Trigger>
             <DatePicker.Popover triggerRef={dueTriggerRef}>
               <Calendar>
@@ -270,7 +314,7 @@ export function TaskAttributes({
               variant="ghost"
               size="sm"
               isIconOnly
-              className="text-muted"
+              className={VALUE_AFFORDANCE}
               isDisabled={isDisabled}
               onPress={() => onDueDateChange(null)}
             >
@@ -285,7 +329,10 @@ export function TaskAttributes({
         label="Branch"
       >
         {!branch ? (
-          <span className="px-2 text-xs text-muted">No branch yet</span>
+          // Cut by whoever makes the branch, never typed here, so this one is
+          // read-only — it gets the metrics of the others and none of the
+          // click affordance.
+          <span className={`${VALUE_STATIC} text-muted`}>No branch yet</span>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
             {/* One repository: the name itself is the link. Two: the name can't
@@ -296,7 +343,7 @@ export function TaskAttributes({
                 href={branchUrl(linkable[0].repository, branch)}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="flex min-w-0 items-center gap-1 px-2 font-mono text-xs text-accent hover:underline"
+                className={`${VALUE_STATIC} min-w-0 gap-1.5 rounded-md text-accent transition-colors hover:bg-default`}
                 title={`${linkable[0].repository.fullName} · ${branch}`}
               >
                 <span className="truncate">{branch}</span>
@@ -307,8 +354,8 @@ export function TaskAttributes({
               </a>
             ) : (
               <>
-                <span className="truncate px-2 font-mono text-xs">
-                  {branch}
+                <span className={`${VALUE_STATIC} min-w-0 text-foreground`}>
+                  <span className="truncate">{branch}</span>
                 </span>
                 {linkable.map(({ id, role, repository }) => (
                   <a
@@ -342,21 +389,33 @@ export function TaskAttributes({
         <div className="flex min-w-0 flex-1 items-center gap-1">
           <ComboBox
             aria-label="Blocked by"
-            className="min-w-0 max-w-[24rem] flex-1"
+            className="min-w-0 max-w-[24rem]"
             isDisabled={isDisabled}
             selectedKey={blockedBy?.id ?? null}
             onSelectionChange={(key) =>
               onBlockedByChange(key === null ? null : String(key))
             }
           >
-            <ComboBox.InputGroup className="w-full">
-              {/* Transparent like the Select and DatePicker beside it: the
-                  field's own chrome would be the only box in the panel. */}
+            {/* The chrome lives on the group, not the input — flattening only
+                the input leaves the box that made this row the odd one out. */}
+            {/* Its chevron is absolutely placed like the Select's, so it needs
+                the same reserved gutter — otherwise a long blocker title runs
+                underneath it. */}
+            <ComboBox.InputGroup
+              className={`${VALUE_CONTROL_INSET_INDICATOR} min-w-0 max-md:!w-full`}
+            >
+              {/* From `md` up, `field-sizing: content` lets this hug its text
+                  the way the trigger rows above do, so the chevron sits beside
+                  the value instead of stranded at a box's edge. Where that is
+                  unsupported the width falls back to the basis, which is the
+                  old fixed-width field — no worse than before.
+                  On a phone it fills the cell and shrinks instead: hugging
+                  there pushes the text under the Open chip beside it. */}
               <Input
                 placeholder="Nothing is blocking this"
-                className="!bg-transparent !border-transparent !px-2 text-sm hover:!bg-default"
+                className="!h-auto !min-h-0 w-full min-w-0 max-w-full !border-transparent !bg-transparent !px-0 !py-0 !font-sans text-sm !font-normal !leading-5 !text-foreground !shadow-none placeholder:!text-muted md:w-[13rem] md:min-w-[10rem] md:[field-sizing:content]"
               />
-              <ComboBox.Trigger />
+              <ComboBox.Trigger className={VALUE_AFFORDANCE} />
             </ComboBox.InputGroup>
             <ComboBox.Popover>
               <ListBox
@@ -403,7 +462,7 @@ export function TaskAttributes({
                 variant="ghost"
                 size="sm"
                 isIconOnly
-                className="shrink-0 text-muted"
+                className={VALUE_AFFORDANCE}
                 isDisabled={isDisabled}
                 onPress={() => onBlockedByChange(null)}
               >
