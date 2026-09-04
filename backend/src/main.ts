@@ -2,6 +2,8 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { AllExceptionsFilter } from './common/all-exceptions.filter';
+import { ErrorLogsService } from './error-logs/error-logs.service';
 
 /**
  * Express's default json()/urlencoded() limit is 100kb — comfortably big
@@ -37,6 +39,14 @@ async function bootstrap() {
       transform: true,
     }),
   );
+
+  // Replaces Nest's default exception handling: same response bodies, but
+  // every failure is logged with the request that caused it — including the
+  // HttpExceptions we throw on purpose, which Nest logs nowhere.
+  //
+  // The service is pulled out by hand because a global filter is constructed
+  // here rather than provided by Nest, so it has no injection point of its own.
+  app.useGlobalFilters(new AllExceptionsFilter(app.get(ErrorLogsService)));
 
   // Attachments are served by UploadsController at /api/uploads/:key — an S3
   // redirect in production, a file read in local dev. There is no static

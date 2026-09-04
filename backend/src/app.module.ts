@@ -17,6 +17,7 @@ import { McpModule } from './ai/mcp/mcp.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { EventsModule } from './events/events.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ErrorLogsModule } from './error-logs/error-logs.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     UploadsModule,
     EventsModule,
     NotificationsModule,
+    ErrorLogsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

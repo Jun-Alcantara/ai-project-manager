@@ -10,6 +10,7 @@ import {
   Cog6ToothIcon,
   CpuChipIcon,
   DocumentTextIcon,
+  ExclamationTriangleIcon,
   FolderIcon,
   LinkIcon,
   UserGroupIcon,
@@ -65,6 +66,15 @@ const defaultNavItems = [
   { href: "/admin/agents", label: "Agents", icon: CpuChipIcon },
 ];
 
+/**
+ * Appended to the default nav for Super Admins only. Advisory — the page and
+ * `api/admin/error-logs` both refuse on their own; this only keeps the entry
+ * out of a sidebar where it would 403 on click.
+ */
+const superAdminNavItems = [
+  { href: "/admin/logs", label: "Error Logs", icon: ExclamationTriangleIcon },
+];
+
 const MODULE_ICONS: Record<
   ModuleKey,
   (props: { className?: string }) => React.ReactNode
@@ -106,7 +116,9 @@ export default function DashboardLayout({
         label: item.label,
         icon: MODULE_ICONS[item.module],
       }))
-    : defaultNavItems;
+    : user.isSuperAdmin
+      ? [...defaultNavItems, ...superAdminNavItems]
+      : defaultNavItems;
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
