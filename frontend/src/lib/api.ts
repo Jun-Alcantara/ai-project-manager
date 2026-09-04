@@ -448,6 +448,28 @@ export interface AppNotification {
 }
 
 /**
+ * One recorded server failure, for the Super Admin log at `/admin/logs`.
+ *
+ * Only 5xx failures are recorded — a deliberate 4xx is a working validation.
+ * `stack` is absent from list rows and present only on a single fetch, because
+ * a stack is kilobytes and the list shows fifty at a time.
+ */
+export interface ErrorLogEntry {
+  id: string;
+  status: number;
+  method: string;
+  /** Path with query string, as the client sent it. */
+  path: string;
+  /** The exception's class name: `TypeError`, `QueryFailedError`. */
+  name: string;
+  message: string;
+  stack?: string | null;
+  userId: string | null;
+  userEmail: string | null;
+  createdAt: string;
+}
+
+/**
  * Whether a task has been indexed for semantic search. Indexing is manual, so
  * `isStale` is how a task edited after indexing announces itself rather than
  * being silently re-embedded.
@@ -1513,6 +1535,33 @@ export const api = {
     },
     markAllRead() {
       return request<void>("/api/notifications/read-all", { method: "POST" });
+    },
+  },
+
+  /** Super Admin only — the server rejects everyone else with a 403. */
+  errorLogs: {
+    list(params: {
+      limit?: number;
+      offset?: number;
+      status?: number;
+      search?: string;
+    } = {}) {
+      const query = new URLSearchParams();
+      if (params.limit !== undefined) query.set("limit", String(params.limit));
+      if (params.offset) query.set("offset", String(params.offset));
+      if (params.status) query.set("status", String(params.status));
+      if (params.search?.trim()) query.set("search", params.search.trim());
+      const suffix = query.toString() ? `?${query}` : "";
+      return request<{ rows: ErrorLogEntry[]; total: number }>(
+        `/api/admin/error-logs${suffix}`,
+      );
+    },
+    /** The full row, stack included. */
+    get(id: string) {
+      return request<ErrorLogEntry>(`/api/admin/error-logs/${id}`);
+    },
+    clear() {
+      return request<void>("/api/admin/error-logs", { method: "DELETE" });
     },
   },
 };
