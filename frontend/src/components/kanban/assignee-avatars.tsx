@@ -41,26 +41,24 @@ export function AssigneeAvatars({
   const hidden = assignees.length - shown.length;
 
   return (
+    // Spaced rather than stacked. The overlapping-avatar look needs room for
+    // each circle's leading edge to stay visible, and at 20px with a 2px ring
+    // there isn't any — the second initial simply covered the first.
     <div
-      className={`flex items-center ${className}`}
+      className={`flex items-center gap-1 ${className}`}
       title={assignees.map(fullName).join(", ")}
     >
       {shown.map((person, index) => (
         <Avatar
           key={`${person.firstName}-${person.lastName}-${index}`}
           size="sm"
-          // The ring is what keeps two overlapping circles readable as two.
-          // It is painted in the card's own background so it reads as a gap
-          // rather than a border.
-          className={`size-5 shrink-0 text-[10px] ring-2 ring-surface ${
-            index > 0 ? "-ml-1.5" : ""
-          }`}
+          className="size-5 shrink-0 text-[10px]"
         >
           <Avatar.Fallback>{initials(person)}</Avatar.Fallback>
         </Avatar>
       ))}
       {hidden > 0 && (
-        <span className="-ml-1.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-default text-[10px] text-muted ring-2 ring-surface">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-default text-[10px] text-muted">
           +{hidden}
         </span>
       )}

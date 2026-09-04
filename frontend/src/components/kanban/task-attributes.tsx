@@ -225,6 +225,11 @@ export function TaskAttributes({
                     </Avatar>
                     <span className="truncate">{fullName(member)}</span>
                   </span>
+                  {/* Without this a multi-select menu gives no sign of what is
+                      already chosen — the rows look identical whether or not
+                      the person is on the task, and only hover distinguishes
+                      them. It renders only when the item is selected. */}
+                  <Dropdown.ItemIndicator type="checkmark" />
                 </Dropdown.Item>
               ))}
             </Dropdown.Menu>
