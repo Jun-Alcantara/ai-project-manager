@@ -5,6 +5,7 @@ import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
 import { EmbeddingsModule } from '../embeddings/embeddings.module';
@@ -21,6 +22,7 @@ import { KanbanService } from './kanban.service';
       KanbanColumn,
       KanbanTask,
       KanbanTaskComment,
+      KanbanTaskAssignee,
       User,
     ]),
     ProjectsModule,

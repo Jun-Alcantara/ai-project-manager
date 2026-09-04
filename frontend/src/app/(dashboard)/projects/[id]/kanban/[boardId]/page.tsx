@@ -386,7 +386,7 @@ export default function KanbanBoardPage() {
   const saveTaskFields = useCallback(
     async (fields: {
       title?: string;
-      assigneeUserId?: string | null;
+      assigneeUserIds?: string[];
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
@@ -1321,6 +1321,7 @@ export default function KanbanBoardPage() {
                                           hasDescription={!!task.description}
                                           subtaskCount={task.subtaskCount ?? 0}
                                           commentCount={task.commentCount ?? 0}
+                                          assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
                                           onClick={() => openTaskById(task.id)}
                                         />
@@ -1633,9 +1634,11 @@ export default function KanbanBoardPage() {
                         projectId={projectId}
                         taskId={taskDetail.task.id}
                         members={members}
-                        assigneeUserId={taskDetail.task.assigneeUserId}
-                        onAssigneeChange={(userId) =>
-                          saveTaskFields({ assigneeUserId: userId })
+                        assigneeUserIds={taskDetail.task.assignees.map(
+                          (person) => person.id,
+                        )}
+                        onAssigneesChange={(userIds) =>
+                          saveTaskFields({ assigneeUserIds: userIds })
                         }
                         dueDate={taskDetail.task.dueDate}
                         onDueDateChange={(dueDate) =>
