@@ -1266,8 +1266,8 @@ export default function KanbanBoardClient() {
             };
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <header className="flex items-start justify-between gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <header className="flex shrink-0 items-start justify-between gap-4">
         <div className="min-w-0">
           <Link
             href={`/projects/${projectId}/kanban`}
@@ -1316,19 +1316,28 @@ export default function KanbanBoardClient() {
 
       <DragDropContext onDragEnd={handleDragEnd}>
         {view === "list" ? (
-          <KanbanTaskListView
-            board={board}
-            groupBy={groupBy}
-            onOpenTask={openTaskById}
-            onAddTask={openAddTask}
-          />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <KanbanTaskListView
+              board={board}
+              groupBy={groupBy}
+              onOpenTask={openTaskById}
+              onAddTask={openAddTask}
+            />
+          </div>
         ) : (
           <Droppable droppableId="board" direction="horizontal" type="COLUMN">
             {(provided) => (
+              // One scroll container for both axes, height-capped by its
+              // parents so the horizontal scrollbar sits at the bottom of the
+              // viewport instead of below a tall column. Both axes on the same
+              // element is deliberate: @hello-pangea/dnd auto-scrolls exactly
+              // one element per drag, so giving each column its own vertical
+              // scroller would claim that slot and kill sideways auto-scroll
+              // mid-drag (see column-shell.tsx).
               <div
                 ref={provided.innerRef}
                 {...provided.droppableProps}
-                className="flex flex-1 items-start gap-4 overflow-x-auto pb-4"
+                className="flex min-h-0 flex-1 items-start gap-4 overflow-auto pb-2 pr-2"
               >
                 {board.columns.map((column, columnIndex) => (
                   <Draggable

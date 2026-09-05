@@ -226,3 +226,83 @@ body {
 [data-sidebar="collapsed"] .sidebar-toggle-icon {
   transform: rotate(180deg);
 }
+
+/*
+ * Kanban board surface — a dotted grid so the columns read as objects placed on
+ * a workspace rather than floating on the page background.
+ *
+ * This sits on the dashboard `<main>`, not on the scrolling column row, so it
+ * covers the whole content area including behind the board header.
+ * `background-attachment: fixed` anchors the dots to the viewport, so the grid
+ * stays put while the columns scroll over it.
+ */
+.kanban-canvas {
+  --kanban-dot: rgba(0, 0, 0, 0.11);
+  --kanban-dot-size: 22px;
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    var(--kanban-dot) 1px,
+    transparent 0
+  );
+  background-size: var(--kanban-dot-size) var(--kanban-dot-size);
+  background-attachment: fixed;
+}
+
+.dark .kanban-canvas,
+[data-theme="dark"] .kanban-canvas {
+  --kanban-dot: rgba(255, 255, 255, 0.16);
+}
+
+/*
+ * Scrollbars. The platform default is a chunky opaque bar that reads as chrome
+ * bolted onto the page; this makes it a thin translucent thumb on no track, so
+ * it disappears into whatever it's scrolling over and brightens on hover.
+ *
+ * The 3px transparent border plus `background-clip: content-box` is what gives
+ * the thumb its inset — there is no padding property for a scrollbar thumb.
+ * Applied app-wide on purpose: a board that scrolls differently from the
+ * sidebar or a modal looks like a bug, not a style.
+ */
+/*
+ * Firefox only. Chrome ignores every `::-webkit-scrollbar` rule on an element
+ * that also sets `scrollbar-width`/`scrollbar-color`, so these have to stay
+ * behind a support query or they'd silently disable the styling below.
+ */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb, rgba(0, 0, 0, 0.22));
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-thumb-hover, rgba(0, 0, 0, 0.38));
+}
+
+:root {
+  --scroll-thumb: rgba(0, 0, 0, 0.22);
+  --scroll-thumb-hover: rgba(0, 0, 0, 0.38);
+}
+
+.dark,
+[data-theme="dark"] {
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.32);
+}
