@@ -17,6 +17,7 @@ import {
   KanbanTaskComment,
   type KanbanTaskCommentKind,
 } from '../entities/kanban-task-comment.entity';
+import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
   applyBodyEdits,
@@ -58,6 +59,8 @@ export interface TaskAssignee {
   firstName: string;
   lastName: string;
   email: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
 }
 
 /**
@@ -73,8 +76,9 @@ export interface TaskBlocker {
   title: string;
 }
 
-export type TaskView = Omit<KanbanTask, 'assignee' | 'blockedBy'> & {
-  assignee: TaskAssignee | null;
+export type TaskView = Omit<KanbanTask, 'blockedBy'> & {
+  /** Sorted by name. Empty when nobody is on the task. */
+  assignees: TaskAssignee[];
   blockedBy: TaskBlocker | null;
 };
 
@@ -139,7 +143,26 @@ export interface CommentWithUser {
   editedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
-  user: { id: string; firstName: string; lastName: string } | null;
+  user: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    avatarColor: string | null;
+  } | null;
+}
+
+/**
+ * Everything a link preview is allowed to say about a task. Deliberately
+ * minimal — see `KanbanService.getTaskPreview` for why it is readable without
+ * a session, and why nothing else belongs in here.
+ */
+export interface TaskPreview {
+  reference: string | null;
+  title: string;
+  /** Plain-text lead-in from the description. Empty when there is none. */
+  excerpt: string;
+  boardName: string | null;
+  projectName: string | null;
 }
 
 @Injectable()
@@ -157,6 +180,8 @@ export class KanbanService implements OnModuleInit {
     private readonly taskRepo: Repository<KanbanTask>,
     @InjectRepository(KanbanTaskComment)
     private readonly commentRepo: Repository<KanbanTaskComment>,
+    @InjectRepository(KanbanTaskAssignee)
+    private readonly taskAssigneeRepo: Repository<KanbanTaskAssignee>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly realtime: RealtimeService,
@@ -325,21 +350,29 @@ export class KanbanService implements OnModuleInit {
     return task;
   }
 
-  /** Resolves the assignee of each task in one query, keyed by user id. */
+  /**
+   * Resolves the assignees of every task, keyed by *task* id.
+   *
+   * Two queries for any number of tasks, not one per task: the join rows first,
+   * then the users they name. Keeping it batched is the whole point — a board
+   * renders a few hundred cards, and a per-task lookup here is what turns a
+   * board load into a few hundred round trips.
+   */
   private async loadAssignees(
     tasks: KanbanTask[],
-  ): Promise<Map<string, TaskAssignee>> {
-    const ids = [
-      ...new Set(
-        tasks
-          .map((task) => task.assigneeUserId)
-          .filter((id): id is string => !!id),
-      ),
-    ];
-    if (ids.length === 0) return new Map();
+  ): Promise<Map<string, TaskAssignee[]>> {
+    const taskIds = tasks.map((task) => task.id);
+    if (taskIds.length === 0) return new Map();
 
-    const users = await this.userRepo.find({ where: { id: In(ids) } });
-    return new Map(
+    const rows = await this.taskAssigneeRepo.find({
+      where: { taskId: In(taskIds) },
+    });
+    if (rows.length === 0) return new Map();
+
+    const users = await this.userRepo.find({
+      where: { id: In([...new Set(rows.map((row) => row.userId))]) },
+    });
+    const byId = new Map(
       users.map((user) => [
         user.id,
         {
@@ -347,8 +380,49 @@ export class KanbanService implements OnModuleInit {
           firstName: user.firstName,
           lastName: user.lastName,
           email: user.email,
+          avatarColor: user.avatarColor,
         },
       ]),
+    );
+
+    const byTask = new Map<string, TaskAssignee[]>();
+    for (const row of rows) {
+      const user = byId.get(row.userId);
+      // A join row whose user vanished. The FK cascades, so this should not
+      // happen — but dropping it beats rendering a hole in the avatar row.
+      if (!user) continue;
+      const list = byTask.get(row.taskId);
+      if (list) list.push(user);
+      else byTask.set(row.taskId, [user]);
+    }
+
+    // Sorted by name, not by when the row was written. `setAssignees` inserts
+    // a whole list in one statement, so every row of one save shares a single
+    // `now()` and createdAt cannot order them. Name ordering is stable across
+    // loads, which is what stops the avatars on a card from shuffling.
+    for (const list of byTask.values()) {
+      list.sort((a, b) =>
+        `${a.firstName} ${a.lastName}`.localeCompare(
+          `${b.firstName} ${b.lastName}`,
+        ),
+      );
+    }
+    return byTask;
+  }
+
+  /**
+   * Replaces a task's assignees wholesale.
+   *
+   * Delete-then-insert rather than a diff: the lists are tiny, and computing
+   * the difference buys nothing but a chance to get it wrong. Callers have
+   * already validated membership through `assertAssignable`.
+   */
+  private async setAssignees(taskId: string, userIds: string[]): Promise<void> {
+    await this.taskAssigneeRepo.delete({ taskId });
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return;
+    await this.taskAssigneeRepo.insert(
+      unique.map((userId) => ({ taskId, userId })),
     );
   }
 
@@ -389,17 +463,16 @@ export class KanbanService implements OnModuleInit {
 
   private toTaskView(
     task: KanbanTask,
-    assignees: Map<string, TaskAssignee>,
+    assignees: Map<string, TaskAssignee[]>,
     blockers: Map<string, TaskBlocker>,
   ): TaskView {
-    // Drop the relation properties so neither a full User row nor a whole
-    // blocking task can ride along in the response.
-    const { assignee: _assignee, blockedBy: _blockedBy, ...rest } = task;
+    // Drop the relation property so a whole blocking task cannot ride along in
+    // the response. Assignees need no such guard — the entity deliberately has
+    // no relation property for them, and the map holds trimmed views already.
+    const { blockedBy: _blockedBy, ...rest } = task;
     return {
       ...rest,
-      assignee: task.assigneeUserId
-        ? (assignees.get(task.assigneeUserId) ?? null)
-        : null,
+      assignees: assignees.get(task.id) ?? [],
       blockedBy: task.blockedByTaskId
         ? (blockers.get(task.blockedByTaskId) ?? null)
         : null,
@@ -420,11 +493,17 @@ export class KanbanService implements OnModuleInit {
    */
   private async assertAssignable(
     projectId: string,
-    assigneeUserId: string | null | undefined,
+    assigneeUserIds: string[] | undefined,
   ): Promise<void> {
-    if (!assigneeUserId) return;
-    const role = await this.projectsService.getRole(projectId, assigneeUserId);
-    if (!role) {
+    if (!assigneeUserIds?.length) return;
+    // Checked in parallel rather than in a loop: these are independent lookups
+    // and a list of five would otherwise be five sequential round trips.
+    const roles = await Promise.all(
+      [...new Set(assigneeUserIds)].map((userId) =>
+        this.projectsService.getRole(projectId, userId),
+      ),
+    );
+    if (roles.some((role) => !role)) {
       throw new BadRequestException(
         'Only members of this project can be assigned to a task',
       );
@@ -704,7 +783,7 @@ export class KanbanService implements OnModuleInit {
       const parent = await this.findTask(boardId, dto.parentTaskId);
       this.assertCanHaveSubtasks(parent);
     }
-    await this.assertAssignable(projectId, dto.assigneeUserId);
+    await this.assertAssignable(projectId, dto.assigneeUserIds);
     // No id yet, so nothing to self-block or cycle through — only the "same
     // project" half of the check can apply here.
     await this.assertBlockerAllowed(projectId, '', dto.blockedByTaskId);
@@ -725,12 +804,15 @@ export class KanbanService implements OnModuleInit {
         descriptionJson: dto.descriptionJson ?? null,
         technicalNotes: dto.technicalNotes ?? null,
         technicalNotesJson: dto.technicalNotesJson ?? null,
-        assigneeUserId: dto.assigneeUserId ?? null,
         dueDate: dto.dueDate ?? null,
         blockedByTaskId: dto.blockedByTaskId ?? null,
         position,
       }),
     );
+    // After the task row, because the join rows need its id.
+    if (dto.assigneeUserIds?.length) {
+      await this.setAssignees(task.id, dto.assigneeUserIds);
+    }
     return (await this.toTaskViews([task]))[0];
   }
 
@@ -743,15 +825,20 @@ export class KanbanService implements OnModuleInit {
   ): Promise<TaskView> {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
-    await this.assertAssignable(projectId, dto.assigneeUserId);
+    await this.assertAssignable(projectId, dto.assigneeUserIds);
     await this.assertBlockerAllowed(projectId, taskId, dto.blockedByTaskId);
+    // Assignees are rows in another table, not a column, so they come out
+    // before the spread below. Left in, `assigneeUserIds` would be assigned
+    // onto the entity as a stray property that TypeORM ignores on save but
+    // toTaskView's rest spread would still copy into the response.
+    const { assigneeUserIds, ...fields } = dto;
     // ValidationPipe hands back a DTO instance carrying every declared field as
     // an own key, so a PATCH of one field would otherwise assign `undefined`
     // over the rest and blank them out in the response.
     Object.assign(
       task,
       Object.fromEntries(
-        Object.entries(dto).filter(([, value]) => value !== undefined),
+        Object.entries(fields).filter(([, value]) => value !== undefined),
       ),
     );
     // A markdown-only writer (the AI tools, MCP) has replaced the body, so the
@@ -766,6 +853,11 @@ export class KanbanService implements OnModuleInit {
       task.technicalNotesJson = null;
     }
     const saved = await this.taskRepo.save(task);
+    // Omitted leaves the assignees alone; an empty array clears them. That
+    // distinction is why this tests `undefined` rather than truthiness.
+    if (assigneeUserIds !== undefined) {
+      await this.setAssignees(taskId, assigneeUserIds);
+    }
     return (await this.toTaskViews([saved]))[0];
   }
 
@@ -825,6 +917,39 @@ export class KanbanService implements OnModuleInit {
     };
   }
 
+  /**
+   * A task's title and description lead-in, with no access check at all.
+   *
+   * This is what fills the link card Slack or Facebook shows when someone
+   * pastes a task URL into a conversation. Those crawlers fetch the page with
+   * no session, so the preview cannot sit behind the reader's membership — if
+   * it did, every shared ticket would unfurl as a bare URL.
+   *
+   * The exposure is deliberate and bounded: it takes the task's uuid to ask,
+   * which means holding the link already, and the answer is capped at the
+   * reference, the title and a short excerpt. Do not widen it — no comments,
+   * no technical notes, no assignee, no full description.
+   */
+  async getTaskPreview(taskId: string): Promise<TaskPreview> {
+    const task = await this.taskRepo.findOne({
+      where: { id: taskId },
+      relations: { board: { project: true } },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    const excerpt = task.description ? toExcerpt(task.description, 200) : '';
+    return {
+      reference: task.reference,
+      title: task.title,
+      // A description that is nothing but a screenshot excerpts to "[image]",
+      // which reads worse on a link card than saying nothing does. The
+      // placeholders themselves are meaningful in the inbox, so this is
+      // dropped here rather than in toExcerpt.
+      excerpt: excerpt.replace(/\[(?:image|code)\]/g, '').trim() ? excerpt : '',
+      boardName: task.board?.name ?? null,
+      projectName: task.board?.project?.name ?? null,
+    };
+  }
+
   /** The only place a comment row becomes a comment the client can see. */
   private toCommentView(comment: KanbanTaskComment): CommentWithUser {
     return {
@@ -843,6 +968,7 @@ export class KanbanService implements OnModuleInit {
             id: comment.user.id,
             firstName: comment.user.firstName,
             lastName: comment.user.lastName,
+            avatarColor: comment.user.avatarColor,
           }
         : null,
     };

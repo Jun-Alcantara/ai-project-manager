@@ -128,6 +128,8 @@ export interface User {
   email: string;
   firstName: string;
   lastName: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
   roleId: string | null;
   roleKey: string | null;
   roleName: string | null;
@@ -363,7 +365,6 @@ export interface KanbanTask {
   technicalNotes: string | null;
   /** Block document for `technicalNotes`, same precedence as descriptionJson. */
   technicalNotesJson: unknown[] | null;
-  assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
   /** The task that has to land first. Any task in the project, any board. */
@@ -378,13 +379,19 @@ export interface KanbanTask {
     reference: string | null;
     title: string;
   } | null;
-  /** Resolved from assigneeUserId by the server; null when unassigned. */
-  assignee: {
+  /**
+   * Everyone on the task, resolved and sorted by name by the server. Empty
+   * when nobody is assigned — there is no null case, so a reader never has to
+   * distinguish "unassigned" from "not loaded".
+   */
+  assignees: {
     id: string;
     firstName: string;
     lastName: string;
     email: string;
-  } | null;
+    /** Hex background for the initials avatar; null until one is drawn. */
+    avatarColor: string | null;
+  }[];
   position: number;
   createdAt: string;
   updatedAt: string;
@@ -428,7 +435,13 @@ export interface KanbanComment {
   editedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  user: { id: string; firstName: string; lastName: string } | null;
+  user: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    /** Hex background for the initials avatar; null until one is drawn. */
+    avatarColor: string | null;
+  } | null;
 }
 
 /** One notice in the sidebar inbox. */
@@ -537,6 +550,8 @@ export interface ProjectMember {
   email: string;
   firstName: string;
   lastName: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
   role: ProjectMemberRole;
   joinedAt: string;
   /** Account-wide role — this is what decides module access. */
@@ -559,6 +574,8 @@ export interface DocumentOwner {
   firstName: string;
   lastName: string;
   email: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
 }
 
 export interface DocumentFolder {
@@ -1079,8 +1096,8 @@ export const api = {
         technicalNotesJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
-        /** null unassigns. */
-        assigneeUserId?: string | null;
+        /** Omit to leave the assignees alone; an empty array clears them. */
+        assigneeUserIds?: string[];
         /** YYYY-MM-DD; null clears the deadline. */
         dueDate?: string | null;
         /** Task that must land first; null clears the dependency. */
@@ -1109,6 +1126,18 @@ export const api = {
       return request<void>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}`,
         { method: "DELETE" },
+      );
+    },
+
+    /**
+     * The short link for a task, minted on first use and stable after that.
+     * Deliberately takes no URL — the server decides where the code points,
+     * so a client cannot mint a link to somewhere else on our domain.
+     */
+    createTaskShareLink(projectId: string, boardId: string, taskId: string) {
+      return request<{ code: string; url: string }>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/share-link`,
+        { method: "POST" },
       );
     },
 

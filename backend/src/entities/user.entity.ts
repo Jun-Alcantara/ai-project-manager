@@ -29,6 +29,20 @@ export class User {
   passwordHash: string;
 
   /**
+   * Background colour of this person's initials avatar, as a hex string from
+   * `AVATAR_COLORS`. There is no UI to change it — it is drawn once at sign-up.
+   *
+   * Nullable, and deliberately without a column default. A default would make
+   * "never assigned" indistinguishable from "assigned that exact colour" —
+   * and the obvious default is itself a palette entry — so a database that
+   * grew this column through `synchronize` could never be backfilled with
+   * varied colours afterwards. Null is the honest "not drawn yet", and the
+   * avatar falls back to neutral when it sees one.
+   */
+  @Column({ type: 'varchar', length: 9, nullable: true })
+  avatarColor: string | null;
+
+  /**
    * Global role. Nullable so a user can exist before the roles are seeded —
    * RolesService backfills anyone without one to Developer on boot, and a null
    * role is treated as no module access rather than as full access.

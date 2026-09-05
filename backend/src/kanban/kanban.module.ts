@@ -5,12 +5,17 @@ import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
+import { ShortLink } from '../entities/short-link.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
 import { EmbeddingsModule } from '../embeddings/embeddings.module';
 import { EventsModule } from '../events/events.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { KanbanController } from './kanban.controller';
+import { TaskPreviewController } from './task-preview.controller';
+import { ShortLinkController } from './short-link.controller';
+import { ShortLinksService } from './short-links.service';
 import { KanbanService } from './kanban.service';
 
 @Module({
@@ -21,6 +26,8 @@ import { KanbanService } from './kanban.service';
       KanbanColumn,
       KanbanTask,
       KanbanTaskComment,
+      KanbanTaskAssignee,
+      ShortLink,
       User,
     ]),
     ProjectsModule,
@@ -28,8 +35,8 @@ import { KanbanService } from './kanban.service';
     EventsModule,
     NotificationsModule,
   ],
-  controllers: [KanbanController],
-  providers: [KanbanService],
+  controllers: [KanbanController, TaskPreviewController, ShortLinkController],
+  providers: [KanbanService, ShortLinksService],
   exports: [KanbanService],
 })
 export class KanbanModule {}

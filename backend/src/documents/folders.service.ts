@@ -382,6 +382,7 @@ export class FoldersService {
     return {
       id: user.id,
       firstName: user.firstName,
+      avatarColor: user.avatarColor,
       lastName: user.lastName,
       email: user.email,
     };

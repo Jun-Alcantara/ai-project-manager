@@ -17,6 +17,8 @@ export interface AuthUserView {
   email: string;
   firstName: string;
   lastName: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
   roleId: string | null;
   roleKey: string | null;
   roleName: string | null;
@@ -51,6 +53,7 @@ export class AuthService {
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
+      avatarColor: user.avatarColor,
       roleId: user.roleId ?? null,
       roleKey: user.role?.key ?? null,
       roleName: user.role?.name ?? null,

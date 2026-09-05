@@ -25,10 +25,7 @@ import {
 import { api, type Document, type DocumentFolder } from "@/lib/api";
 import { ShareDialog } from "@/components/documents/share-dialog";
 import { AccessChip } from "@/components/documents/access-chip";
-
-function initials(firstName: string, lastName: string): string {
-  return `${firstName?.[0] ?? ""}${lastName?.[0] ?? ""}`.toUpperCase();
-}
+import { UserAvatar } from "@/components/user-avatar";
 
 export default function FolderPage() {
   const params = useParams<{ id: string; folderId: string }>();
@@ -289,12 +286,7 @@ export default function FolderPage() {
                   {doc.title}
                 </span>
                 <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                  <span className="size-5 rounded-full bg-surface-secondary text-center text-[10px] leading-5 text-muted">
-                    {initials(
-                      doc.owner?.firstName ?? "",
-                      doc.owner?.lastName ?? "",
-                    )}
-                  </span>
+                  <UserAvatar user={doc.owner} size="xs" />
                   <span className="text-xs text-muted">
                     {docIsOwner
                       ? "You"

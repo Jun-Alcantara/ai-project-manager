@@ -1,4 +1,5 @@
 import {
+  ArrayUnique,
   IsArray,
   IsNumber,
   IsOptional,
@@ -94,11 +95,14 @@ export class CreateTaskDto {
   @MaxLength(200)
   branch?: string | null;
 
-  // Null is meaningful — it unassigns — so it has to pass validation.
+  // Omitting the field leaves the assignees alone; an empty array clears them.
+  // That replaces the old `null` sentinel — with a list, "none" has an obvious
+  // spelling of its own and does not need one.
   @IsOptional()
-  @ValidateIf((_, value) => value !== null)
-  @IsUUID()
-  assigneeUserId?: string | null;
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  assigneeUserIds?: string[];
 
   // Calendar day, YYYY-MM-DD. Null clears the deadline.
   @IsOptional()
@@ -149,11 +153,14 @@ export class UpdateTaskDto {
   @MaxLength(200)
   branch?: string | null;
 
-  // Null is meaningful — it unassigns — so it has to pass validation.
+  // Omitting the field leaves the assignees alone; an empty array clears them.
+  // That replaces the old `null` sentinel — with a list, "none" has an obvious
+  // spelling of its own and does not need one.
   @IsOptional()
-  @ValidateIf((_, value) => value !== null)
-  @IsUUID()
-  assigneeUserId?: string | null;
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  assigneeUserIds?: string[];
 
   // Calendar day, YYYY-MM-DD. Null clears the deadline.
   @IsOptional()

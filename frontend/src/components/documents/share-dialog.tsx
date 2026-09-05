@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
-  Avatar,
   Button,
   ListBox,
   Modal,
@@ -22,6 +21,7 @@ import {
   type ShareRole,
 } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
+import { UserAvatar } from "@/components/user-avatar";
 
 interface ShareDialogProps {
   projectId: string;
@@ -30,10 +30,6 @@ interface ShareDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Called after a share list mutation so the parent can refresh access levels. */
   onChange?: () => void;
-}
-
-function initials(firstName: string, lastName: string): string {
-  return `${firstName?.[0] ?? ""}${lastName?.[0] ?? ""}`.toUpperCase();
 }
 
 function memberName(member: { firstName: string; lastName: string }): string {
@@ -269,11 +265,7 @@ export function ShareDialog({
                               textValue={memberName(member)}
                             >
                               <span className="flex min-w-0 items-center gap-2">
-                                <Avatar size="sm" className="size-5 shrink-0 text-[10px]">
-                                  <Avatar.Fallback>
-                                    {initials(member.firstName, member.lastName)}
-                                  </Avatar.Fallback>
-                                </Avatar>
+                                <UserAvatar user={member} size="xs" />
                                 <span className="truncate">
                                   {memberName(member)}
                                   <span className="ml-1 text-xs text-muted">
@@ -314,11 +306,7 @@ export function ShareDialog({
                         key={share.id}
                         className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2"
                       >
-                        <Avatar size="sm" className="size-6 shrink-0 text-[10px]">
-                          <Avatar.Fallback>
-                            {initials(share.user.firstName, share.user.lastName)}
-                          </Avatar.Fallback>
-                        </Avatar>
+                        <UserAvatar user={share.user} size="sm" />
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-foreground">
                             {share.user.firstName} {share.user.lastName}
