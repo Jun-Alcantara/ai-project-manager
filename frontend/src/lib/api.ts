@@ -363,7 +363,6 @@ export interface KanbanTask {
   technicalNotes: string | null;
   /** Block document for `technicalNotes`, same precedence as descriptionJson. */
   technicalNotesJson: unknown[] | null;
-  assigneeUserId: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
   /** The task that has to land first. Any task in the project, any board. */
@@ -378,13 +377,17 @@ export interface KanbanTask {
     reference: string | null;
     title: string;
   } | null;
-  /** Resolved from assigneeUserId by the server; null when unassigned. */
-  assignee: {
+  /**
+   * Everyone on the task, resolved and sorted by name by the server. Empty
+   * when nobody is assigned — there is no null case, so a reader never has to
+   * distinguish "unassigned" from "not loaded".
+   */
+  assignees: {
     id: string;
     firstName: string;
     lastName: string;
     email: string;
-  } | null;
+  }[];
   position: number;
   createdAt: string;
   updatedAt: string;
@@ -1079,8 +1082,8 @@ export const api = {
         technicalNotesJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
-        /** null unassigns. */
-        assigneeUserId?: string | null;
+        /** Omit to leave the assignees alone; an empty array clears them. */
+        assigneeUserIds?: string[];
         /** YYYY-MM-DD; null clears the deadline. */
         dueDate?: string | null;
         /** Task that must land first; null clears the dependency. */

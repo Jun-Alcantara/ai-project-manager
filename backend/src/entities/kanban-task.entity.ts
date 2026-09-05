@@ -10,7 +10,6 @@ import {
 } from 'typeorm';
 import { KanbanBoard } from './kanban-board.entity';
 import { KanbanColumn } from './kanban-column.entity';
-import { User } from './user.entity';
 
 @Entity('kanban_tasks')
 export class KanbanTask {
@@ -52,15 +51,12 @@ export class KanbanTask {
   blockedBy: KanbanTask | null;
 
   /**
-   * Project member the task is assigned to. Cleared rather than cascaded when
-   * the user is deleted, so the task itself survives losing its assignee.
+   * Assignees live in `kanban_task_assignees`, not here. There is deliberately
+   * no relation property for them: `updateTask` assigns the DTO onto this
+   * entity and then saves it, and a relation array in that path would have
+   * TypeORM writing join rows as a side effect of a title edit. KanbanService
+   * loads and replaces them explicitly instead.
    */
-  @Column({ type: 'uuid', nullable: true })
-  assigneeUserId: string | null;
-
-  @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
-  @JoinColumn({ name: 'assigneeUserId' })
-  assignee: User | null;
 
   /**
    * Deadline as a calendar day (no time, no zone) — a task due "July 31" is

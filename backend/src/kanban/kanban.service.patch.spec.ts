@@ -42,11 +42,16 @@ function serviceWith(task: Partial<KanbanTask>) {
       }),
   };
 
+  // Positional, so the only two that matter are taskRepo (4th) and dataSource
+  // (last); the rest are unused by these paths. A new constructor dependency
+  // between them means one more null here — which is what adding the assignee
+  // repository did.
   const service = new KanbanService(
     null as never,
     null as never,
     null as never,
     taskRepo as never,
+    null as never,
     null as never,
     null as never,
     null as never,

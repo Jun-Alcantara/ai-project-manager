@@ -9,10 +9,15 @@ import {
   Calendar,
   ComboBox,
   DatePicker,
+  Dropdown,
   Input,
   ListBox,
-  Select,
 } from "@heroui/react";
+import {
+  AssigneeAvatars,
+  fullName,
+  initials,
+} from "./assignee-avatars";
 import {
   ArrowTopRightOnSquareIcon,
   CalendarDaysIcon,
@@ -31,17 +36,16 @@ import type {
   Repository,
 } from "@/lib/api";
 
-/** Sentinel key: Select can't carry null, and "" collapses to no selection. */
-const UNASSIGNED = "__unassigned__";
-
 interface TaskAttributesProps {
   /** Used to build the link to a blocker, which may live on another board. */
   projectId: string;
   /** The open task — excluded from its own blocker options. */
   taskId: string;
   members: ProjectMember[];
-  assigneeUserId: string | null;
-  onAssigneeChange: (userId: string | null) => void;
+  /** Everyone currently on the task. Empty means unassigned. */
+  assigneeUserIds: string[];
+  /** Called with the full new list, not a delta — an empty array unassigns. */
+  onAssigneesChange: (userIds: string[]) => void;
   /** Calendar day as YYYY-MM-DD, or null when there is no deadline. */
   dueDate: string | null;
   onDueDateChange: (dueDate: string | null) => void;
@@ -94,10 +98,6 @@ function AttributeRow({
   );
 }
 
-function initials(member: Pick<ProjectMember, "firstName" | "lastName">) {
-  return `${member.firstName.charAt(0)}${member.lastName.charAt(0)}`.toUpperCase();
-}
-
 function formatDueDate(value: CalendarDate): string {
   // Built from the parts rather than the epoch so the label can't slide a day
   // in a timezone behind UTC.
@@ -116,8 +116,8 @@ export function TaskAttributes({
   projectId,
   taskId,
   members,
-  assigneeUserId,
-  onAssigneeChange,
+  assigneeUserIds,
+  onAssigneesChange,
   dueDate,
   onDueDateChange,
   branch,
@@ -131,12 +131,15 @@ export function TaskAttributes({
   // half-rendered link is worse than plain text.
   const linkable = repositories.filter((r) => r.repository?.htmlUrl);
 
-  // A stale assignee (member since removed from the project) would otherwise
-  // leave the trigger blank, hiding that anyone is assigned at all.
-  const isKnownMember =
-    assigneeUserId !== null && members.some((m) => m.userId === assigneeUserId);
-  const selectedKey =
-    assigneeUserId === null || !isKnownMember ? UNASSIGNED : assigneeUserId;
+  // Assignees who have since been removed from the project. They stay assigned
+  // on the server, but the menu only lists current members, so without counting
+  // them the row would silently under-report who is on the task.
+  const selected = useMemo(
+    () =>
+      members.filter((member) => assigneeUserIds.includes(member.userId)),
+    [members, assigneeUserIds],
+  );
+  const unknownCount = assigneeUserIds.length - selected.length;
 
   // A task can't block itself, and the blocker has to be in the list for the
   // ComboBox to render its label — one loaded after the task, or since moved
@@ -168,53 +171,77 @@ export function TaskAttributes({
         icon={<UserCircleIcon aria-hidden="true" className="size-3.5" />}
         label="Assignee"
       >
-        <Select
-          aria-label="Assignee"
-          selectedKey={selectedKey}
-          onSelectionChange={(key) =>
-            onAssigneeChange(String(key) === UNASSIGNED ? null : String(key))
-          }
-          isDisabled={isDisabled}
-        >
-          {/* Tailwind utilities sit in a layer below HeroUI's component CSS, so
-              the trigger's `bg-field`/`text-field-foreground` only yield to an
-              important override. Inheriting the color keeps the value the same
-              weight as the Deadline value beside it. */}
-          <Select.Trigger className="!w-fit gap-2 !px-2 !bg-transparent !text-current hover:!bg-transparent">
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              <ListBox.Item id={UNASSIGNED} textValue="Unassigned">
-                <span className="text-muted">Unassigned</span>
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
+        {/* A Dropdown rather than a Select: react-aria's Select is
+            single-selection by construction, so a multi-assignee picker has to
+            be a Menu, which does take selectionMode="multiple". The menu stays
+            open across clicks, so several people can be added in one go. */}
+        <Dropdown>
+          <Button
+            variant="ghost"
+            isDisabled={isDisabled}
+            className="!w-fit gap-2 !px-2 !bg-transparent !text-current hover:!bg-default"
+          >
+            {selected.length === 0 && unknownCount === 0 ? (
+              <span className="text-muted">Unassigned</span>
+            ) : (
+              <span className="flex min-w-0 items-center gap-2">
+                <AssigneeAvatars
+                  assignees={selected}
+                  max={selected.length > 1 ? 3 : 1}
+                />
+                <span className="truncate">
+                  {selected.length === 1
+                    ? fullName(selected[0])
+                    : `${assigneeUserIds.length} assignees`}
+                </span>
+              </span>
+            )}
+          </Button>
+          <Dropdown.Popover>
+            <Dropdown.Menu
+              aria-label="Assignees"
+              selectionMode="multiple"
+              selectedKeys={new Set(assigneeUserIds)}
+              onSelectionChange={(keys) =>
+                // "all" arrives only from a select-all affordance this menu does
+                // not render, but the type includes it, so it is mapped to every
+                // member rather than left to fall through as an empty list.
+                onAssigneesChange(
+                  keys === "all"
+                    ? members.map((member) => member.userId)
+                    : [...keys].map(String),
+                )
+              }
+            >
               {members.map((member) => (
-                <ListBox.Item
+                <Dropdown.Item
                   key={member.userId}
                   id={member.userId}
-                  textValue={`${member.firstName} ${member.lastName}`}
+                  textValue={fullName(member)}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Avatar size="sm" className="size-5 shrink-0 text-[10px]">
                       <Avatar.Fallback>{initials(member)}</Avatar.Fallback>
                     </Avatar>
-                    <span className="truncate">
-                      {member.firstName} {member.lastName}
-                    </span>
+                    <span className="truncate">{fullName(member)}</span>
                   </span>
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
+                  {/* Without this a multi-select menu gives no sign of what is
+                      already chosen — the rows look identical whether or not
+                      the person is on the task, and only hover distinguishes
+                      them. It renders only when the item is selected. */}
+                  <Dropdown.ItemIndicator type="checkmark" />
+                </Dropdown.Item>
               ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
       </AttributeRow>
 
-      {assigneeUserId !== null && !isKnownMember && (
+      {unknownCount > 0 && (
         <p className="pb-1 pl-[7.5rem] text-xs text-muted">
-          The assigned user is no longer a member of this project.
+          {unknownCount === 1
+            ? "One assigned user is no longer a member of this project."
+            : `${unknownCount} assigned users are no longer members of this project.`}
         </p>
       )}
 
