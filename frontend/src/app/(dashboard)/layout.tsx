@@ -212,13 +212,24 @@ export default function DashboardLayout({
           {children}
         </main>
       ) : (
-        <main className="flex-1 overflow-y-auto">
+        // The board page owns its own scrolling: it fills the viewport and
+        // scrolls inside itself, so its horizontal scrollbar stays pinned to the
+        // bottom of the screen instead of being pushed below the fold by a tall
+        // column. Every other page keeps the plain "main scrolls vertically"
+        // behaviour.
+        <main
+          className={
+            isFullWidth
+              ? "kanban-canvas flex flex-1 flex-col overflow-hidden"
+              : "flex-1 overflow-y-auto"
+          }
+        >
           <div
             className={`mx-auto w-full ${
               isFullWidth ? "p-4 md:p-6" : "p-6 md:p-10"
             } ${
               isFullWidth
-                ? ""
+                ? "flex min-h-0 flex-1 flex-col"
                 : isWidePage
                   ? "max-w-7xl"
                   : "max-w-4xl"
