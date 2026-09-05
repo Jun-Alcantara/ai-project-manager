@@ -5,12 +5,14 @@ import { KanbanBoard } from '../entities/kanban-board.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
+import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
 import { EmbeddingsModule } from '../embeddings/embeddings.module';
 import { EventsModule } from '../events/events.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { KanbanController } from './kanban.controller';
+import { TaskPreviewController } from './task-preview.controller';
 import { KanbanService } from './kanban.service';
 
 @Module({
@@ -21,6 +23,7 @@ import { KanbanService } from './kanban.service';
       KanbanColumn,
       KanbanTask,
       KanbanTaskComment,
+      KanbanTaskAssignee,
       User,
     ]),
     ProjectsModule,
@@ -28,7 +31,7 @@ import { KanbanService } from './kanban.service';
     EventsModule,
     NotificationsModule,
   ],
-  controllers: [KanbanController],
+  controllers: [KanbanController, TaskPreviewController],
   providers: [KanbanService],
   exports: [KanbanService],
 })
