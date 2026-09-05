@@ -15,6 +15,7 @@ import {
   KanbanCommentComposer,
   type ComposerValue,
 } from "@/components/kanban/comment-composer";
+import { UserAvatar } from "@/components/user-avatar";
 
 /** Height a collapsed comment is clamped to — roughly six lines of body text. */
 const COLLAPSED_MAX_HEIGHT = 132;
@@ -34,23 +35,20 @@ function timeAgo(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString();
 }
 
-function getInitials(comment: KanbanComment): string {
-  if (!comment.user) return "AI";
-  const first = comment.user.firstName?.[0] ?? "";
-  const last = comment.user.lastName?.[0] ?? "";
-  return (first + last).toUpperCase() || "?";
-}
-
-function Avatar({ initials, isAI }: { initials: string; isAI: boolean }) {
-  return (
-    <span
-      className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
-        isAI ? "bg-accent/20 text-accent" : "bg-foreground/10 text-foreground"
-      }`}
-    >
-      {initials}
-    </span>
-  );
+/**
+ * An agent-written comment has no user row, so it gets the accent badge rather
+ * than a person's colour — "AI" is the author, not someone whose initials we
+ * failed to load.
+ */
+function CommentAvatar({ comment }: { comment: KanbanComment }) {
+  if (!comment.user) {
+    return (
+      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-accent/20 text-[9px] font-semibold text-accent">
+        AI
+      </span>
+    );
+  }
+  return <UserAvatar user={comment.user} size="sm" />;
 }
 
 /**
@@ -238,7 +236,7 @@ export function KanbanCommentList({
                 className="size-6 shrink-0 p-0.5 text-danger"
               />
             ) : (
-              <Avatar initials={getInitials(comment)} isAI={isAgent} />
+              <CommentAvatar comment={comment} />
             )}
             <div className="min-w-0 flex-1">
               <div className="mb-1 flex flex-wrap items-center gap-2">

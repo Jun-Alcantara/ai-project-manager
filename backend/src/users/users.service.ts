@@ -2,6 +2,7 @@ import { Injectable, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../entities/user.entity';
+import { randomAvatarColor } from '../common/avatar-colors';
 import { RolesService } from '../roles/roles.service';
 
 @Injectable()
@@ -44,7 +45,14 @@ export class UsersService {
     // deliberate act on the Users page — an invite cannot grant it.
     const roleId = data.roleId ?? (await this.rolesService.getDefaultRoleId());
 
-    const user = this.usersRepository.create({ ...data, roleId });
+    // Drawn once, here, and never changed — there is no UI for it. Set
+    // explicitly rather than left to the column default so every account gets
+    // its own colour instead of all of them sharing the fallback.
+    const user = this.usersRepository.create({
+      ...data,
+      roleId,
+      avatarColor: randomAvatarColor(),
+    });
     return this.usersRepository.save(user);
   }
 }

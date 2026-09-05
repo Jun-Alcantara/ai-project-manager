@@ -17,6 +17,7 @@ import { ModuleAccessGuard } from '../roles/module-access.guard';
 import { RequireModule } from '../roles/require-module.decorator';
 import { KanbanService } from './kanban.service';
 import { TaskEmbeddingService } from '../embeddings/task-embedding.service';
+import { ShortLinksService } from './short-links.service';
 import {
   CreateBoardDto,
   UpdateBoardDto,
@@ -33,6 +34,15 @@ interface AuthenticatedRequest extends Request {
   user: { id: string; email: string };
 }
 
+/** Where a code is served from — the app's own domain, not the API's. */
+function shortUrl(code: string): string {
+  const base = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(
+    /\/$/,
+    '',
+  );
+  return `${base}/s/${code}`;
+}
+
 @Controller('api/projects/:projectId/kanban')
 @UseGuards(JwtAuthGuard, ModuleAccessGuard)
 @RequireModule('kanban')
@@ -40,6 +50,7 @@ export class KanbanController {
   constructor(
     private readonly kanbanService: KanbanService,
     private readonly taskEmbeddings: TaskEmbeddingService,
+    private readonly shortLinks: ShortLinksService,
   ) {}
 
   /**
@@ -217,6 +228,29 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.getTask(projectId, boardId, taskId, req.user.id);
+  }
+
+  /**
+   * The short code for this task's deep link, minted on first use.
+   *
+   * Lives on the guarded controller on purpose: `getTask` below is what proves
+   * the caller can see the ticket, and the same project/board resolution
+   * applies here. Note that nothing in the request names a URL — the caller
+   * asks for "a link to this task" and the server decides where that points.
+   * Accepting a target from the client would be an open redirect on our own
+   * domain.
+   */
+  @Post('boards/:boardId/tasks/:taskId/share-link')
+  async createShareLink(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    // Throws if this person cannot open the task, which is the access check.
+    await this.kanbanService.getTask(projectId, boardId, taskId, req.user.id);
+    const link = await this.shortLinks.getOrCreateForTask(taskId, req.user.id);
+    return { code: link.code, url: shortUrl(link.code) };
   }
 
   /**

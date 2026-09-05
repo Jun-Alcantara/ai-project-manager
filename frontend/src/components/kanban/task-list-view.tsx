@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Draggable, Droppable } from "@hello-pangea/dnd";
-import { Avatar, Button, Chip } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
+import { UserAvatarGroup, fullName } from "@/components/user-avatar";
 import {
   Bars3BottomLeftIcon,
   ChatBubbleLeftIcon,
@@ -42,10 +43,6 @@ function formatDueDate(value: string): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function initials(person: { firstName: string; lastName: string }): string {
-  return `${person.firstName.charAt(0)}${person.lastName.charAt(0)}`.toUpperCase();
 }
 
 function TaskRow({
@@ -122,13 +119,15 @@ function TaskRow({
       </span>
 
       <div className={ASSIGNEE_CELL}>
-        {task.assignee ? (
+        {task.assignees.length > 0 ? (
           <>
-            <Avatar size="sm" className="size-5 shrink-0 text-[10px]">
-              <Avatar.Fallback>{initials(task.assignee)}</Avatar.Fallback>
-            </Avatar>
+            <UserAvatarGroup users={task.assignees} max={3} />
+            {/* One person is named; several would not fit the cell, so the
+                avatars carry it and their `title` lists everyone. */}
             <span className="truncate text-xs text-muted">
-              {task.assignee.firstName} {task.assignee.lastName}
+              {task.assignees.length === 1
+                ? fullName(task.assignees[0])
+                : `${task.assignees.length} assignees`}
             </span>
           </>
         ) : (

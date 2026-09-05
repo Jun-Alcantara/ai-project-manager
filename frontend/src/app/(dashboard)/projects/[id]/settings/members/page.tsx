@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   Alert,
-  Avatar,
   Button,
   Card,
   Checkbox,
@@ -35,6 +34,7 @@ import {
   type Role,
 } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
+import { UserAvatar } from "@/components/user-avatar";
 
 const EXPIRY_OPTIONS = [
   { id: "never", label: "Never expires", days: undefined },
@@ -58,10 +58,6 @@ const STATUS_STYLES: Record<
   expired: { label: "Expired", color: "warning" },
   used_up: { label: "Fully used", color: "default" },
 };
-
-function initials(member: ProjectMember) {
-  return `${member.firstName.charAt(0)}${member.lastName.charAt(0)}`.toUpperCase();
-}
 
 /**
  * Column widths for a person's row, shared by the header and the rows so the
@@ -358,9 +354,7 @@ export default function ProjectMembersPage() {
                     className={`${PERSON_ROW} flex flex-col gap-3 px-4 py-3`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <Avatar size="sm">
-                        <Avatar.Fallback>{initials(member)}</Avatar.Fallback>
-                      </Avatar>
+                      <UserAvatar user={member} size="md" />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-foreground">
                           {member.firstName} {member.lastName}

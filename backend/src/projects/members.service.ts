@@ -30,6 +30,8 @@ export interface MemberView {
   email: string;
   firstName: string;
   lastName: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
   role: ProjectMemberRole;
   joinedAt: Date;
   /**
@@ -446,6 +448,7 @@ export class MembersService {
       email: member.user?.email ?? '',
       firstName: member.user?.firstName ?? '',
       lastName: member.user?.lastName ?? '',
+      avatarColor: member.user?.avatarColor ?? null,
       role: member.role,
       joinedAt: member.createdAt,
       globalRoleId: member.user?.roleId ?? null,

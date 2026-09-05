@@ -13,6 +13,8 @@ export interface OwnerView {
   firstName: string;
   lastName: string;
   email: string;
+  /** Hex background for the initials avatar; null until one is drawn. */
+  avatarColor: string | null;
 }
 
 export interface ShareView {
