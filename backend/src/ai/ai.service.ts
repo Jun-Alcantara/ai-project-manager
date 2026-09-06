@@ -1,8 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
-import { ChatSession } from '../entities/chat-session.entity';
+import {
+  ChatSession,
+  VISIBLE_CHAT_SOURCES,
+  type ChatSessionSource,
+} from '../entities/chat-session.entity';
 import { ChatMessage } from '../entities/chat-message.entity';
 import { Project } from '../entities/project.entity';
 import { ToolCall } from '../entities/tool-call.entity';
@@ -421,19 +425,26 @@ export class AiService {
     projectId: string,
     title: string,
     agentId?: string,
+    source: ChatSessionSource = 'web',
   ): Promise<ChatSession> {
     const resolvedAgentId = await this.agentsService.resolveAgentId(agentId);
     const session = this.sessionRepo.create({
       projectId,
       title: title.slice(0, 200),
       agentId: resolvedAgentId,
+      source,
     });
     return this.sessionRepo.save(session);
   }
 
+  /**
+   * Backs the chat page's history sidebar, so it lists only the sources that
+   * belong there — 'widget' conversations from the floating chat head are
+   * deliberately excluded and reachable only by their own session id.
+   */
   async getSessions(projectId: string): Promise<ChatSession[]> {
     return this.sessionRepo.find({
-      where: { projectId },
+      where: { projectId, source: In(VISIBLE_CHAT_SOURCES) },
       order: { updatedAt: 'DESC' },
     });
   }

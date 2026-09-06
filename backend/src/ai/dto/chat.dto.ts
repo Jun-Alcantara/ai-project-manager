@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -23,6 +24,15 @@ export class CreateSessionDto {
   @IsString()
   @MaxLength(100)
   agentId?: string;
+
+  /**
+   * 'widget' hides the conversation from the chat page's history sidebar.
+   * 'slack' is deliberately not accepted here — those rows are only ever
+   * created by the Slack ingestion path, never by a browser.
+   */
+  @IsOptional()
+  @IsIn(['web', 'widget'])
+  source?: 'web' | 'widget';
 }
 
 export class UpdateSessionDto {

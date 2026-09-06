@@ -82,7 +82,12 @@ export class ChatController {
     @Param('projectId') projectId: string,
     @Body() dto: CreateSessionDto,
   ) {
-    return this.aiService.createSession(projectId, dto.title, dto.agentId);
+    return this.aiService.createSession(
+      projectId,
+      dto.title,
+      dto.agentId,
+      dto.source,
+    );
   }
 
   @Get('chat/agents')

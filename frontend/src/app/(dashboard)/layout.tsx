@@ -22,6 +22,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
 import { SidebarToggle } from "@/components/sidebar-toggle";
+import { ChatWidget } from "@/components/chat-widget";
 
 function HomeIcon({ className }: { className?: string }) {
   return (
@@ -131,6 +132,17 @@ export default function DashboardLayout({
 
   const isChatPage = pathname.includes("/chat");
 
+  // The chat head is scoped to the two places you work against the board or the
+  // docs and want to ask something without losing your place. Everywhere else —
+  // settings, users, the full chat page — it is noise. It still needs a project
+  // in the URL, since the chat API is project-scoped.
+  const widgetProjectId =
+    projectMatch &&
+    can("chat") &&
+    /^\/projects\/[^/]+\/(kanban|documents)(\/|$)/.test(pathname)
+      ? projectMatch[1]
+      : null;
+
   const isWidePage =
     pathname.includes("/project-context") ||
     pathname.includes("/kanban") ||
@@ -139,7 +151,7 @@ export default function DashboardLayout({
   const isFullWidth = /\/projects\/[^/]+\/kanban\/[^/]+/.test(pathname);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="dashboard-shell flex h-screen overflow-hidden bg-background">
       <aside className="sidebar hidden h-full shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
         <div className="sidebar-header flex items-center gap-2 px-2 pb-4">
           <Link href="/" className="flex min-w-0 flex-1 items-center gap-2">
@@ -245,6 +257,10 @@ export default function DashboardLayout({
             {children}
           </div>
         </main>
+      )}
+
+      {widgetProjectId && (
+        <ChatWidget key={widgetProjectId} projectId={widgetProjectId} />
       )}
     </div>
   );

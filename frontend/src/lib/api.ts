@@ -228,7 +228,7 @@ export interface ChatSession {
   id: string;
   projectId: string;
   title: string;
-  source?: "web" | "slack";
+  source?: "web" | "slack" | "widget";
   slackChannelId?: string | null;
   slackThreadTs?: string | null;
   slackSessionEnded?: boolean;
@@ -875,10 +875,17 @@ export const api = {
     },
 
     // Chat
-    createChatSession(projectId: string, title: string, agentId?: string) {
+    // `source: "widget"` keeps the conversation out of the chat page's history
+    // sidebar — the backend filters those rows out of listChatSessions.
+    createChatSession(
+      projectId: string,
+      title: string,
+      agentId?: string,
+      source?: "web" | "widget",
+    ) {
       return request<ChatSession>(
         `/api/projects/${projectId}/chat/sessions`,
-        { method: "POST", body: JSON.stringify({ title, agentId }) },
+        { method: "POST", body: JSON.stringify({ title, agentId, source }) },
       );
     },
 
