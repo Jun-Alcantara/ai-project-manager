@@ -23,5 +23,8 @@ coverage/
 # The Linode export: password hashes, encrypted git tokens, real user emails.
 backend/scripts/linode-migration/stage-data.sql
 
+# Local database dumps (pg_dump output pulled down for restores).
+/db_backup/
+
 # Per-machine Claude Code overrides (local backend URL, token file path).
 .claude/settings.local.json

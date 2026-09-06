@@ -1560,7 +1560,7 @@ export default function KanbanBoardClient() {
       >
         <Modal.Container placement="center">
           {/* A single title field — the body is written in the detail modal. */}
-          <Modal.Dialog className="!w-[32rem] !max-w-[90vw] !p-0">
+          <Modal.Dialog className="!w-[32rem] !max-w-[calc(var(--modal-vw)*0.9)] !p-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
               <nav className="flex items-center gap-1.5 text-xs text-muted">
@@ -1631,7 +1631,7 @@ export default function KanbanBoardClient() {
         <Modal.Container placement="center" className="max-md:!p-0">
           {/* Edge to edge on a phone: a 90vw sheet wastes the only axis that
               is scarce there. Desktop keeps the inset dialog. */}
-          <Modal.Dialog className="!w-[90vw] !h-[90vh] !max-w-[90vw] !p-0 max-md:!h-[100dvh] max-md:!max-h-[100dvh] max-md:!w-screen max-md:!max-w-none max-md:!rounded-none">
+          <Modal.Dialog className="!w-[calc(var(--modal-vw)*0.9)] !h-[90vh] !max-w-[calc(var(--modal-vw)*0.9)] !p-0 max-md:!h-[100dvh] max-md:!max-h-[100dvh] max-md:!w-screen max-md:!max-w-none max-md:!rounded-none">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-4 py-3 !mb-0 md:px-6 md:py-4">
               {/* One row on desktop. On mobile the breadcrumb and the actions

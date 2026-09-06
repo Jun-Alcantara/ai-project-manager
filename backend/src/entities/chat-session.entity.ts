@@ -10,6 +10,11 @@ import {
 import { Project } from './project.entity';
 import { Agent } from './agent.entity';
 
+export type ChatSessionSource = 'web' | 'slack' | 'widget';
+
+/** Sources the chat page's history sidebar lists. */
+export const VISIBLE_CHAT_SOURCES: ChatSessionSource[] = ['web', 'slack'];
+
 @Entity('chat_sessions')
 export class ChatSession {
   @PrimaryGeneratedColumn('uuid')
@@ -28,8 +33,14 @@ export class ChatSession {
   @Column()
   title: string;
 
+  /**
+   * Where the conversation came from. 'widget' is the floating chat head: the
+   * same agent pipeline, but `getSessions` filters those rows out so they never
+   * appear in the chat page's history sidebar. Plain varchar, no DB enum, so
+   * new values need no migration.
+   */
   @Column({ type: 'varchar', default: 'web' })
-  source: 'web' | 'slack';
+  source: ChatSessionSource;
 
   @Column({ type: 'varchar', nullable: true })
   slackChannelId: string | null;

@@ -306,3 +306,46 @@ body {
   --scroll-thumb: rgba(255, 255, 255, 0.18);
   --scroll-thumb-hover: rgba(255, 255, 255, 0.32);
 }
+
+/* -----------------------------------------------------------------------------
+ * Chat sidebar (the floating chat head's docked panel)
+ *
+ * The panel is `fixed` at the right edge; everything else makes room for it by
+ * reserving --chat-width as right padding. ChatWidget sets the variable on
+ * <html> when it opens and clears it when it closes, so nothing has to thread
+ * "is the chat open" through React.
+ *
+ * .modal__backdrop needs the same padding because HeroUI portals it to <body>
+ * as `fixed inset-0 ... flex justify-center` — outside the layout entirely. It
+ * centres its dialog in its own content box, so padding-right both shrinks the
+ * dimmed area and re-centres the card in what is left.
+ * -------------------------------------------------------------------------- */
+:root {
+  --chat-width: 0px;
+
+  /* What a modal should treat as "the viewport". A dialog sized in raw vw
+     ignores the backdrop's padding and overflows off the left edge once the
+     chat takes its column, so vw-sized dialogs measure against this instead. */
+  --modal-vw: calc(100vw - var(--chat-width));
+}
+
+.dashboard-shell,
+.modal__backdrop {
+  padding-right: var(--chat-width);
+  transition: padding-right 200ms var(--ease-out, ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-shell,
+  .modal__backdrop {
+    transition: none;
+  }
+}
+
+/* Below md the viewport is too narrow to give up a column, so the panel goes
+   back to overlaying instead of pushing. */
+@media (max-width: 767px) {
+  :root {
+    --chat-width: 0px !important;
+  }
+}
