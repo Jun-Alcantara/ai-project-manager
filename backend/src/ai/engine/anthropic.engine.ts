@@ -85,6 +85,10 @@ export class AnthropicEngine implements AIEngine {
       { role: 'user', content: prompt },
     ];
 
+    const system = options?.systemSuffix
+      ? `${systemPrompt}\n\n${options.systemSuffix}`
+      : systemPrompt;
+
     const maxTurns = 100;
     let turn = 0;
 
@@ -97,7 +101,7 @@ export class AnthropicEngine implements AIEngine {
 
       const stream = this.client.messages.stream({
         model: this.model,
-        system: systemPrompt,
+        system,
         messages: conversation,
         max_tokens: options?.maxTokens ?? 4096,
         temperature: options?.temperature,

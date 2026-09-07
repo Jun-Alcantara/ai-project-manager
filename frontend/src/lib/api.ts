@@ -916,10 +916,14 @@ export const api = {
       );
     },
 
+    // `pageContext` is what the user currently has open. Only the pathname and
+    // taskId travel; the backend resolves them to real board/task/document
+    // names itself, so the client can't name something it can't access.
     getChatStreamUrl(
       projectId: string,
       sessionId: string,
       message: string,
+      pageContext?: { path: string; taskId?: string | null },
     ): string {
       const token = getToken();
       const params = new URLSearchParams({
@@ -927,6 +931,8 @@ export const api = {
         message,
         token: token ?? "",
       });
+      if (pageContext?.path) params.set("path", pageContext.path);
+      if (pageContext?.taskId) params.set("taskId", pageContext.taskId);
       return `${API_BASE}/api/projects/${projectId}/chat/stream?${params.toString()}`;
     },
 

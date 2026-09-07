@@ -197,7 +197,13 @@ export function ChatWidget({ projectId }: { projectId: string }) {
     if (!id) return;
 
     setInput("");
-    send(id, trimmed);
+    // Read at send time from the URL rather than from a hook, so it reflects
+    // where the user is *now* — they may have opened a card since the panel
+    // opened — and so this doesn't need a Suspense boundary for useSearchParams.
+    send(id, trimmed, {
+      path: window.location.pathname,
+      taskId: new URLSearchParams(window.location.search).get("taskId"),
+    });
   }, [ensureSession, input, isPreparing, isSending, send]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

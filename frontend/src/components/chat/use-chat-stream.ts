@@ -49,7 +49,11 @@ export function useChatStream({
   }, []);
 
   const send = useCallback(
-    (sessionId: string, text: string) => {
+    (
+      sessionId: string,
+      text: string,
+      pageContext?: { path: string; taskId?: string | null },
+    ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
@@ -106,7 +110,12 @@ export function useChatStream({
 
       startTextSegment();
 
-      const url = api.projects.getChatStreamUrl(projectId, sessionId, trimmed);
+      const url = api.projects.getChatStreamUrl(
+        projectId,
+        sessionId,
+        trimmed,
+        pageContext,
+      );
       const eventSource = new EventSource(url);
       sourceRef.current?.close();
       sourceRef.current = eventSource;
