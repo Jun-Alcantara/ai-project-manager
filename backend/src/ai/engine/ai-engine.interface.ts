@@ -6,6 +6,13 @@ export interface ChatMessage {
 export interface GenerateOptions {
   temperature?: number;
   maxTokens?: number;
+  /**
+   * Appended to the system prompt for this call only. Agents (and the prompts
+   * they resolve) are cached per project+agent, so anything that varies per
+   * request — such as which page the user is looking at — has to arrive here
+   * rather than being baked into the cached prompt.
+   */
+  systemSuffix?: string;
 }
 
 export type StreamEvent =

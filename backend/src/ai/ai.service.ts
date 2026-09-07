@@ -506,6 +506,7 @@ export class AiService {
     projectId: string,
     userMessage: string,
     userMessageMetadata?: Record<string, unknown> | null,
+    systemSuffix?: string | null,
   ): AsyncIterable<StreamEvent> {
     const project = await this.projectRepo.findOne({
       where: { id: projectId },
@@ -549,6 +550,8 @@ export class AiService {
 
       for await (const event of agent.generateStream(userMessage, history, {
         temperature: 0.7,
+        // Per-request, so it never reaches the cached agent's own prompt.
+        systemSuffix: systemSuffix ?? undefined,
       })) {
         if (event.type === 'text') {
           fullTextResponse += event.content;

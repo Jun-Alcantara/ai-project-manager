@@ -22,6 +22,8 @@ import { TaskCommentAiService } from './task-comment-ai.service';
 import { TaskCommentAiController } from './task-comment-ai.controller';
 import { GitModule } from '../git/git.module';
 import { EventsModule } from '../events/events.module';
+import { DocumentsModule } from '../documents/documents.module';
+import { PageContextService } from './page-context.service';
 
 @Module({
   imports: [
@@ -36,6 +38,7 @@ import { EventsModule } from '../events/events.module';
     ]),
     AuthModule,
     KanbanModule,
+    DocumentsModule,
     GitModule,
     EventsModule,
     JwtModule.registerAsync({
@@ -58,6 +61,7 @@ import { EventsModule } from '../events/events.module';
     AgentsService,
     FeatureDocumentationService,
     TaskCommentAiService,
+    PageContextService,
   ],
   exports: [AiService, AgentsService],
 })

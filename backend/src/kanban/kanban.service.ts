@@ -626,6 +626,20 @@ export class KanbanService implements OnModuleInit {
     return board;
   }
 
+  /**
+   * Just the board's identity, access-checked. getBoard loads every column and
+   * task, which is far more than a caller that only needs the name should pay
+   * for — the chat's page context, for one.
+   */
+  async getBoardSummary(
+    projectId: string,
+    boardId: string,
+    userId: string,
+  ): Promise<{ id: string; name: string }> {
+    const board = await this.findBoard(projectId, boardId, userId);
+    return { id: board.id, name: board.name };
+  }
+
   async getBoard(
     projectId: string,
     boardId: string,

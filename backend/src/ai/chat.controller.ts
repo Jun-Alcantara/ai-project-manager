@@ -26,6 +26,7 @@ import type { ModuleKey } from '../common/modules';
 import { MODULES } from '../common/modules';
 import { AiService } from './ai.service';
 import { AgentsService } from './agents/agents.service';
+import { PageContextService } from './page-context.service';
 import {
   CreateSessionDto,
   UpdateSessionDto,
@@ -42,6 +43,7 @@ export class ChatController {
     private readonly agentsService: AgentsService,
     private readonly jwtService: JwtService,
     private readonly rolesService: RolesService,
+    private readonly pageContextService: PageContextService,
   ) {}
 
   /**
@@ -54,7 +56,7 @@ export class ChatController {
   private async authorizeStream(
     token: string,
     module: ModuleKey,
-  ): Promise<void> {
+  ): Promise<string> {
     if (!token) {
       throw new UnauthorizedException('Token query parameter is required');
     }
@@ -74,6 +76,8 @@ export class ChatController {
         `Your role does not have access to ${label}.`,
       );
     }
+
+    return payload.sub;
   }
 
   @Post('chat/sessions')
@@ -167,15 +171,26 @@ export class ChatController {
     @Query('sessionId') sessionId: string,
     @Query('message') message: string,
     @Query('token') token: string,
+    @Query('path') path: string,
+    @Query('taskId') taskId: string,
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    await this.authorizeStream(token, 'chat');
+    const userId = await this.authorizeStream(token, 'chat');
 
     if (!sessionId || !message) {
       res.status(400).json({ error: 'sessionId and message are required' });
       return;
     }
+
+    // What the user is looking at, resolved server-side from the pathname. Only
+    // the chat widget sends it; the full chat page has no page to speak of.
+    const pageContext = await this.pageContextService.build(
+      projectId,
+      userId,
+      path,
+      taskId,
+    );
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -192,6 +207,8 @@ export class ChatController {
         sessionId,
         projectId,
         message,
+        null,
+        pageContext,
       )) {
         if (event.type === 'tool_call') {
           res.write(
