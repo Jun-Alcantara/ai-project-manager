@@ -36,6 +36,82 @@ export function parseTaskGroupBy(value: string | null): TaskGroupBy {
     : DEFAULT_TASK_GROUP_BY;
 }
 
+// Assignee filter ------------------------------------------------------
+//
+// Which people's cards are on screen. Lives in the URL (`?assignees=`) for the
+// same reason `view` does: "the board, filtered to me and Ana" is a thing worth
+// sending someone, and a reload should not throw it away.
+
+/**
+ * The "nobody is on this" option. A sentinel rather than an empty string so it
+ * survives the round trip through the query string, and one that cannot collide
+ * with a real selection, since user ids are UUIDs.
+ */
+export const UNASSIGNED_FILTER_KEY = "none";
+
+/**
+ * Reads `?assignees=` — user ids and the unassigned sentinel, comma separated.
+ * Order carries no meaning and duplicates are dropped, so the same filter always
+ * parses to the same list.
+ */
+export function parseAssigneeFilter(value: string | null): string[] {
+  if (!value) return [];
+  return [
+    ...new Set(
+      value
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+/** The inverse. Null when nothing is filtered, so the param can be dropped. */
+export function serializeAssigneeFilter(userIds: string[]): string | null {
+  return userIds.length > 0 ? userIds.join(",") : null;
+}
+
+/**
+ * Whether one card survives the filter. An empty filter passes everything —
+ * "no one selected" means "everyone", not "nobody".
+ */
+export function taskMatchesAssigneeFilter(
+  task: KanbanTask,
+  userIds: string[],
+): boolean {
+  if (userIds.length === 0) return true;
+  if (task.assignees.length === 0) {
+    return userIds.includes(UNASSIGNED_FILTER_KEY);
+  }
+  // Any-of, not all-of: picking two people asks for both their workloads, which
+  // is the question a standup asks. A card they share matches once.
+  return task.assignees.some((assignee) => userIds.includes(assignee.id));
+}
+
+/**
+ * The board with only the matching cards.
+ *
+ * Columns are kept even when they empty out. A column is a workflow state, and
+ * dropping one because nothing in it is assigned to the filtered people would
+ * also take away its drop target — so a filtered card could never be moved
+ * into it.
+ */
+export function filterBoardByAssignees(
+  board: KanbanBoardDetail,
+  userIds: string[],
+): KanbanBoardDetail {
+  if (userIds.length === 0) return board;
+  return {
+    ...board,
+    columns: board.columns.map((column) => ({
+      ...column,
+      tasks: column.tasks.filter((task) =>
+        taskMatchesAssigneeFilter(task, userIds),
+      ),
+    })),
+  };
+}
+
 export interface TaskGroup {
   /** Unique within one grouping. */
   id: string;

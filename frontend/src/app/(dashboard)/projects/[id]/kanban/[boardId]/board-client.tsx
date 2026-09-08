@@ -73,13 +73,18 @@ import { TaskBody } from "@/components/kanban/task-body";
 import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { KanbanTaskListView } from "@/components/kanban/task-list-view";
 import { KanbanViewControls } from "@/components/kanban/view-controls";
+import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
 import { useAuth } from "@/contexts/auth-context";
 import { mentionsAi } from "@/lib/mentions";
 import {
   DEFAULT_BOARD_VIEW,
   DEFAULT_TASK_GROUP_BY,
+  filterBoardByAssignees,
+  parseAssigneeFilter,
   parseBoardView,
   parseTaskGroupBy,
+  serializeAssigneeFilter,
+  taskMatchesAssigneeFilter,
   type BoardView,
   type TaskGroupBy,
 } from "@/lib/kanban-view";
@@ -229,6 +234,13 @@ export default function KanbanBoardClient() {
   // someone shares opens what they were looking at, and a reload keeps it.
   const view = parseBoardView(searchParams.get("view"));
   const groupBy = parseTaskGroupBy(searchParams.get("groupBy"));
+  // Rebuilt from the string rather than held in state, so it is the same list
+  // on the server render, on a reload, and after Back.
+  const assigneesParam = searchParams.get("assignees");
+  const assigneeFilter = useMemo(
+    () => parseAssigneeFilter(assigneesParam),
+    [assigneesParam],
+  );
 
   const [board, setBoard] = useState<KanbanBoardDetail | null>(null);
   const [projectName, setProjectName] = useState<string>("");
@@ -546,7 +558,11 @@ export default function KanbanBoardClient() {
    * from the query so the ordinary link stays the short one.
    */
   const setViewParams = useCallback(
-    (patch: { view?: BoardView; groupBy?: TaskGroupBy }) => {
+    (patch: {
+      view?: BoardView;
+      groupBy?: TaskGroupBy;
+      assignees?: string[];
+    }) => {
       const params = new URLSearchParams(searchParams.toString());
       if (patch.view !== undefined) {
         if (patch.view === DEFAULT_BOARD_VIEW) params.delete("view");
@@ -555,6 +571,11 @@ export default function KanbanBoardClient() {
       if (patch.groupBy !== undefined) {
         if (patch.groupBy === DEFAULT_TASK_GROUP_BY) params.delete("groupBy");
         else params.set("groupBy", patch.groupBy);
+      }
+      if (patch.assignees !== undefined) {
+        const value = serializeAssigneeFilter(patch.assignees);
+        if (value) params.set("assignees", value);
+        else params.delete("assignees");
       }
       const qs = params.toString();
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
@@ -943,6 +964,7 @@ export default function KanbanBoardClient() {
     [],
   );
 
+
   useEventStream<BoardEvent>(
     `/api/projects/${projectId}/kanban/boards/${boardId}/events`,
     handleBoardEvent,
@@ -1061,27 +1083,51 @@ export default function KanbanBoardClient() {
       const task = sourceColumn.tasks.find((t) => t.id === draggableId);
       if (!task) return;
 
-      const sourceTasks = sourceColumn.tasks.filter(
-        (t) => t.id !== draggableId,
+      // dnd's indices count the rows that were on screen, so the neighbours the
+      // new position is computed from have to be the visible ones. With no
+      // filter this is the whole column and the arithmetic is unchanged; with
+      // one, the card lands between the two cards it was dropped between rather
+      // than between two it could not see.
+      const visibleDest = destColumn.tasks.filter(
+        (t) =>
+          t.id !== draggableId && taskMatchesAssigneeFilter(t, assigneeFilter),
       );
-      const destTasks =
-        sourceColumn.id === destColumn.id ? sourceTasks : [...destColumn.tasks];
       const newPosition = positionBetween(
-        destTasks[destination.index - 1]?.position,
-        destTasks[destination.index]?.position,
+        visibleDest[destination.index - 1]?.position,
+        visibleDest[destination.index]?.position,
       );
       const movedTask = {
         ...task,
         columnId: destColumn.id,
         position: newPosition,
       };
-      destTasks.splice(destination.index, 0, movedTask);
 
+      // Applied to the full column and re-sorted, never to the filtered list:
+      // writing the visible rows back would drop every hidden card from state
+      // until the next load. Sorting by position is how the server orders them,
+      // so the optimistic board matches what the reload will return.
+      const byPosition = (a: KanbanTask, b: KanbanTask) =>
+        a.position - b.position;
       setBoard({
         ...board,
         columns: board.columns.map((col) => {
-          if (col.id === destColumn.id) return { ...col, tasks: destTasks };
-          if (col.id === sourceColumn.id) return { ...col, tasks: sourceTasks };
+          if (col.id === sourceColumn.id && col.id === destColumn.id) {
+            return {
+              ...col,
+              tasks: col.tasks
+                .map((t) => (t.id === task.id ? movedTask : t))
+                .sort(byPosition),
+            };
+          }
+          if (col.id === sourceColumn.id) {
+            return { ...col, tasks: col.tasks.filter((t) => t.id !== task.id) };
+          }
+          if (col.id === destColumn.id) {
+            return {
+              ...col,
+              tasks: [...col.tasks, movedTask].sort(byPosition),
+            };
+          }
           return col;
         }),
       });
@@ -1093,7 +1139,7 @@ export default function KanbanBoardClient() {
         })
         .catch(revertOnError);
     },
-    [board, projectId, boardId, revertOnError],
+    [board, projectId, boardId, revertOnError, assigneeFilter],
   );
 
   /** The new-task form, opened from a column footer or a list group header. */
@@ -1201,6 +1247,13 @@ export default function KanbanBoardClient() {
     }
   };
 
+  // What the two views actually render. `board` stays the full picture — every
+  // write, every stream event and the drag handler all address the real cards —
+  // and only the rendering is narrowed.
+  const visibleBoard = board
+    ? filterBoardByAssignees(board, assigneeFilter)
+    : null;
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -1209,7 +1262,7 @@ export default function KanbanBoardClient() {
     );
   }
 
-  if (!board) {
+  if (!board || !visibleBoard) {
     return (
       <Alert status="danger">
         <Alert.Indicator />
@@ -1290,6 +1343,11 @@ export default function KanbanBoardClient() {
             groupBy={groupBy}
             onGroupByChange={(next) => setViewParams({ groupBy: next })}
           />
+          <KanbanAssigneeFilter
+            members={members}
+            selectedUserIds={assigneeFilter}
+            onChange={(next) => setViewParams({ assignees: next })}
+          />
           <Button
             variant="secondary"
             className="gap-1.5"
@@ -1318,7 +1376,7 @@ export default function KanbanBoardClient() {
         {view === "list" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <KanbanTaskListView
-              board={board}
+              board={visibleBoard}
               groupBy={groupBy}
               onOpenTask={openTaskById}
               onAddTask={openAddTask}
@@ -1339,7 +1397,7 @@ export default function KanbanBoardClient() {
                 {...provided.droppableProps}
                 className="flex min-h-0 flex-1 items-start gap-4 overflow-auto pb-2 pr-2"
               >
-                {board.columns.map((column, columnIndex) => (
+                {visibleBoard.columns.map((column, columnIndex) => (
                   <Draggable
                     key={column.id}
                     draggableId={column.id}
@@ -1384,7 +1442,18 @@ export default function KanbanBoardClient() {
                                     isIconOnly
                                     aria-label={`Delete ${column.name}`}
                                     className="text-muted hover:text-danger"
-                                    onPress={() => setColumnToDelete(column)}
+                                    // The unfiltered column, because the
+                                    // confirmation counts what is about to be
+                                    // deleted — and that is every card in it,
+                                    // not just the ones a filter left on
+                                    // screen.
+                                    onPress={() =>
+                                      setColumnToDelete(
+                                        board.columns.find(
+                                          (col) => col.id === column.id,
+                                        ) ?? column,
+                                      )
+                                    }
                                   >
                                     <TrashIcon
                                       aria-hidden="true"
