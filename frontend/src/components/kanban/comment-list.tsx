@@ -79,7 +79,11 @@ function CommentBody({ content }: { content: string }) {
   return (
     <div>
       <div
-        className="relative overflow-hidden"
+        // `clip` rather than `hidden`: a hidden box is still a scroll
+        // container, so returning focus to something inside it — the image
+        // button, after its viewer closes — scrolls the clamped body and
+        // leaves the comment showing its middle. A clipped box cannot scroll.
+        className="relative overflow-clip"
         style={
           isCollapsed ? { maxHeight: `${COLLAPSED_MAX_HEIGHT}px` } : undefined
         }
@@ -88,7 +92,10 @@ function CommentBody({ content }: { content: string }) {
           ref={bodyRef}
           className="break-words [&_>div>*:first-child]:mt-0 [&_>div>*:last-child]:mb-0"
         >
-          <MarkdownContent content={content} />
+          {/* Images open full size: the column is narrow and a comment is
+              clamped, so a screenshot posted in the thread is only ever a
+              thumbnail until it is clicked. */}
+          <MarkdownContent content={content} zoomableImages />
         </div>
         {/* Says "there is more" without the toggle having to carry it alone. */}
         {isCollapsed && (
