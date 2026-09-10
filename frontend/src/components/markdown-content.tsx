@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Highlight, themes } from "prism-react-renderer";
 import { ClipboardIcon } from "@heroicons/react/24/outline";
+import { ImageLightbox, type LightboxImage } from "@/components/image-lightbox";
 import { userIdFromMentionHref } from "@/lib/mentions";
 
 function extractCodeText(children: React.ReactNode): string {
@@ -69,49 +71,116 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   );
 }
 
-export function MarkdownContent({ content }: { content: string }) {
+export function MarkdownContent({
+  content,
+  zoomableImages = false,
+}: {
+  content: string;
+  /**
+   * Renders each image as a button that opens it full size. Off by default:
+   * somewhere like a comment thread, where an image is squeezed into a narrow
+   * column and clipped, it is the only way to actually see one; a body of prose
+   * on a full-width page has no such problem.
+   */
+  zoomableImages?: boolean;
+}) {
+  const [zoomed, setZoomed] = useState<LightboxImage | null>(null);
+  // The thumbnail the viewer was opened from, so closing can hand focus back
+  // to it rather than dropping a keyboard reader at the top of the card.
+  const zoomTrigger = useRef<HTMLButtonElement | null>(null);
+
+  /**
+   * Memoised, and every renderer in here closes over nothing that changes.
+   *
+   * React compares element *types*, and these functions are the types of the
+   * nodes react-markdown builds. Rebuilding them each render makes every node
+   * a different type, which remounts the whole rendered body — losing the
+   * focused image button on the way, the moment the viewer it opened tells
+   * this component to re-render.
+   */
+  const components = useMemo<Components>(
+    () => ({
+      // A mention is stored as a link to `#mention-<uuid>` so it survives the
+      // markdown round-trip. It is not somewhere to navigate to, so it renders
+      // as a chip rather than an anchor.
+      a({ href, children, ...props }) {
+        if (href && userIdFromMentionHref(href)) {
+          return (
+            <span className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent">
+              {children}
+            </span>
+          );
+        }
+        return (
+          <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+            {children}
+          </a>
+        );
+      },
+      code({ className, children, ...props }) {
+        const match = /language-(\w+)/.exec(className || "");
+        const codeStr = extractCodeText(children).replace(/\n$/, "");
+
+        if (match) {
+          return <CodeBlock language={match[1]} code={codeStr} />;
+        }
+
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+      // Left to react-markdown's plain <img> unless the caller asked for the
+      // viewer, so nowhere else changes how its images look.
+      ...(zoomableImages
+        ? {
+            img({ src, alt }) {
+              if (typeof src !== "string" || !src) return null;
+              return (
+                <button
+                  type="button"
+                  aria-label={alt?.trim() ? `View image: ${alt}` : "View image"}
+                  onClick={(event) => {
+                    zoomTrigger.current = event.currentTarget;
+                    setZoomed({ src, alt });
+                  }}
+                  className="inline-block max-w-full cursor-zoom-in rounded-md outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {/* Capped rather than shown at whatever size it was uploaded
+                      at — a screenshot is usually taller than the text around
+                      it, and a thumbnail only has to be recognisable. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt={alt ?? ""}
+                    className="max-h-64 max-w-full rounded-md border border-border object-contain"
+                  />
+                </button>
+              );
+            },
+          }
+        : {}),
+    }),
+    [zoomableImages],
+  );
+
+  const closeZoom = () => {
+    const trigger = zoomTrigger.current;
+    zoomTrigger.current = null;
+    setZoomed(null);
+    // Once the modal has torn down and moved focus on its way out.
+    requestAnimationFrame(() => trigger?.focus());
+  };
+
   if (!content.trim()) return null;
 
   return (
     <div className="text-foreground leading-relaxed text-sm [&_p]:my-2 [&_ul]:my-2 [&_ul]:pl-4 [&_ul]:list-disc [&_ol]:my-2 [&_ol]:pl-4 [&_ol]:list-decimal [&_li]:my-0.5 [&_h1]:text-xl [&_h2]:text-lg [&_h3]:text-base [&_h4]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_h4]:font-semibold [&_h1]:mt-6 [&_h1]:mb-3 [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:mt-4 [&_h4]:mt-3 [&_hr]:border-border [&_hr]:my-4 [&_a]:text-accent [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted [&_blockquote]:my-2 [&_table]:w-full [&_table]:border-collapse [&_table]:my-2 [&_th]:border [&_th]:border-border [&_th]:bg-surface-secondary [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-1.5 [&_td]:text-xs [&_tr]:even:bg-surface/30 [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-surface-secondary [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-[13px] [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:before:content-none [&_:not(pre)>code]:after:content-none [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:p-3 [&_pre]:text-[13px] [&_pre]:font-mono [&_pre]:whitespace-pre [&_pre]:bg-[#1e1e1e] [&_pre]:text-[#d4d4d4]">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          // A mention is stored as a link to `#mention-<uuid>` so it survives
-          // the markdown round-trip. It is not somewhere to navigate to, so it
-          // renders as a chip rather than an anchor.
-          a({ href, children, ...props }) {
-            if (href && userIdFromMentionHref(href)) {
-              return (
-                <span className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent">
-                  {children}
-                </span>
-              );
-            }
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-                {children}
-              </a>
-            );
-          },
-          code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || "");
-            const codeStr = extractCodeText(children).replace(/\n$/, "");
-
-            if (match) {
-              return <CodeBlock language={match[1]} code={codeStr} />;
-            }
-
-            return (
-              <code className={className} {...props}>
-                {children}
-              </code>
-            );
-          },
-        }}
-      >
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {content}
       </ReactMarkdown>
+      <ImageLightbox image={zoomed} onClose={closeZoom} />
     </div>
   );
 }
