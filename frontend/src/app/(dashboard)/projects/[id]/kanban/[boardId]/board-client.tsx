@@ -47,6 +47,7 @@ import {
   PlusIcon,
   ShareIcon,
   SparklesIcon,
+  Squares2X2Icon,
   TrashIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
@@ -189,6 +190,10 @@ const TASK_BODIES: {
   },
 ];
 
+/** Everything the tab strip switches between — the bodies, plus the subtasks,
+ *  which are a list rather than a document and so are never edited in place. */
+type TaskTabKey = TaskBodyKey | "subtasks";
+
 /**
  * One tab over a task body. An underline rather than a filled pill: the tabs
  * sit directly above the document they switch, and a pill competes with it.
@@ -198,15 +203,18 @@ function BodyTab({
   label,
   shortLabel,
   icon,
+  count,
   activeBody,
   onSelect,
 }: {
-  id: TaskBodyKey;
+  id: TaskTabKey;
   label: string;
   shortLabel: string;
   icon: ReactNode;
-  activeBody: TaskBodyKey;
-  onSelect: (id: TaskBodyKey) => void;
+  /** Shown beside the label when non-zero — how many items the tab holds. */
+  count?: number;
+  activeBody: TaskTabKey;
+  onSelect: (id: TaskTabKey) => void;
 }) {
   const isActive = activeBody === id;
   return (
@@ -226,6 +234,9 @@ function BodyTab({
       {icon}
       <span className="md:hidden">{shortLabel}</span>
       <span className="hidden md:inline">{label}</span>
+      {count !== undefined && count > 0 && (
+        <span className="font-normal text-muted">{count}</span>
+      )}
     </button>
   );
 }
@@ -344,9 +355,10 @@ export default function KanbanBoardClient() {
 
   // Assignable people. Loaded once for the board rather than per task modal.
   const [members, setMembers] = useState<ProjectMember[]>([]);
-  // Which body the task modal is showing, and which one — if any — is open for
-  // editing rather than being read.
-  const [activeBody, setActiveBody] = useState<TaskBodyKey>("description");
+  // Which tab the task modal is showing, and which body — if any — is open for
+  // editing rather than being read. Only the bodies can be edited, so the
+  // subtasks tab never sets the second.
+  const [activeBody, setActiveBody] = useState<TaskTabKey>("description");
   const [editingBody, setEditingBody] = useState<TaskBodyKey | null>(null);
   // Which tabs have been shown for the task on screen. An editor is built when
   // its tab is first opened rather than on every card open: a BlockNote view
@@ -359,10 +371,21 @@ export default function KanbanBoardClient() {
   // Opening another task starts on its description, in read mode: the tab the
   // last task was left on says nothing about this one. Adjusted during render
   // rather than in an effect, so the previous task's tab is never painted.
-  const [bodyTaskId, setBodyTaskId] = useState<string | null>(null);
-  if (taskDetail && bodyTaskId !== taskDetail.task.id) {
-    setBodyTaskId(taskDetail.task.id);
-    setActiveBody("description");
+  // The parent is tracked alongside the id for the one move that does say
+  // something: stepping up from a subtask — by the caret, a crumb or browser
+  // Back — lands on the list that subtask was opened from, rather than making
+  // the walk back down two clicks every time.
+  const [bodyTask, setBodyTask] = useState<{
+    id: string;
+    parentTaskId: string | null;
+  } | null>(null);
+  if (taskDetail && bodyTask?.id !== taskDetail.task.id) {
+    const cameUpFromSubtask = bodyTask?.parentTaskId === taskDetail.task.id;
+    setBodyTask({
+      id: taskDetail.task.id,
+      parentTaskId: taskDetail.task.parentTaskId,
+    });
+    setActiveBody(cameUpFromSubtask ? "subtasks" : "description");
     setEditingBody(null);
     setOpenedBodies(["description"]);
   }
@@ -508,13 +531,17 @@ export default function KanbanBoardClient() {
     }
   }, [projectId, boardId, loadBoard]);
 
-  /** Switches body tabs, landing the edit the one being left is holding. */
+  /** Switches tabs, landing the edit the one being left is holding. */
   const selectBody = useCallback(
-    (next: TaskBodyKey) => {
+    (next: TaskTabKey) => {
       setActiveBody(next);
-      setOpenedBodies((current) =>
-        current.includes(next) ? current : [...current, next],
-      );
+      // Only the bodies are built on first open — the subtasks tab has no
+      // editor to defer, and nothing to remember having shown.
+      if (next !== "subtasks") {
+        setOpenedBodies((current) =>
+          current.includes(next) ? current : [...current, next],
+        );
+      }
       setEditingBody(null);
       void flushBodies();
     },
@@ -760,6 +787,10 @@ export default function KanbanBoardClient() {
       setTaskDetail(null);
       setIsTaskLoading(false);
       setFormError(null);
+      // Closing ends the trail the tab reset reads: opening a card from the
+      // board again is a fresh open, not a step up from the subtask that was
+      // on screen before.
+      setBodyTask(null);
     }
   }, [urlTaskId, openTaskId, loadTask]);
 
@@ -1965,7 +1996,11 @@ export default function KanbanBoardClient() {
                       />
                       {/* Three bodies, one at a time: the requirements a
                           stakeholder reads, the notes the implementer needs,
-                          and what has to be true before it is done. */}
+                          and what has to be true before it is done — followed
+                          by the breakdown of the work. Subtasks are a tab of
+                          their own rather than a section under the bodies, so
+                          reaching them never means scrolling past a long
+                          description. */}
                       <div className="flex items-end justify-between gap-2 border-b border-border md:gap-4">
                         {/* Scrolls rather than wraps: the full labels plus the
                             Edit control do not fit a phone, and a wrapped tab
@@ -1991,37 +2026,61 @@ export default function KanbanBoardClient() {
                               onSelect={selectBody}
                             />
                           ))}
+                          {/* Last, and outside the body list: it switches to a
+                              list rather than a document, and nesting is one
+                              level deep — a subtask has no subtasks of its own
+                              and so no tab to reach them by. */}
+                          {!taskDetail.task.parentTaskId && (
+                            <BodyTab
+                              id="subtasks"
+                              label="Subtasks"
+                              shortLabel="Subtasks"
+                              icon={
+                                <Squares2X2Icon
+                                  aria-hidden="true"
+                                  className="size-3.5"
+                                />
+                              }
+                              count={taskDetail.subtasks.length}
+                              activeBody={activeBody}
+                              onSelect={selectBody}
+                            />
+                          )}
                         </div>
-                        {editingBody === activeBody ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="mb-1 shrink-0 gap-1.5 text-xs"
-                            onPress={() => {
-                              setEditingBody(null);
-                              flushBodies();
-                            }}
-                          >
-                            <CheckIcon
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                            Done
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="mb-1 shrink-0 gap-1.5 text-xs text-muted"
-                            onPress={() => setEditingBody(activeBody)}
-                          >
-                            <PencilSquareIcon
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                            Edit
-                          </Button>
-                        )}
+                        {/* The subtasks tab is a list, not a document: it is
+                            always live, and has nothing to put this control
+                            into edit mode for. */}
+                        {activeBody !== "subtasks" &&
+                          (editingBody === activeBody ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="mb-1 shrink-0 gap-1.5 text-xs"
+                              onPress={() => {
+                                setEditingBody(null);
+                                flushBodies();
+                              }}
+                            >
+                              <CheckIcon
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                              Done
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="mb-1 shrink-0 gap-1.5 text-xs text-muted"
+                              onPress={() => setEditingBody(activeBody)}
+                            >
+                              <PencilSquareIcon
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                              Edit
+                            </Button>
+                          ))}
                       </div>
                       {/* Hidden rather than unmounted: unmounting an editor
                           would lose the edit it is holding and rehydrate from
@@ -2070,15 +2129,20 @@ export default function KanbanBoardClient() {
                           )}
                         </div>
                       ))}
-                      {/* Nesting is one level deep, so subtasks have none. */}
                       {!taskDetail.task.parentTaskId && (
-                        <KanbanSubtaskList
-                          subtasks={taskDetail.subtasks}
-                          onOpen={openTaskById}
-                          onCreate={handleCreateSubtask}
-                          onDelete={handleDeleteSubtask}
-                          onReorder={handleReorderSubtask}
-                        />
+                        <div
+                          className={
+                            activeBody === "subtasks" ? "pt-4" : "hidden"
+                          }
+                        >
+                          <KanbanSubtaskList
+                            subtasks={taskDetail.subtasks}
+                            onOpen={openTaskById}
+                            onCreate={handleCreateSubtask}
+                            onDelete={handleDeleteSubtask}
+                            onReorder={handleReorderSubtask}
+                          />
+                        </div>
                       )}
 
                       {/* Danger zone. Last in the column and behind a rule, so

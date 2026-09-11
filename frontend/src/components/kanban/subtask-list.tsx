@@ -13,7 +13,6 @@ import {
   Bars2Icon,
   Bars3BottomLeftIcon,
   PlusIcon,
-  Squares2X2Icon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import type { KanbanTask } from "@/lib/api";
@@ -111,17 +110,13 @@ export function KanbanSubtaskList({
   };
 
   return (
-    // No divider of its own: this reads as the last row of the attribute list
-    // above it, which owns the single rule under the description.
-    <section className="mt-1">
-      <div className="flex min-h-9 items-center justify-between">
-        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-          <Squares2X2Icon aria-hidden="true" className="size-3.5" />
-          Subtasks
-          {subtasks.length > 0 && (
-            <span className="font-normal normal-case">({subtasks.length})</span>
-          )}
-        </h3>
+    // No heading of its own: the tab this fills is the heading, and repeating
+    // it under itself reads as a second, nested section.
+    <section>
+      <div className="mb-2 flex min-h-9 items-center justify-between gap-3">
+        <p className="text-xs text-muted">
+          Smaller pieces of this card, each with a card of its own.
+        </p>
         {!isAdding && (
           <Button
             variant="ghost"
@@ -136,7 +131,10 @@ export function KanbanSubtaskList({
       </div>
 
       {subtasks.length === 0 && !isAdding && (
-        <p className="py-2 text-sm text-muted">
+        // Given some height: an empty tab that holds one line of grey text
+        // reads as a pane that failed to load rather than one with nothing in
+        // it yet.
+        <p className="rounded-md border border-dashed border-border py-8 text-center text-sm text-muted">
           No subtasks yet. Break this task down into smaller pieces.
         </p>
       )}
