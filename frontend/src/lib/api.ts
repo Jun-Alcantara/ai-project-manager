@@ -365,6 +365,14 @@ export interface KanbanTask {
   technicalNotes: string | null;
   /** Block document for `technicalNotes`, same precedence as descriptionJson. */
   technicalNotesJson: unknown[] | null;
+  /**
+   * What has to be demonstrably true before the ticket is done — the checklist
+   * a reviewer signs off against, kept out of the description so the
+   * requirements and the test for them stay separate.
+   */
+  acceptanceCriteria: string | null;
+  /** Block document for `acceptanceCriteria`, same precedence as the others. */
+  acceptanceCriteriaJson: unknown[] | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
   /** The task that has to land first. Any task in the project, any board. */
@@ -1084,6 +1092,8 @@ export const api = {
         descriptionJson?: unknown[];
         technicalNotes?: string;
         technicalNotesJson?: unknown[];
+        acceptanceCriteria?: string;
+        acceptanceCriteriaJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
         /** Task that must land first; null clears the dependency. */
@@ -1107,6 +1117,8 @@ export const api = {
         descriptionJson?: unknown[];
         technicalNotes?: string;
         technicalNotesJson?: unknown[];
+        acceptanceCriteria?: string;
+        acceptanceCriteriaJson?: unknown[];
         /** Plain git branch name; null clears it. */
         branch?: string | null;
         /** Omit to leave the assignees alone; an empty array clears them. */

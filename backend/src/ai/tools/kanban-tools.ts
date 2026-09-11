@@ -18,9 +18,9 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
-- update_task: update a task's title, description, technical notes, branch, or blocker — same formatting support as create_task (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
-- patch_task_body: change part of a task's description or technicalNotes without resending the whole body — takes the task identity, field ("description" or "technicalNotes"), and edits, a list of exact find/replace pairs applied in order. Each find must appear exactly once in the current stored markdown; if any find is missing or ambiguous the whole call fails and nothing is written. Prefer this over update_task for any change to a body that already has content.
+- create_task: create a task in a column — description is rendered with a rich-text BlockNote editor that supports GitHub-Flavored Markdown (see FORMATTING below). Requires boardId, columnId, title, optional description, optional technicalNotes, optional acceptanceCriteria, optional branch, optional position, optional parentTaskId to make it a subtask. Returns a _link to the task.
+- update_task: update a task's title, description, technical notes, acceptance criteria, branch, or blocker — same formatting support as create_task (identify the task, plus optional title/description/technicalNotes/acceptanceCriteria/branch/blockedByReference)
+- patch_task_body: change part of a task's description, technicalNotes or acceptanceCriteria without resending the whole body — takes the task identity, field ("description", "technicalNotes" or "acceptanceCriteria"), and edits, a list of exact find/replace pairs applied in order. Each find must appear exactly once in the current stored markdown; if any find is missing or ambiguous the whole call fails and nothing is written. Prefer this over update_task for any change to a body that already has content.
 - move_task: move a task to a different column — use for status transitions like To Do → In Progress → Done (identify the task, plus columnId and optional position; omitting position puts it at the bottom)
 - delete_task: delete a task (requires boardId, taskId)
 - get_task: get task with all its comments, plus the board and columns it lives on (identify the task)
@@ -38,17 +38,18 @@ branch holds the git branch the work for this task lives on — a plain branch n
 BLOCKERS:
 blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Pass an empty string to clear it. A task cannot block itself, and a chain that would loop back on itself is rejected.
 
-THE TWO HALVES OF A TASK:
-A task has two separate bodies, shown as tabs in its card. Keep them apart.
+THE THREE PARTS OF A TASK:
+A task has three separate bodies, shown as tabs in its card. Keep them apart.
 - description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
 - technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
+- acceptanceCriteria: how anyone can tell it is done — a checklist of observable outcomes, one "- [ ] " item each, written so a reviewer can check them off without reading the code. No implementation detail; that belongs in technicalNotes. Do not repeat them as a heading inside description — the field is the one place they live.
 Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
 
 EDITING A BODY YOU DID NOT JUST WRITE:
 update_task replaces the whole field. Use it to write a body for the first time, or to replace one wholesale on purpose. To change part of an existing body — settle an open question, correct a requirement, add an acceptance criterion — use patch_task_body. Copy each find verbatim from a fresh get_task; a body a human has edited in the browser comes back through the editor's markdown serialiser and may not match the text you sent. Include enough surrounding lines to make it unique, and to add a line, put the line before it in find and repeat that line plus the new one in replace.
 
 DESCRIPTION & COMMENT FORMATTING:
-Task descriptions, technical notes, and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
+Task descriptions, technical notes, acceptance criteria, and comments use a BlockNote rich-text editor. Use GitHub-Flavored Markdown. Always include a well-structured description for task bodies. Supported syntax:
 
 HEADINGS:
 # H1 (top-level)    ## H2 (section)    ### H3 (subsection)
@@ -85,7 +86,8 @@ DIVIDER:
 
 BEST PRACTICES:
 - Structure tasks with a clear overview paragraph followed by organized sections.
-- Use headings to separate sections (e.g. ## Overview, ## Acceptance Criteria, ## Notes).
+- Use headings to separate sections (e.g. ## Overview, ## Behaviour, ## Notes). Acceptance criteria have their own field — do not open a section for them in the description.
+- Write acceptanceCriteria as a "- [ ] " checklist; the items stay tickable in the editor.
 - Use tables for structured data (APIs, endpoints, config values).
 - Use checklists for action items or subtasks.
 - Use code blocks (with language) for code snippets, commands, or terminal output.
@@ -153,12 +155,17 @@ BEST PRACTICES:
         description: {
           type: 'string',
           description:
-            'Description content in markdown (optional for create_board, update_board, create_task, update_task). For a task this is the stakeholder-facing half — see THE TWO HALVES OF A TASK above.',
+            'Description content in markdown (optional for create_board, update_board, create_task, update_task). For a task this is the stakeholder-facing body — see THE THREE PARTS OF A TASK above.',
         },
         technicalNotes: {
           type: 'string',
           description:
-            'The implementer-facing half of a task in markdown (optional for create_task, update_task). Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+            'The implementer-facing body of a task in markdown (optional for create_task, update_task). Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+        },
+        acceptanceCriteria: {
+          type: 'string',
+          description:
+            'How anyone can tell the task is done (optional for create_task, update_task) — a markdown checklist of observable outcomes, one "- [ ] " item each. No implementation detail.',
         },
         branch: {
           type: 'string',
@@ -177,9 +184,9 @@ BEST PRACTICES:
         },
         field: {
           type: 'string',
-          enum: ['description', 'technicalNotes'],
+          enum: ['description', 'technicalNotes', 'acceptanceCriteria'],
           description:
-            'Which body patch_task_body edits — the stakeholder-facing description or the implementer-facing technicalNotes.',
+            'Which body patch_task_body edits — the stakeholder-facing description, the implementer-facing technicalNotes, or the acceptanceCriteria checklist.',
         },
         edits: {
           type: 'array',
@@ -235,6 +242,7 @@ BEST PRACTICES:
             title: input.title,
             description: input.description,
             technicalNotes: input.technicalNotes,
+            acceptanceCriteria: input.acceptanceCriteria,
             branch: input.branch,
             blockedByReference: input.blockedByReference,
             content: input.content,

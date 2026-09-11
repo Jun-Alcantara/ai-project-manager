@@ -88,6 +88,14 @@ export class CreateTaskDto {
   @IsArray()
   technicalNotesJson?: unknown[];
 
+  @IsOptional()
+  @IsString()
+  acceptanceCriteria?: string;
+
+  @IsOptional()
+  @IsArray()
+  acceptanceCriteriaJson?: unknown[];
+
   // Null clears the branch.
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
@@ -145,6 +153,14 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsArray()
   technicalNotesJson?: unknown[];
+
+  @IsOptional()
+  @IsString()
+  acceptanceCriteria?: string;
+
+  @IsOptional()
+  @IsArray()
+  acceptanceCriteriaJson?: unknown[];
 
   // Null clears the branch.
   @IsOptional()

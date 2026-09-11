@@ -13,6 +13,7 @@ const task = {
     '- [ ] Dragging does not refetch',
   ].join('\n'),
   technicalNotes: '## Approach\n\nUse Redis with a short TTL.',
+  acceptanceCriteria: '- [ ] A second drag inside the TTL hits no endpoint.',
 };
 
 const comments = [
@@ -56,6 +57,15 @@ describe('buildChunks', () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].content).toContain('Redis');
     expect(notes[0].embedText).toContain('Technical notes › Approach');
+  });
+
+  it('files acceptance criteria under their own source type', () => {
+    const criteria = buildChunks(task, []).filter(
+      (c) => c.sourceType === 'acceptance_criteria',
+    );
+    expect(criteria).toHaveLength(1);
+    expect(criteria[0].content).toContain('hits no endpoint');
+    expect(criteria[0].embedText).toContain('Acceptance criteria');
   });
 
   it('gives each comment its own chunk, tagged with the comment id', () => {
@@ -102,6 +112,7 @@ describe('buildChunks', () => {
         title: 'Bare',
         description: null,
         technicalNotes: null,
+        acceptanceCriteria: null,
       },
       [],
     );
@@ -119,6 +130,24 @@ describe('hashTaskSource', () => {
     expect(hashTaskSource({ ...task, title: 'Other' }, comments)).not.toBe(
       hashTaskSource(task, comments),
     );
+  });
+
+  it('changes when acceptance criteria are written', () => {
+    expect(
+      hashTaskSource(
+        { ...task, acceptanceCriteria: 'Something else' },
+        comments,
+      ),
+    ).not.toBe(hashTaskSource(task, comments));
+  });
+
+  // The field was added after tickets were already indexed, so an empty one has
+  // to hash exactly as it did before it existed — otherwise shipping it marks
+  // every ticket on every board stale at once.
+  it('ignores acceptance criteria that were never written', () => {
+    expect(
+      hashTaskSource({ ...task, acceptanceCriteria: null }, comments),
+    ).toBe(hashTaskSource({ ...task, acceptanceCriteria: '' }, comments));
   });
 
   it('changes when a comment is added', () => {

@@ -18,6 +18,7 @@ export type EmbeddingSourceType =
   | 'title'
   | 'description'
   | 'technical_notes'
+  | 'acceptance_criteria'
   | 'comment';
 
 /**

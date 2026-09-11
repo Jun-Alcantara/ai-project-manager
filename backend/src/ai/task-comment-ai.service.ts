@@ -253,6 +253,9 @@ export class TaskCommentAiService {
     if (task.technicalNotes?.trim()) {
       parts.push(`\n## Technical notes\n${task.technicalNotes.trim()}`);
     }
+    if (task.acceptanceCriteria?.trim()) {
+      parts.push(`\n## Acceptance criteria\n${task.acceptanceCriteria.trim()}`);
+    }
 
     const thread = detail.comments.slice(-MAX_THREAD_COMMENTS);
     if (thread.length > 1) {

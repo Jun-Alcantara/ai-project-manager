@@ -16,6 +16,8 @@ function serviceWith(task: Partial<KanbanTask>) {
     descriptionJson: [{ stale: true }],
     technicalNotes: null,
     technicalNotesJson: [{ stale: true }],
+    acceptanceCriteria: null,
+    acceptanceCriteriaJson: [{ stale: true }],
     ...task,
   } as KanbanTask;
 
@@ -121,6 +123,28 @@ describe('executeToolAction › patch_task_body', () => {
     expect(saved[0].descriptionJson).not.toBeNull();
   });
 
+  it('nulls acceptanceCriteriaJson when it is the criteria being patched', async () => {
+    const { service, saved } = serviceWith({ acceptanceCriteria: body });
+
+    await service.executeToolAction(
+      'p1',
+      'patch_task_body',
+      patch(
+        [
+          {
+            find: '- Reset links stay valid until used.',
+            replace: '- [ ] A reset link is refused an hour after it is sent.',
+          },
+        ],
+        'acceptanceCriteria',
+      ),
+    );
+
+    expect(saved[0].acceptanceCriteria).toContain('refused an hour');
+    expect(saved[0].acceptanceCriteriaJson).toBeNull();
+    expect(saved[0].descriptionJson).not.toBeNull();
+  });
+
   it('saves nothing when an edit does not match', async () => {
     const { service, saved } = serviceWith({ description: body });
 
@@ -144,7 +168,7 @@ describe('executeToolAction › patch_task_body', () => {
         'patch_task_body',
         patch([{ find: 'a', replace: 'b' }], 'notes'),
       ),
-    ).rejects.toThrow(/must be "description" or "technicalNotes"/);
+    ).rejects.toThrow(/field must be one of "description", "technicalNotes"/);
 
     expect(saved).toHaveLength(0);
   });

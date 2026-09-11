@@ -112,6 +112,19 @@ export class KanbanTask {
   @Column({ type: 'jsonb', nullable: true })
   technicalNotesJson: unknown[] | null;
 
+  /**
+   * What has to be demonstrably true before this ticket is done — the checklist
+   * a reviewer signs off against. Its own field rather than a heading inside
+   * `description` so it can be quoted, patched and searched on its own, and so
+   * the requirements stay separate from the test for them. Same two
+   * representations as the other bodies.
+   */
+  @Column({ type: 'text', nullable: true })
+  acceptanceCriteria: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  acceptanceCriteriaJson: unknown[] | null;
+
   @Column({ type: 'double precision' })
   position: number;
 
