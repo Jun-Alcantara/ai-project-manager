@@ -17,6 +17,7 @@ export interface ChunkableTask {
   title: string;
   description: string | null;
   technicalNotes: string | null;
+  acceptanceCriteria: string | null;
 }
 
 export interface ChunkableComment {
@@ -106,6 +107,21 @@ export function buildChunks(
     );
   }
 
+  for (const section of splitMarkdown(task.acceptanceCriteria)) {
+    push(
+      {
+        sourceType: 'acceptance_criteria',
+        sourceId: null,
+        chunkIndex: chunks.length,
+        heading: section.heading,
+        content: section.content,
+      },
+      section.heading
+        ? `Acceptance criteria › ${section.heading}`
+        : 'Acceptance criteria',
+    );
+  }
+
   for (const comment of comments) {
     const parts = splitLongText(comment.content.trim());
     parts.forEach((part, index) => {
@@ -139,6 +155,11 @@ export function hashTaskSource(
     task.description,
     task.technicalNotes,
     comments.map((c) => [c.id, c.content]),
+    // Appended, and only when there is something to append: a new element in
+    // the middle would change the fingerprint of every ticket ever indexed and
+    // mark the whole board stale on deploy. This way only the tickets that
+    // actually grow acceptance criteria ask to be re-embedded.
+    ...(task.acceptanceCriteria ? [task.acceptanceCriteria] : []),
   ]);
   return sha256(payload);
 }

@@ -154,9 +154,9 @@ Actions:
 - create_column: add a new column to a board (requires boardId, name, optional position)
 - update_column: rename a column (requires boardId, columnId, name)
 - delete_column: delete a column and ALL its tasks (requires boardId, columnId)
-- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
-- update_task: update a task's title, description, technical notes, branch, or blocker (identify the task, plus optional title/description/technicalNotes/branch/blockedByReference)
-- patch_task_body: edit part of a task's description or technicalNotes in place, instead of resending the whole field. Takes the task identity, field ("description" or "technicalNotes"), and edits — an ordered list of {find, replace} pairs, each an exact string match against the current stored markdown, applied in sequence. Every find must match exactly once: if one is missing or appears more than once, the entire call fails and nothing is written, so a failed patch never leaves a half-edited body. Use this for every change to a body that already has content; update_task's whole-field write is for creating a body or replacing one on purpose.
+- create_task: create a task in a column (requires boardId, columnId, title, optional description, optional technicalNotes, optional acceptanceCriteria, optional branch, optional position, optional parentTaskId to nest it as a subtask). Nesting is one level deep only: passing the id of a task that is itself a subtask is rejected. The reference is assigned automatically and comes back on the created task, along with a _link to the card.
+- update_task: update a task's title, description, technical notes, acceptance criteria, branch, or blocker (identify the task, plus optional title/description/technicalNotes/acceptanceCriteria/branch/blockedByReference)
+- patch_task_body: edit part of a task's description, technicalNotes or acceptanceCriteria in place, instead of resending the whole field. Takes the task identity, field ("description", "technicalNotes" or "acceptanceCriteria"), and edits — an ordered list of {find, replace} pairs, each an exact string match against the current stored markdown, applied in sequence. Every find must match exactly once: if one is missing or appears more than once, the entire call fails and nothing is written, so a failed patch never leaves a half-edited body. Use this for every change to a body that already has content; update_task's whole-field write is for creating a body or replacing one on purpose.
 - move_task: move a task to a different column (identify the task, plus columnId and optional position — it goes to the bottom of the column if position is omitted)
 - delete_task: delete a task and ALL its subtasks (requires boardId, taskId)
 - get_task: get task with its comments, subtasks (id, reference, and title only — call get_task with a subtask's reference for its own body), ancestor chain, and the board and columns it lives on (identify the task)
@@ -174,17 +174,18 @@ branch holds the git branch the work for this task lives on. Set it when you cut
 BLOCKERS:
 blockedByReference names the one task that has to land before this one can start, by its reference ("APRAS-001"). It may be any task in the project, on any board. Clear it by passing an empty string. A task cannot block itself, and a chain that would loop back on itself is rejected.
 
-THE TWO HALVES OF A TASK:
-A task has two separate bodies, shown as tabs in its card. Keep them apart.
+THE THREE PARTS OF A TASK:
+A task has three separate bodies, shown as tabs in its card. Keep them apart.
 - description: what must be true and why, for whoever decides whether this gets built. No code, no class or table names, no framework vocabulary, no file paths.
 - technicalNotes: what the implementer needs — the files and modules involved, what already exists to reuse, constraints and gotchas found while researching.
+- acceptanceCriteria: how anyone can tell it is done — a checklist of observable outcomes, one "- [ ] " item each, each checkable by a reviewer without reading the code. No implementation detail; that belongs in technicalNotes. Do not also repeat them as a heading inside description — the field is the one place they live.
 Every path in technicalNotes MUST be relative to the project root (src/kanban/kanban.service.ts), never absolute (/home/someone/projects/...). An absolute path leaks one machine's layout and is wrong for everyone else who clones the repo. The same goes for localhost URLs and personal directory names.
 
 EDITING A BODY IN PLACE:
 A body you did not just write belongs to whoever wrote it — patch it, do not replace it. Copy each find verbatim out of a fresh get_task rather than retyping it or reusing text from earlier in the conversation: a card someone has opened in the browser comes back through the editor's markdown serialiser, and its spacing, list markers and escaping may differ from what was originally sent. Include the heading above a line, or the line after it, when a bare bullet would match in more than one place. There is no insert-at-a-point mode: to add a line, put the line before it in find and repeat that line plus the new one in replace. Deleting a numbered item means renumbering the ones that follow, in the same call. If a find fails to match, re-read the body — never fall back to update_task, which would overwrite everything anyone else has changed since.
 
 DESCRIPTION & COMMENT FORMATTING:
-Task descriptions, technical notes, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
+Task descriptions, technical notes, acceptance criteria, and comments are displayed in a BlockNote rich-text editor. Write them as GitHub-Flavored Markdown — the editor parses that markdown into blocks, so anything outside the syntax below (raw HTML, footnotes, nested tables, LaTeX) is dropped or flattened to plain text. Supported syntax:
 
 HEADINGS:
 # H1 (top-level)    ## H2 (section)    ### H3 (subsection)
@@ -219,8 +220,8 @@ DIVIDER:
 ---
 
 BEST PRACTICES:
-- Give every non-trivial task a structured description: a short overview paragraph, then ## sections such as Overview, Acceptance Criteria, Notes.
-- Use checklists for acceptance criteria and action items — they stay checkable in the editor.
+- Give every non-trivial task a structured description: a short overview paragraph, then ## sections such as Overview, Behaviour, Notes. Acceptance criteria have their own field — do not open a section for them here.
+- Write acceptanceCriteria as a "- [ ] " checklist; the items stay checkable in the editor. Use checklists for action items too.
 - Use tables for structured data (endpoints, config values, options).
 - Use fenced code blocks with a language for snippets, commands, and terminal output.
 - Separate blocks with a blank line; the parser needs it to end a list or paragraph.
@@ -259,12 +260,17 @@ BEST PRACTICES:
           description: {
             type: 'string',
             description:
-              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. The stakeholder-facing half — see THE TWO HALVES OF A TASK in the tool description.',
+              'Task description as GitHub-Flavored Markdown, rendered in a BlockNote rich-text editor. The stakeholder-facing body — see THE THREE PARTS OF A TASK in the tool description.',
           },
           technicalNotes: {
             type: 'string',
             description:
-              'The implementer-facing half of the task (optional for create_task, update_task), same markdown support as the description. Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+              'The implementer-facing body of the task (optional for create_task, update_task), same markdown support as the description. Files, modules, existing pieces to reuse, constraints. Every path relative to the project root, never absolute.',
+          },
+          acceptanceCriteria: {
+            type: 'string',
+            description:
+              'How anyone can tell the task is done (optional for create_task, update_task) — a markdown checklist of observable outcomes, one "- [ ] " item each, checkable without reading the code. No implementation detail.',
           },
           branch: {
             type: 'string',
@@ -283,9 +289,9 @@ BEST PRACTICES:
           },
           field: {
             type: 'string',
-            enum: ['description', 'technicalNotes'],
+            enum: ['description', 'technicalNotes', 'acceptanceCriteria'],
             description:
-              'Which body patch_task_body edits — the stakeholder-facing description or the implementer-facing technicalNotes.',
+              'Which body patch_task_body edits — the stakeholder-facing description, the implementer-facing technicalNotes, or the acceptanceCriteria checklist.',
           },
           edits: {
             type: 'array',
@@ -319,7 +325,7 @@ BEST PRACTICES:
 
 Each result carries the task's \`reference\`, so the follow-up is \`kanban_manage\` with action \`get_task\` and that reference.
 
-Written for natural language: describe the concept you are looking for ("how do we avoid refetching the whole board", "the decision about token storage") rather than guessing keywords. Matches are made against the title, the description, the technical notes, and comments; \`sourceType\` on each result says which.
+Written for natural language: describe the concept you are looking for ("how do we avoid refetching the whole board", "the decision about token storage") rather than guessing keywords. Matches are made against the title, the description, the technical notes, the acceptance criteria, and comments; \`sourceType\` on each result says which.
 
 Two things to read carefully in the response:
 - \`indexedTaskCount\` — only tasks a human has indexed from the web UI are searchable. When this is 0 the project has nothing indexed at all, which is NOT the same as "no such task exists"; a \`hint\` explaining that comes back with it. Say so rather than reporting the task is missing.

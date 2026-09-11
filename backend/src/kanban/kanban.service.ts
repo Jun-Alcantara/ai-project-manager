@@ -82,6 +82,20 @@ export type TaskView = Omit<KanbanTask, 'blockedBy'> & {
   blockedBy: TaskBlocker | null;
 };
 
+/**
+ * The three bodies a task has, each paired with the block document it shadows.
+ * A markdown-only writer — the AI tools, MCP — always nulls the block document
+ * it writes past: that document is what the editor renders, and it is stale the
+ * moment the text behind it moves.
+ */
+const TASK_BODY_FIELDS = {
+  description: 'descriptionJson',
+  technicalNotes: 'technicalNotesJson',
+  acceptanceCriteria: 'acceptanceCriteriaJson',
+} as const;
+
+type TaskBodyField = keyof typeof TASK_BODY_FIELDS;
+
 /** One option in the "Blocked By" picker: every task in the project. */
 export interface ProjectTaskOption {
   id: string;
@@ -818,6 +832,8 @@ export class KanbanService implements OnModuleInit {
         descriptionJson: dto.descriptionJson ?? null,
         technicalNotes: dto.technicalNotes ?? null,
         technicalNotesJson: dto.technicalNotesJson ?? null,
+        acceptanceCriteria: dto.acceptanceCriteria ?? null,
+        acceptanceCriteriaJson: dto.acceptanceCriteriaJson ?? null,
         dueDate: dto.dueDate ?? null,
         blockedByTaskId: dto.blockedByTaskId ?? null,
         position,
@@ -855,16 +871,15 @@ export class KanbanService implements OnModuleInit {
         Object.entries(fields).filter(([, value]) => value !== undefined),
       ),
     );
-    // A markdown-only writer (the AI tools, MCP) has replaced the body, so the
+    // A markdown-only writer (the AI tools, MCP) has replaced a body, so the
     // stored block document is now stale — drop it and let the editor reparse.
-    if (dto.description !== undefined && dto.descriptionJson === undefined) {
-      task.descriptionJson = null;
-    }
-    if (
-      dto.technicalNotes !== undefined &&
-      dto.technicalNotesJson === undefined
-    ) {
-      task.technicalNotesJson = null;
+    // The editor itself always sends both halves, which is what keeps its own
+    // document alive through this.
+    for (const field of Object.keys(TASK_BODY_FIELDS) as TaskBodyField[]) {
+      const json = TASK_BODY_FIELDS[field];
+      if (dto[field] !== undefined && dto[json] === undefined) {
+        task[json] = null;
+      }
     }
     const saved = await this.taskRepo.save(task);
     // Omitted leaves the assignees alone; an empty array clears them. That
@@ -1503,6 +1518,7 @@ export class KanbanService implements OnModuleInit {
             title: params.title as string,
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
+            acceptanceCriteria: (params.acceptanceCriteria as string) ?? null,
             position,
           }),
         );
@@ -1523,23 +1539,22 @@ export class KanbanService implements OnModuleInit {
         }
         // Markdown-only writers: the stored block document is stale the moment
         // the text behind it changes, and it is what the editor renders.
-        if (params.description !== undefined) {
-          task.description = (params.description as string) ?? null;
-          task.descriptionJson = null;
-        }
-        if (params.technicalNotes !== undefined) {
-          task.technicalNotes = (params.technicalNotes as string) ?? null;
-          task.technicalNotesJson = null;
+        for (const field of Object.keys(TASK_BODY_FIELDS) as TaskBodyField[]) {
+          if (params[field] === undefined) continue;
+          task[field] = (params[field] as string) ?? null;
+          task[TASK_BODY_FIELDS[field]] = null;
         }
         const updated = await this.taskRepo.save(task);
         return JSON.stringify(updated);
       }
 
       case 'patch_task_body': {
-        const field = params.field as string;
-        if (field !== 'description' && field !== 'technicalNotes') {
+        const field = params.field as TaskBodyField;
+        if (!Object.prototype.hasOwnProperty.call(TASK_BODY_FIELDS, field)) {
           throw new BadRequestException(
-            `field must be "description" or "technicalNotes"; got ${JSON.stringify(params.field)}.`,
+            `field must be one of ${Object.keys(TASK_BODY_FIELDS)
+              .map((name) => `"${name}"`)
+              .join(', ')}; got ${JSON.stringify(params.field)}.`,
           );
         }
         if (!Array.isArray(params.edits)) {
@@ -1585,13 +1600,8 @@ export class KanbanService implements OnModuleInit {
           // Same reason as update_task above: the stored block document is
           // what the editor renders, and it is stale the moment the text
           // moves.
-          if (field === 'description') {
-            task.description = result.text;
-            task.descriptionJson = null;
-          } else {
-            task.technicalNotes = result.text;
-            task.technicalNotesJson = null;
-          }
+          task[field] = result.text;
+          task[TASK_BODY_FIELDS[field]] = null;
           const patched = await manager.save(task);
           // Deliberately not the whole row: returning the full body invites
           // the caller to hold it in context and send it back, which is the

@@ -45,9 +45,9 @@ const scenarios = [
 
 const practices = [
   {
-    title: "Keep the two halves of a ticket clean",
+    title: "Keep the three parts of a ticket clean",
     description:
-      "A stakeholder-readable description, and implementer-facing technical notes. Nothing technical leaks upward; nothing requirement-shaped gets restated downward.",
+      "A stakeholder-readable description, implementer-facing technical notes, and acceptance criteria as a checklist anyone can sign off. Nothing technical leaks upward; nothing requirement-shaped gets restated downward.",
   },
   {
     title: "Keep every path relative to the project root",
