@@ -452,17 +452,26 @@ export interface KanbanComment {
   } | null;
 }
 
+/** What a notice in the inbox is about. The bell's headline switches on it. */
+export type AppNotificationType =
+  | "comment_mention"
+  | "task_assigned"
+  | "task_status_changed";
+
 /** One notice in the sidebar inbox. */
 export interface AppNotification {
   id: string;
-  type: "comment_mention";
+  type: AppNotificationType;
   projectId: string;
   boardId: string;
   taskId: string;
+  /** Only ever set for `comment_mention`, and null there once it is deleted. */
   commentId: string | null;
   actorName: string;
   taskReference: string | null;
   taskTitle: string;
+  /** A detail line whose meaning depends on `type` — the comment's lead-in,
+   * the card's column, or `From → To`. Rendered as plain text either way. */
   excerpt: string;
   readAt: string | null;
   createdAt: string;

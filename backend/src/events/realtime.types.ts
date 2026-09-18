@@ -1,3 +1,4 @@
+import type { NotificationType } from '../entities/notification.entity';
 import type { CommentWithUser } from '../kanban/kanban.service';
 
 /** Everything pushed down a board's stream. Discriminated on `type`. */
@@ -21,7 +22,7 @@ export type UserEvent = {
 
 export interface NotificationView {
   id: string;
-  type: 'comment_mention';
+  type: NotificationType;
   projectId: string;
   boardId: string;
   taskId: string;

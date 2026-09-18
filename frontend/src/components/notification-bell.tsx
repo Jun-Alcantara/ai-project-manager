@@ -30,6 +30,25 @@ function hrefFor(notification: AppNotification): string {
 }
 
 /**
+ * What the actor did, to follow their name: "Jun Alcantara moved your card".
+ *
+ * The fallback matters — the backend can file a kind this build has never heard
+ * of, and a notice that reads a little flatly beats a row with a hole in it.
+ */
+function headlineFor(notification: AppNotification): string {
+  switch (notification.type) {
+    case "task_assigned":
+      return "assigned you a card";
+    case "task_status_changed":
+      return "moved your card";
+    case "comment_mention":
+      return "mentioned you";
+    default:
+      return "updated a card";
+  }
+}
+
+/**
  * Raises a desktop notification, but only for someone who has already allowed
  * them. Permission is never requested from here — a prompt that appears
  * because a teammate typed your name is exactly the kind a browser teaches
@@ -45,11 +64,13 @@ function raiseBrowserNotification(notification: AppNotification) {
 
   try {
     const shown = new window.Notification(
-      `${notification.actorName} mentioned you`,
+      `${notification.actorName} ${headlineFor(notification)}`,
       {
         body: `${label}\n${notification.excerpt}`,
-        // Replaces rather than stacks when several land on the same card.
-        tag: `mention-${notification.taskId}`,
+        // Replaces rather than stacks when several of the same kind land on one
+        // card. Keyed by kind as well, so being given a card and then watching
+        // it move are two notices rather than one overwriting the other.
+        tag: `${notification.type}-${notification.taskId}`,
       },
     );
     shown.onclick = () => {
@@ -196,7 +217,8 @@ export function NotificationBell() {
           {canAskPermission && (
             <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-secondary px-3 py-2">
               <p className="text-[11px] text-muted">
-                Get a desktop notification when someone mentions you.
+                Get a desktop notification when someone mentions you or changes
+                one of your cards.
               </p>
               <Button
                 size="sm"
@@ -228,7 +250,7 @@ export function NotificationBell() {
                     <span className="font-medium">
                       {notification.actorName}
                     </span>{" "}
-                    mentioned you
+                    {headlineFor(notification)}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] font-medium text-muted">
                     {notification.taskReference

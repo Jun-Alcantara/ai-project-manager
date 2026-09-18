@@ -11,10 +11,17 @@ import { User } from './user.entity';
 import { Project } from './project.entity';
 
 /**
- * Only one kind today. Named rather than implied so the inbox can grow a second
- * one without every reader having to guess what it is looking at.
+ * What a notice is about. Named rather than implied because the column stores
+ * the bare string and every reader — the bell's headline, the desktop
+ * notification's title — switches on it.
+ *
+ * The column is a plain `character varying` with no constraint, so a new kind
+ * costs no migration. What it does cost is a headline in `notification-bell.tsx`
+ * and a Slack text in `SlackNotifierService`; a kind that reaches the inbox
+ * without either reads as a blank row.
  */
-export type NotificationType = 'comment_mention';
+export type NotificationType =
+  'comment_mention' | 'task_assigned' | 'task_status_changed';
 
 /**
  * One entry in a person's in-app inbox. Deliberately denormalized: the notice
@@ -57,7 +64,10 @@ export class Notification {
   @Column({ type: 'varchar' })
   taskId: string;
 
-  /** Null once the comment is deleted — the notice outlives what it points at. */
+  /**
+   * Null once the comment is deleted — the notice outlives what it points at —
+   * and null from the start for the kinds that are not about a comment at all.
+   */
   @Column({ type: 'varchar', nullable: true })
   commentId: string | null;
 
@@ -71,7 +81,12 @@ export class Notification {
   @Column({ type: 'varchar' })
   taskTitle: string;
 
-  /** A short plain-text lead-in, so the sidebar shows the gist without a fetch. */
+  /**
+   * A short plain-text detail line, so the sidebar shows the gist without a
+   * fetch. What it holds depends on `type`: the comment's lead-in for
+   * `comment_mention`, the card's column (and due date, if it has one) for
+   * `task_assigned`, and `From → To` for `task_status_changed`.
+   */
   @Column({ type: 'text' })
   excerpt: string;
 

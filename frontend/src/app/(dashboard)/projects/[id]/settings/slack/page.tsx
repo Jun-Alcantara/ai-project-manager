@@ -400,7 +400,8 @@ function SlackNotificationCard({ projectId }: { projectId: string }) {
       <Card.Header>
         <Card.Title>Slack Notification</Card.Title>
         <Card.Description>
-          Where this project sends you a Slack DM when someone mentions you.
+          Where this project sends you a Slack DM when someone mentions you,
+          gives you a card, or moves one you are assigned to.
         </Card.Description>
       </Card.Header>
       <Card.Content className="space-y-4">
@@ -438,7 +439,7 @@ function SlackNotificationCard({ projectId }: { projectId: string }) {
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">
                   {status.dmEnabled
-                    ? "You'll get Slack DMs for mentions"
+                    ? "You'll get Slack DMs for mentions and your cards"
                     : "Slack DMs are turned off"}
                 </p>
                 <p className="mt-1 break-words text-xs text-muted">
@@ -463,7 +464,8 @@ function SlackNotificationCard({ projectId }: { projectId: string }) {
                   <Switch.Thumb />
                 </Switch.Control>
                 <span className={isBusy ? "opacity-50" : ""}>
-                  Notify me by Slack DM when I&apos;m mentioned
+                  Notify me by Slack DM about mentions, assignments and status
+                  changes
                 </span>
               </Switch.Content>
             </Switch>

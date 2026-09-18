@@ -25,14 +25,24 @@ export type SlackEmailLookup =
   | { outcome: 'not_found' }
   | { outcome: 'unavailable' };
 
-export interface MentionDmPayload {
+/**
+ * One DM about one card. Every kind of notice carries the same thing — who did
+ * it, which card, and a single line of detail — so they share a payload and
+ * differ only in the verb phrase, built in `taskText`.
+ */
+export interface TaskDmPayload {
   projectId: string;
   boardId: string;
   taskId: string;
   actorName: string;
   taskReference: string | null;
   taskTitle: string;
-  excerpt: string;
+  /**
+   * The detail line, rendered as a blockquote under the headline: a comment's
+   * lead-in, a card's column, or `From → To`. The caller composes it, so the
+   * DM and the inbox row it accompanies always read the same.
+   */
+  detail: string;
 }
 
 /**
@@ -192,7 +202,39 @@ export class SlackNotifierService {
   async sendMentionDm(
     userId: string,
     accountEmail: string,
-    payload: MentionDmPayload,
+    payload: TaskDmPayload,
+  ): Promise<void> {
+    await this.sendTaskDm(userId, accountEmail, payload, 'mentioned you in');
+  }
+
+  /** Sends one "you were given this card" DM. Never throws. */
+  async sendAssignedDm(
+    userId: string,
+    accountEmail: string,
+    payload: TaskDmPayload,
+  ): Promise<void> {
+    await this.sendTaskDm(userId, accountEmail, payload, 'assigned you');
+  }
+
+  /** Sends one "your card changed status" DM. Never throws. */
+  async sendStatusChangeDm(
+    userId: string,
+    accountEmail: string,
+    payload: TaskDmPayload,
+  ): Promise<void> {
+    await this.sendTaskDm(userId, accountEmail, payload, 'moved');
+  }
+
+  /**
+   * The one delivery path behind all three. Never throws: every caller fires it
+   * without awaiting, off the back of a board write, so a Slack outage has to
+   * be a logged warning rather than a failed assignment or move.
+   */
+  private async sendTaskDm(
+    userId: string,
+    accountEmail: string,
+    payload: TaskDmPayload,
+    verb: string,
   ): Promise<void> {
     try {
       const target = await this.resolveDeliveryTarget(
@@ -205,20 +247,29 @@ export class SlackNotifierService {
       await this.postDirectMessage(
         this.clientFor(target.workspace),
         target.slackUserId,
-        this.mentionText(payload),
+        this.taskText(payload, verb),
       );
     } catch (err) {
       this.logger.warn(
-        `Mention DM to user ${userId} failed: ${this.slackErrorCode(err)}`,
+        `Task DM to user ${userId} failed: ${this.slackErrorCode(err)}`,
       );
     }
   }
 
   /**
    * Slack mrkdwn, which is not markdown: links are `<url|label>`, and bold is
-   * a single asterisk. `>` opens a blockquote for the comment excerpt.
+   * a single asterisk. `>` opens a blockquote for the detail line, and a
+   * multi-line detail needs the marker repeated or the quote closes early.
    */
-  private mentionText(payload: MentionDmPayload): string {
+  private taskText(payload: TaskDmPayload, verb: string): string {
+    return (
+      `*${payload.actorName}* ${verb} ${this.taskLink(payload)}\n` +
+      `>${payload.detail.replace(/\n/g, '\n>')}`
+    );
+  }
+
+  /** A card as one mrkdwn link: `<deep link|UNITY-066 Some title>`. */
+  private taskLink(payload: TaskDmPayload): string {
     const frontendUrl = this.configService
       .get<string>('FRONTEND_URL', 'http://localhost:3000')
       .replace(/\/+$/, '');
@@ -227,10 +278,7 @@ export class SlackNotifierService {
       ? `${payload.taskReference} ${payload.taskTitle}`
       : payload.taskTitle;
 
-    return (
-      `*${payload.actorName}* mentioned you in <${url}|${this.escape(label)}>\n` +
-      `>${payload.excerpt.replace(/\n/g, '\n>')}`
-    );
+    return `<${url}|${this.escape(label)}>`;
   }
 
   /** The three characters Slack reads as markup inside a link label. */
