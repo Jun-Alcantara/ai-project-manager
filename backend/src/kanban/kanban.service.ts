@@ -842,6 +842,13 @@ export class KanbanService implements OnModuleInit {
     // After the task row, because the join rows need its id.
     if (dto.assigneeUserIds?.length) {
       await this.setAssignees(task.id, dto.assigneeUserIds);
+      await this.announceAssignment(
+        projectId,
+        boardId,
+        task,
+        dto.assigneeUserIds,
+        userId,
+      );
     }
     return (await this.toTaskViews([task]))[0];
   }
@@ -885,7 +892,18 @@ export class KanbanService implements OnModuleInit {
     // Omitted leaves the assignees alone; an empty array clears them. That
     // distinction is why this tests `undefined` rather than truthiness.
     if (assigneeUserIds !== undefined) {
+      // Read before the write: `setAssignees` is delete-then-insert, so once it
+      // has run there is no record of who was already on the card — and only
+      // the people newly added should hear about it.
+      const before = await this.assigneeUserIds(taskId);
       await this.setAssignees(taskId, assigneeUserIds);
+      await this.announceAssignment(
+        projectId,
+        boardId,
+        saved,
+        [...new Set(assigneeUserIds)].filter((id) => !before.includes(id)),
+        userId,
+      );
     }
     return (await this.toTaskViews([saved]))[0];
   }
@@ -900,9 +918,23 @@ export class KanbanService implements OnModuleInit {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     await this.findColumn(boardId, dto.columnId);
+    // Captured before the overwrite, because a drag that only reorders sends
+    // the column the card is already in — and that is not a status change.
+    const fromColumnId = task.columnId;
     task.columnId = dto.columnId;
     task.position = dto.position;
-    return this.taskRepo.save(task);
+    const saved = await this.taskRepo.save(task);
+    if (fromColumnId !== dto.columnId) {
+      await this.announceStatusChange(
+        projectId,
+        boardId,
+        saved,
+        fromColumnId,
+        dto.columnId,
+        userId,
+      );
+    }
+    return saved;
   }
 
   async removeTask(
@@ -1055,6 +1087,101 @@ export class KanbanService implements OnModuleInit {
         }`,
       );
     }
+  }
+
+  /**
+   * Files a notice for each person newly put on a card.
+   *
+   * Best-effort, like `announceComment`, and for the same reason: an inbox that
+   * misbehaves must not fail the save that has already happened. The actor is
+   * dropped inside `notifyAssigned`, so assigning something to yourself is
+   * silent.
+   */
+  private async announceAssignment(
+    projectId: string,
+    boardId: string,
+    task: KanbanTask,
+    addedUserIds: string[],
+    actorUserId: string | null,
+    agentName: string | null = null,
+  ): Promise<void> {
+    if (addedUserIds.length === 0) return;
+
+    try {
+      await this.notifications.notifyAssigned(addedUserIds, actorUserId, {
+        projectId,
+        boardId,
+        taskId: task.id,
+        actorName: await this.actorName(actorUserId, agentName),
+        taskReference: task.reference,
+        taskTitle: task.title,
+        columnName: await this.columnNameFor(task.columnId),
+        dueDate: task.dueDate,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not file assignment notices for task ${task.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Files a notice for each assignee of a card that has changed column.
+   *
+   * Takes column ids rather than names so that resolving them happens in here,
+   * under the same catch as everything else — a card that has moved must not
+   * fail its request because a notice could not be worded.
+   */
+  private async announceStatusChange(
+    projectId: string,
+    boardId: string,
+    task: KanbanTask,
+    fromColumnId: string,
+    toColumnId: string,
+    actorUserId: string | null,
+    agentName: string | null = null,
+  ): Promise<void> {
+    try {
+      const assignees = await this.assigneeUserIds(task.id);
+      if (assignees.length === 0) return;
+
+      await this.notifications.notifyStatusChange(assignees, actorUserId, {
+        projectId,
+        boardId,
+        taskId: task.id,
+        actorName: await this.actorName(actorUserId, agentName),
+        taskReference: task.reference,
+        taskTitle: task.title,
+        fromColumn: await this.columnNameFor(fromColumnId),
+        toColumn: await this.columnNameFor(toColumnId),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not file status notices for task ${task.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /** Who is on a task right now, as plain ids. */
+  private async assigneeUserIds(taskId: string): Promise<string[]> {
+    const rows = await this.taskAssigneeRepo.find({ where: { taskId } });
+    return rows.map((row) => row.userId);
+  }
+
+  /**
+   * A column's name, for a notice that has to read as prose.
+   *
+   * Falls back instead of throwing. Every caller passes a column id taken from
+   * a row that references it, so a miss should be impossible — and if one ever
+   * happens, a slightly vague notice beats a failed board write.
+   */
+  private async columnNameFor(columnId: string): Promise<string> {
+    const column = await this.columnRepo.findOne({ where: { id: columnId } });
+    return column?.name ?? 'Unknown';
   }
 
   /** How a comment's author is named in someone else's inbox. */
@@ -1626,6 +1753,7 @@ export class KanbanService implements OnModuleInit {
         const columnId = params.columnId as string;
         const task = await this.resolveTaskParam(projectId, params);
         await this.findColumnByBoard(columnId, task.boardId);
+        const fromColumnId = task.columnId;
         task.columnId = columnId;
         // Dropping it at the bottom is the sane default for a caller that only
         // said which column it belongs in.
@@ -1633,6 +1761,19 @@ export class KanbanService implements OnModuleInit {
           (sanitize(params.position) as number) ??
           (await this.nextTaskPosition(columnId));
         const updated = await this.taskRepo.save(task);
+        // The assignees hear about this one too, and the notice names whichever
+        // agent moved it rather than a person.
+        if (fromColumnId !== columnId) {
+          await this.announceStatusChange(
+            projectId,
+            task.boardId,
+            updated,
+            fromColumnId,
+            columnId,
+            userId ?? null,
+            agentName ?? null,
+          );
+        }
         return JSON.stringify(updated);
       }
 
