@@ -153,7 +153,8 @@ export function KanbanCommentComposer({
   }, [editor, isDocumentEmpty, onDraftChange]);
 
   /**
-   * Enter posts, Shift+Enter breaks the line, Cmd/Ctrl+Enter always posts.
+   * Enter posts, Shift+Enter breaks the line, Cmd/Ctrl+Enter always posts,
+   * and Tab takes whoever the `@` menu is offering.
    * Captured on the wrapper so it runs before ProseMirror's own binding.
    */
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -162,6 +163,28 @@ export function KanbanCommentComposer({
       onCancel();
       return;
     }
+    // Tab while the `@` menu is open takes the highlighted entry — the first
+    // one, unless the arrows have moved it. BlockNote listens for the menu's
+    // keys on the editor element itself and only answers to Enter there, so
+    // handing it the Enter it waits for reuses its own selection rather than
+    // keeping a second copy of which row is current.
+    if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      editor &&
+      document.querySelector(".bn-suggestion-menu")
+    ) {
+      event.preventDefault();
+      editor.domElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return;
+    }
+
     if (event.key !== "Enter" || event.shiftKey || !editor) return;
 
     if (event.metaKey || event.ctrlKey) {

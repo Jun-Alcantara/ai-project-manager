@@ -349,3 +349,26 @@ body {
     --chat-width: 0px !important;
   }
 }
+
+/* -----------------------------------------------------------------------------
+ * Mentions while they are being typed.
+ *
+ * A mention is stored as a link to `#mention-<uuid>` (see lib/mentions.ts), and
+ * a posted comment already renders that as an accent chip
+ * (components/markdown-content.tsx). Inside the editor it was still an ordinary
+ * anchor, which Tailwind's preflight paints the same colour as the text around
+ * it — so the name you had just picked looked like something you had typed.
+ * This gives the editor the same chip, so a mention reads as a person both
+ * before and after it is sent.
+ *
+ * Unlayered on purpose: preflight lives in `@layer base`, and anything outside
+ * a layer outranks it without needing `!important`.
+ * -------------------------------------------------------------------------- */
+.bn-editor a[href^="#mention-"] {
+  border-radius: 0.25rem;
+  background-color: var(--accent-soft);
+  padding: 0.125rem 0.25rem;
+  font-weight: 500;
+  color: var(--accent);
+  text-decoration: none;
+}
