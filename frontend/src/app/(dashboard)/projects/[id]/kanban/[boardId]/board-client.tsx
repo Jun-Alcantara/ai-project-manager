@@ -66,6 +66,7 @@ import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { EditableTaskTitle } from "@/components/kanban/task-title";
+import { CreateTaskModal } from "@/components/kanban/create-task-modal";
 import {
   KanbanCommentList,
   toThreads,
@@ -324,7 +325,6 @@ export default function KanbanBoardClient() {
   const [columnName, setColumnName] = useState("");
 
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
-  const [taskTitle, setTaskTitle] = useState("");
 
   // Detail modal: openTaskId drives it open, taskDetail carries the loaded
   // content (task, comments, subtasks, ancestor chain for the breadcrumb).
@@ -1381,8 +1381,6 @@ export default function KanbanBoardClient() {
     (columnId: string) => {
       const column = board?.columns.find((col) => col.id === columnId);
       if (!column) return;
-      setTaskTitle("");
-      setFormError(null);
       setTaskColumn(column);
     },
     [board],
@@ -1448,33 +1446,6 @@ export default function KanbanBoardClient() {
     } catch (err) {
       setGlobalError(
         err instanceof Error ? err.message : "Failed to delete column",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleCreateTask = async () => {
-    if (!taskColumn) return;
-    if (!taskTitle.trim()) {
-      setFormError("Please enter a task title.");
-      return;
-    }
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      // Creation only captures a title; the body is written in the detail
-      // modal, which opens on the new task as soon as it exists.
-      const created = await api.projects.createKanbanTask(projectId, boardId, {
-        columnId: taskColumn.id,
-        title: taskTitle.trim(),
-      });
-      await loadBoard();
-      setTaskColumn(null);
-      openTaskById(created.id);
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to create task",
       );
     } finally {
       setSubmitting(false);
@@ -1852,76 +1823,19 @@ export default function KanbanBoardClient() {
         </Modal.Container>
       </Modal.Backdrop>
 
-      <Modal.Backdrop
-        isOpen={!!taskColumn}
-        onOpenChange={(open) => {
-          if (!open) {
-            setTaskColumn(null);
-            setFormError(null);
-          }
+      <CreateTaskModal
+        column={taskColumn}
+        projectId={projectId}
+        boardId={boardId}
+        projectName={projectName}
+        boardName={board?.name ?? ""}
+        onClose={() => setTaskColumn(null)}
+        onCreated={async (taskId) => {
+          setTaskColumn(null);
+          await loadBoard();
+          openTaskById(taskId);
         }}
-      >
-        <Modal.Container placement="center">
-          {/* A single title field — the body is written in the detail modal. */}
-          <Modal.Dialog className="!w-[32rem] !max-w-[calc(var(--modal-vw)*0.9)] !p-0">
-            <Modal.CloseTrigger className="!top-3" />
-            <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-              <nav className="flex items-center gap-1.5 text-xs text-muted">
-                <span>{projectName || "Project"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span>{board?.name ?? "Board"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span className="text-foreground">{taskColumn?.name}</span>
-              </nav>
-              <Modal.Heading className="sr-only">
-                New task in {taskColumn?.name}
-              </Modal.Heading>
-            </Modal.Header>
-            <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
-              <div className="flex flex-col gap-4 p-6">
-                <TextField
-                  fullWidth
-                  name="taskTitle"
-                  value={taskTitle}
-                  onChange={(value) => {
-                    setTaskTitle(value);
-                    if (formError) setFormError(null);
-                  }}
-                  isInvalid={!!formError}
-                >
-                  <Label>Title</Label>
-                  <Input
-                    placeholder="What needs to be done?"
-                    className="border border-border"
-                    autoComplete="off"
-                    autoFocus
-                    onKeyDown={(event) => {
-                      // The only field in the form, so Enter should submit it.
-                      if (event.key === "Enter" && !submitting) {
-                        event.preventDefault();
-                        void handleCreateTask();
-                      }
-                    }}
-                  />
-                  {formError && <FieldError>{formError}</FieldError>}
-                </TextField>
-              </div>
-            </Modal.Body>
-            <Modal.Footer className="px-6 pb-6 pt-4">
-              <Button slot="close" variant="secondary" isDisabled={submitting}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                isPending={submitting}
-                onPress={handleCreateTask}
-              >
-                {submitting ? "Creating..." : "Create Task"}
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+      />
 
       <Modal.Backdrop
         isOpen={!!openTaskId}

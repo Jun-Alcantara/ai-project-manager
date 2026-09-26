@@ -1101,6 +1101,28 @@ export const api = {
       );
     },
 
+    /**
+     * Writes a task title, description and acceptance criteria from a rough
+     * note. Creates nothing — the caller decides whether to keep the draft.
+     */
+    draftKanbanTask(
+      projectId: string,
+      data: {
+        brief: string;
+        attachments?: { url: string; name: string }[];
+      },
+    ) {
+      return request<{
+        title: string;
+        description: string;
+        technicalNotes: string;
+        acceptanceCriteria: string;
+      }>(`/api/projects/${projectId}/kanban/task-draft`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
     createKanbanTask(
       projectId: string,
       boardId: string,
