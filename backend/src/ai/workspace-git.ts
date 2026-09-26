@@ -10,6 +10,9 @@ const logger = new Logger('WorkspaceGit');
 /** Git is only ever asked cheap, local questions here, so this is generous. */
 const GIT_TIMEOUT_MS = 60_000;
 
+/** Written at the workspace root by the clone service; not ours to delete. */
+const CLONE_MANIFEST = '.clone-session.json';
+
 /** Tried in order when a repository has no `origin/HEAD` to read a default off. */
 const FALLBACK_DEFAULT_BRANCHES = ['main', 'master'];
 
@@ -236,6 +239,193 @@ export async function checkoutTaskBranch(
     );
     logger.log(
       `${workspaceRoot}/${repo}: on "${result.branch ?? 'unknown'}"` +
+        (result.error ? ` (${result.error})` : ''),
+    );
+    results.push(result);
+  }
+  return results;
+}
+
+export interface RepoSync {
+  /** Path relative to the workspace root — "." for the repo cloned at the root. */
+  repo: string;
+  /** The branch left checked out, or null when nothing could be. */
+  branch: string | null;
+  /** True when the clone was moved onto the remote's current tip. */
+  upToDate: boolean;
+  /** Set when a step failed; the run continues on whatever is checked out. */
+  error?: string;
+}
+
+/**
+ * Returns a repository to a pristine copy of its default branch: discards
+ * local edits, removes untracked files, then fast-forwards onto the remote.
+ *
+ * These clones exist to be read, never edited, so anything in the working tree
+ * is either a leftover from an interrupted run or a branch checked out for an
+ * older question. Both are noise the next reader should not inherit.
+ */
+/**
+ * Fetches a branch into `FETCH_HEAD` instead of into its local ref.
+ *
+ * The `branch:branch` refspec the checkout path uses cannot be aimed at the
+ * branch that is currently checked out — git refuses outright — and that is
+ * exactly the branch this path is always on.
+ */
+async function fetchToFetchHead(
+  cwd: string,
+  branch: string,
+  authForRemote?: RemoteAuthResolver,
+): Promise<boolean> {
+  if (authForRemote) {
+    const origin = await originUrl(cwd);
+    const authed = origin ? await authForRemote(origin) : null;
+    if (authed) {
+      try {
+        await git(cwd, ['fetch', '--depth', '1', authed, branch]);
+        return true;
+      } catch {
+        // Fall through: a public repo still fetches without credentials.
+      }
+    }
+  }
+
+  try {
+    await git(cwd, ['fetch', '--depth', '1', 'origin', branch]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncOne(
+  workspaceRoot: string,
+  repo: string,
+  authForRemote?: RemoteAuthResolver,
+): Promise<RepoSync> {
+  const cwd = path.join(workspaceRoot, repo);
+
+  // Heals workspaces cloned before origin stopped carrying the token.
+  await sanitizeOrigin(cwd);
+
+  // Before the checkout, not after: a dirty tree is the usual reason a branch
+  // switch fails, and the whole point here is that nothing local is worth
+  // keeping. `-fd` and not `-fdx` — ignored files are `node_modules` and the
+  // like, which are expensive to lose and never the thing in the way.
+  //
+  // The exclusions are the clone service's own bookkeeping, which it writes
+  // into the workspace root — and the root is where the primary repo is
+  // cloned, so to git they are untracked files sitting in a repository. Wiping
+  // them leaves the project's clone status unreadable in the UI.
+  for (const args of [
+    ['reset', '--hard'],
+    ['clean', '-fd', '-e', CLONE_MANIFEST, '-e', '*.log'],
+  ]) {
+    try {
+      await git(cwd, args);
+    } catch (err) {
+      logger.warn(
+        `${repo}: git ${args[0]} failed — ${
+          err instanceof Error ? err.message.split('\n')[0] : 'git failed'
+        }`,
+      );
+    }
+  }
+
+  const branch = await defaultBranch(cwd);
+  if (!branch) {
+    return {
+      repo,
+      branch: null,
+      upToDate: false,
+      error: 'No default branch could be resolved in this repository.',
+    };
+  }
+
+  const fetched = await fetchToFetchHead(cwd, branch, authForRemote);
+
+  try {
+    await git(cwd, ['checkout', branch]);
+  } catch {
+    // The remote's default branch with no local ref — a shallow clone cut on
+    // some other branch. FETCH_HEAD is that branch, so create it from there.
+    if (!fetched) {
+      const current = await git(cwd, [
+        'rev-parse',
+        '--abbrev-ref',
+        'HEAD',
+      ]).catch(() => null);
+      return {
+        repo,
+        branch: current,
+        upToDate: false,
+        error: `Could not check out "${branch}" and could not reach origin.`,
+      };
+    }
+    try {
+      await git(cwd, ['checkout', '-B', branch, 'FETCH_HEAD']);
+      return { repo, branch, upToDate: true };
+    } catch (err) {
+      const current = await git(cwd, [
+        'rev-parse',
+        '--abbrev-ref',
+        'HEAD',
+      ]).catch(() => null);
+      return {
+        repo,
+        branch: current,
+        upToDate: false,
+        error: `Could not check out "${branch}": ${
+          err instanceof Error ? err.message.split('\n')[0] : 'git failed'
+        }`,
+      };
+    }
+  }
+
+  if (!fetched) {
+    return {
+      repo,
+      branch,
+      upToDate: false,
+      error: `Could not reach origin; reading "${branch}" as last cloned.`,
+    };
+  }
+
+  // `reset --hard` rather than `pull`: the clones are shallow, and a merge or
+  // rebase on a shallow history is exactly the thing that leaves one wedged.
+  try {
+    await git(cwd, ['reset', '--hard', 'FETCH_HEAD']);
+    return { repo, branch, upToDate: true };
+  } catch (err) {
+    return {
+      repo,
+      branch,
+      upToDate: false,
+      error: `Fetched but could not fast-forward: ${
+        err instanceof Error ? err.message.split('\n')[0] : 'git failed'
+      }`,
+    };
+  }
+}
+
+/**
+ * Cleans every repository in the workspace and puts it on the latest default
+ * branch. Never throws: the caller reads the report and carries on.
+ */
+export async function syncWorkspaceToDefault(
+  workspaceRoot: string,
+  authForRemote?: RemoteAuthResolver,
+): Promise<RepoSync[]> {
+  const repos = findRepositories(workspaceRoot);
+  const results: RepoSync[] = [];
+
+  // Sequential: two clones of the same repo would contend, and there are two
+  // of them at most.
+  for (const repo of repos) {
+    const result = await syncOne(workspaceRoot, repo, authForRemote);
+    logger.log(
+      `${workspaceRoot}/${repo}: synced to "${result.branch ?? 'unknown'}"` +
+        (result.upToDate ? ' (latest)' : '') +
         (result.error ? ` (${result.error})` : ''),
     );
     results.push(result);
