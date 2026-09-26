@@ -31,6 +31,41 @@ export class KanbanTaskComment {
   @JoinColumn({ name: 'taskId' })
   task: KanbanTask;
 
+  /**
+   * The comment this one answers, or null when it opens a thread.
+   *
+   * An adjacency list, so the shape is a tree of any depth. Today the service
+   * refuses a reply to anything whose `depth` is already 1, which is the whole
+   * of the one-level rule — lifting it later needs no migration.
+   */
+  @Index('IDX_kanban_task_comments_parentCommentId')
+  @Column({ type: 'uuid', nullable: true })
+  parentCommentId: string | null;
+
+  @ManyToOne(() => KanbanTaskComment, { onDelete: 'CASCADE', nullable: true })
+  @JoinColumn({ name: 'parentCommentId' })
+  parent: KanbanTaskComment | null;
+
+  /**
+   * The comment that opened the thread this one belongs to — itself, for a
+   * top-level comment.
+   *
+   * Denormalized on purpose. `parentCommentId` alone can only be walked one
+   * hop at a time, so pulling a deep conversation would cost a query per
+   * level; this makes it one indexed read no matter how deep the tree gets.
+   */
+  @Index('IDX_kanban_task_comments_rootCommentId')
+  @Column({ type: 'uuid', nullable: true })
+  rootCommentId: string | null;
+
+  /**
+   * How far down the tree this sits: 0 opens a thread, 1 answers one. Stored
+   * rather than derived so the depth cap is a column read, and so the client
+   * can indent without reconstructing the tree first.
+   */
+  @Column({ type: 'int', default: 0 })
+  depth: number;
+
   @Column({ type: 'varchar', nullable: true })
   userId: string | null;
 

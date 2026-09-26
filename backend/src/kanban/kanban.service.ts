@@ -53,6 +53,13 @@ const MAX_PREFIX_LENGTH = 5;
 /** Used when a project name has no letters or digits to take initials from. */
 const FALLBACK_PREFIX = 'TASK';
 
+/**
+ * How deep a comment thread is allowed to go: a comment can be answered, a
+ * reply cannot. The columns behind it impose no limit at all, so raising this
+ * is the only change a deeper thread needs on the write side.
+ */
+const MAX_COMMENT_DEPTH = 1;
+
 /** The assignee fields safe to expose — never the raw User row. */
 export interface TaskAssignee {
   id: string;
@@ -145,6 +152,12 @@ export interface TaskWithDetails {
 export interface CommentWithUser {
   id: string;
   taskId: string;
+  /** The comment this one answers, or null when it opens a thread. */
+  parentCommentId: string | null;
+  /** The comment that opened the thread — itself, for a top-level comment. */
+  rootCommentId: string | null;
+  /** 0 opens a thread, 1 answers one. Nothing deeper is accepted today. */
+  depth: number;
   userId: string | null;
   /** Set when the comment came from an agent: the name of its MCP token. */
   agentName: string | null;
@@ -1011,11 +1024,56 @@ export class KanbanService implements OnModuleInit {
     };
   }
 
+  /**
+   * Works out where a new comment sits in the thread, given what it is
+   * answering.
+   *
+   * This is the whole of the one-level rule. The table is a plain adjacency
+   * list and the columns allow any depth, so lifting the limit means widening
+   * the check below — nothing about the stored shape has to change.
+   */
+  private async placeInThread(
+    taskId: string,
+    parentCommentId: string | undefined,
+  ): Promise<
+    Pick<KanbanTaskComment, 'parentCommentId' | 'rootCommentId' | 'depth'>
+  > {
+    if (!parentCommentId) {
+      // rootCommentId is filled in by the caller once the row has an id.
+      return { parentCommentId: null, rootCommentId: null, depth: 0 };
+    }
+
+    const parent = await this.commentRepo.findOne({
+      where: { id: parentCommentId, taskId },
+    });
+    if (!parent) {
+      throw new NotFoundException(
+        'The comment being replied to was not found.',
+      );
+    }
+    if (parent.depth >= MAX_COMMENT_DEPTH) {
+      throw new BadRequestException(
+        'You can reply to a comment, but not to a reply.',
+      );
+    }
+
+    return {
+      parentCommentId: parent.id,
+      // Falls back to the parent's own id for a comment written before this
+      // column existed, whose backfilled root is itself anyway.
+      rootCommentId: parent.rootCommentId ?? parent.id,
+      depth: parent.depth + 1,
+    };
+  }
+
   /** The only place a comment row becomes a comment the client can see. */
   private toCommentView(comment: KanbanTaskComment): CommentWithUser {
     return {
       id: comment.id,
       taskId: comment.taskId,
+      parentCommentId: comment.parentCommentId,
+      rootCommentId: comment.rootCommentId,
+      depth: comment.depth,
       userId: comment.userId,
       agentName: comment.agentName,
       content: comment.content,
@@ -1067,6 +1125,15 @@ export class KanbanService implements OnModuleInit {
     });
 
     const mentioned = mentionedUserIds(comment.content);
+    await this.notifyReplyTarget(
+      projectId,
+      boardId,
+      task,
+      comment,
+      actorName,
+      mentioned,
+    );
+
     if (mentioned.length === 0) return;
 
     try {
@@ -1083,6 +1150,61 @@ export class KanbanService implements OnModuleInit {
     } catch (err) {
       this.logger.warn(
         `Could not file mention notices for comment ${comment.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Tells whoever wrote a comment that it has been answered.
+   *
+   * Three people never get this notice:
+   *
+   * - the AI, which has no inbox — a parent with no `userId` came from an
+   *   agent, and `@ai` is how you actually reach it;
+   * - whoever wrote the reply, since answering yourself is not news (`fanOut`
+   *   drops the actor as well, so this is belt and braces);
+   * - anyone the reply already names, who is getting the mention notice
+   *   instead. Two notices for one reply is worse than the more specific one
+   *   alone.
+   *
+   * Best-effort, like everything else `announceComment` does: the comment has
+   * already saved, and an inbox that misbehaves must not fail that write.
+   */
+  private async notifyReplyTarget(
+    projectId: string,
+    boardId: string,
+    task: KanbanTask,
+    comment: CommentWithUser,
+    actorName: string,
+    mentioned: string[],
+  ): Promise<void> {
+    if (!comment.parentCommentId) return;
+
+    const parent = await this.commentRepo.findOne({
+      where: { id: comment.parentCommentId },
+    });
+    const author = parent?.userId ?? null;
+    if (!author || author === comment.userId) return;
+    if (mentioned.includes(author.toLowerCase())) return;
+
+    try {
+      await this.notifications.notifyReply([author], comment.userId, {
+        projectId,
+        boardId,
+        taskId: task.id,
+        // The reply, not the comment being answered — the inbox link opens the
+        // thread by looking at what this reply hangs off.
+        commentId: comment.id,
+        actorName,
+        taskReference: task.reference,
+        taskTitle: task.title,
+        excerpt: toExcerpt(comment.content),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not file a reply notice for comment ${comment.id}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
@@ -1200,14 +1322,22 @@ export class KanbanService implements OnModuleInit {
   ): Promise<CommentWithUser> {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
+    const placement = await this.placeInThread(taskId, dto.parentCommentId);
     const comment = await this.commentRepo.save(
       this.commentRepo.create({
         taskId,
         userId,
         content: dto.content,
         contentJson: dto.contentJson ?? null,
+        ...placement,
       }),
     );
+    // A top-level comment is the root of its own thread, which it cannot know
+    // until it has an id.
+    if (!comment.rootCommentId) {
+      comment.rootCommentId = comment.id;
+      await this.commentRepo.save(comment);
+    }
 
     const view = await this.loadCommentView(comment.id);
     await this.announceComment(

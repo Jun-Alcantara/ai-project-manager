@@ -253,7 +253,10 @@ export function KanbanCommentComposer({
 
   return (
     <div
-      className="rounded-md border border-border bg-background focus-within:border-primary"
+      // `bg-surface`, the same as a comment card: the column behind it is
+      // painted darker than the panel now, and on that ground a box the
+      // colour of the background had no edge to speak of.
+      className="rounded-md border border-border bg-surface focus-within:border-primary"
       onKeyDownCapture={handleKeyDown}
     >
       {/* The composer starts exactly one line tall and grows with what is
@@ -278,7 +281,12 @@ export function KanbanCommentComposer({
           // three-line comment box it is just a gap under the caret, and the
           // whole surface is already one click away. The task bodies keep
           // theirs — this only turns it off here.
-          className="[&_.bn-editor]:!bg-transparent [&_.bn-editor]:!px-3 [&_.bn-editor]:!py-2 [&_.bn-trailing-block]:!h-0"
+          //
+          // The size override is on `.bn-editor` because BlockNote's own
+          // `.bn-default-styles` puts a hard 16px there, which is a page
+          // editor's size, not a comment box's. 14px is what a posted comment
+          // renders at, so the words do not change size when they are sent.
+          className="[&_.bn-editor]:!bg-transparent [&_.bn-editor]:!px-3 [&_.bn-editor]:!py-2 [&_.bn-editor]:!text-[14px] [&_.bn-trailing-block]:!h-0"
           formattingToolbar
           linkToolbar
           slashMenu

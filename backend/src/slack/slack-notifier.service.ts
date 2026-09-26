@@ -207,6 +207,15 @@ export class SlackNotifierService {
     await this.sendTaskDm(userId, accountEmail, payload, 'mentioned you in');
   }
 
+  /** Sends one "somebody answered your comment" DM. Never throws. */
+  async sendReplyDm(
+    userId: string,
+    accountEmail: string,
+    payload: TaskDmPayload,
+  ): Promise<void> {
+    await this.sendTaskDm(userId, accountEmail, payload, 'replied to you in');
+  }
+
   /** Sends one "you were given this card" DM. Never throws. */
   async sendAssignedDm(
     userId: string,
