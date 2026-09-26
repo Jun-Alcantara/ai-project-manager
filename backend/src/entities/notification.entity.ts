@@ -21,7 +21,7 @@ import { Project } from './project.entity';
  * without either reads as a blank row.
  */
 export type NotificationType =
-  'comment_mention' | 'task_assigned' | 'task_status_changed';
+  'comment_mention' | 'comment_reply' | 'task_assigned' | 'task_status_changed';
 
 /**
  * One entry in a person's in-app inbox. Deliberately denormalized: the notice

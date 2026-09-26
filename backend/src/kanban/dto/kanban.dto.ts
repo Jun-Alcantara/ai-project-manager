@@ -215,6 +215,17 @@ export class CreateTaskCommentDto {
   @IsOptional()
   @IsArray()
   contentJson?: unknown[];
+
+  /**
+   * The comment this one answers. Absent means it opens a thread.
+   *
+   * Only a top-level comment can be answered today — the service rejects a
+   * reply to a reply — but the column behind this is a plain adjacency list,
+   * so the restriction is a rule rather than a shape.
+   */
+  @IsOptional()
+  @IsUUID()
+  parentCommentId?: string;
 }
 
 export class UpdateTaskCommentDto {

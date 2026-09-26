@@ -163,7 +163,7 @@ export class TaskCommentAiService {
         ),
       );
 
-      await this.post(boardId, taskId, answer, 'message');
+      await this.post(boardId, taskId, answer, 'message', question);
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : 'The AI run failed unexpectedly.';
@@ -176,6 +176,7 @@ export class TaskCommentAiService {
         taskId,
         `The AI could not answer this one.\n\n${reason}`,
         'error',
+        question,
       );
     } finally {
       this.aiRuns.finish(taskId);
@@ -281,18 +282,54 @@ export class TaskCommentAiService {
     return parts.join('\n');
   }
 
+  /**
+   * Where the answer goes in the thread: under the comment that asked, so a
+   * question raised inside a conversation is answered inside it rather than at
+   * the bottom of the card.
+   *
+   * A question that is itself a reply cannot be answered one level deeper —
+   * that is the depth cap — so the answer becomes its sibling and stays in the
+   * same conversation either way.
+   */
+  private placeAnswer(question: CommentWithUser): {
+    parentCommentId: string | null;
+    rootCommentId: string | null;
+    depth: number;
+  } {
+    if (question.depth === 0) {
+      return {
+        parentCommentId: question.id,
+        rootCommentId: question.rootCommentId ?? question.id,
+        depth: 1,
+      };
+    }
+    return {
+      parentCommentId: question.parentCommentId,
+      rootCommentId: question.rootCommentId,
+      depth: question.depth,
+    };
+  }
+
   /** Saves what the run produced and puts it on the board's stream. */
   private async post(
     boardId: string,
     taskId: string,
     content: string,
     kind: KanbanTaskCommentKind,
+    question: CommentWithUser,
   ): Promise<void> {
+    const placement = this.placeAnswer(question);
     try {
       // agentName stays null: it names the MCP token a comment arrived
       // through, and this one never left the app.
       const saved = await this.commentRepo.save(
-        this.commentRepo.create({ taskId, userId: null, content, kind }),
+        this.commentRepo.create({
+          taskId,
+          userId: null,
+          content,
+          kind,
+          ...placement,
+        }),
       );
       this.logger.log(`Posted an AI ${kind} on task ${taskId}`);
 
@@ -302,6 +339,9 @@ export class TaskCommentAiService {
         comment: {
           id: saved.id,
           taskId: saved.taskId,
+          parentCommentId: saved.parentCommentId,
+          rootCommentId: saved.rootCommentId,
+          depth: saved.depth,
           userId: null,
           agentName: null,
           content: saved.content,

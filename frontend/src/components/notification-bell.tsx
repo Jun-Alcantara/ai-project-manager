@@ -24,9 +24,17 @@ function timeAgo(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString();
 }
 
-/** Where a notice points. The board page opens a card from `?taskId=`. */
+/**
+ * Where a notice points. The board page opens a card from `?taskId=`, and
+ * `?commentId=` on top of it opens the thread that comment sits in — so a
+ * reply to something you wrote lands on the conversation, not on the card with
+ * the answer hidden behind a summary line.
+ */
 function hrefFor(notification: AppNotification): string {
-  return `/projects/${notification.projectId}/kanban/${notification.boardId}?taskId=${notification.taskId}`;
+  const base = `/projects/${notification.projectId}/kanban/${notification.boardId}?taskId=${notification.taskId}`;
+  return notification.commentId
+    ? `${base}&commentId=${notification.commentId}`
+    : base;
 }
 
 /**
@@ -43,6 +51,8 @@ function headlineFor(notification: AppNotification): string {
       return "moved your card";
     case "comment_mention":
       return "mentioned you";
+    case "comment_reply":
+      return "replied to your comment";
     default:
       return "updated a card";
   }

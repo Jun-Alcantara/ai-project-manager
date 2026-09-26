@@ -128,6 +128,37 @@ export class NotificationsService {
   }
 
   /**
+   * Tells the author of a comment that somebody answered it.
+   *
+   * `commentId` is the *reply*, not the comment being answered. That is what
+   * the inbox link needs: the client opens the thread the reply sits in, which
+   * it works out from the reply's parent.
+   */
+  async notifyReply(
+    userIds: string[],
+    actorUserId: string | null,
+    notice: MentionNotice,
+  ): Promise<void> {
+    await this.fanOut(
+      'comment_reply',
+      userIds,
+      actorUserId,
+      {
+        ...this.card(notice),
+        commentId: notice.commentId,
+        excerpt: notice.excerpt,
+      },
+      (userId, accountEmail) => {
+        void this.slackNotifier.sendReplyDm(
+          userId,
+          accountEmail,
+          this.dmPayload(notice, notice.excerpt),
+        );
+      },
+    );
+  }
+
+  /**
    * Files one notice per person newly put on a card.
    *
    * Callers pass only the people *added*, not the card's whole assignee list:

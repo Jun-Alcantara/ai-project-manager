@@ -431,6 +431,12 @@ export type KanbanCommentKind = "message" | "error";
 export interface KanbanComment {
   id: string;
   taskId: string;
+  /** The comment this one answers, or null when it opens a thread. */
+  parentCommentId: string | null;
+  /** The comment that opened the thread — itself, for a top-level comment. */
+  rootCommentId: string | null;
+  /** 0 opens a thread, 1 answers one. The server refuses anything deeper. */
+  depth: number;
   userId: string | null;
   /** Set when the comment came from an agent: the name of the MCP token used. */
   agentName: string | null;
@@ -455,6 +461,7 @@ export interface KanbanComment {
 /** What a notice in the inbox is about. The bell's headline switches on it. */
 export type AppNotificationType =
   | "comment_mention"
+  | "comment_reply"
   | "task_assigned"
   | "task_status_changed";
 
@@ -465,7 +472,11 @@ export interface AppNotification {
   projectId: string;
   boardId: string;
   taskId: string;
-  /** Only ever set for `comment_mention`, and null there once it is deleted. */
+  /**
+   * The comment the notice is about — the one that named you, or the reply
+   * that answered you. Null for the kinds that are not about a comment, and
+   * null once the comment it pointed at is deleted.
+   */
   commentId: string | null;
   actorName: string;
   taskReference: string | null;
@@ -1196,7 +1207,12 @@ export const api = {
       projectId: string,
       boardId: string,
       taskId: string,
-      data: { content: string; contentJson?: unknown[] },
+      data: {
+        content: string;
+        contentJson?: unknown[];
+        /** Omitted for a new thread; the comment being answered otherwise. */
+        parentCommentId?: string;
+      },
     ) {
       return request<KanbanComment>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments`,

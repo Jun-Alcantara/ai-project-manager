@@ -66,7 +66,11 @@ import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { EditableTaskTitle } from "@/components/kanban/task-title";
-import { KanbanCommentList } from "@/components/kanban/comment-list";
+import {
+  KanbanCommentList,
+  toThreads,
+} from "@/components/kanban/comment-list";
+import { KanbanCommentThread } from "@/components/kanban/comment-thread";
 import {
   KanbanCommentComposer,
   type ComposerValue,
@@ -413,32 +417,16 @@ export default function KanbanBoardClient() {
   // the new comment is already in the DOM and has moved the bottom.
   const wasAtBottomRef = useRef(true);
   const lastScrolledTaskRef = useRef<string | null>(null);
+  /**
+   * Where the card's comment list was scrolled to at the moment a thread took
+   * the column over, or null when there is nothing to put back.
+   *
+   * The list unmounts while a conversation is open, so its scroll position
+   * goes with it — without this, coming back dropped the reader at the bottom
+   * of a column they had scrolled halfway up.
+   */
+  const listScrollTopRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    const thread = threadRef.current;
-    if (!thread) return;
-    const track = () => {
-      wasAtBottomRef.current =
-        thread.scrollHeight - thread.scrollTop - thread.clientHeight <
-        AUTOSCROLL_SLACK_PX;
-    };
-    track();
-    thread.addEventListener("scroll", track, { passive: true });
-    return () => thread.removeEventListener("scroll", track);
-  }, [openTaskId]);
-
-  useEffect(() => {
-    if (!openTaskId) return;
-    // Opening a card always lands on the newest comment; after that the thread
-    // only follows along for a reader who is already at the bottom, so loading
-    // older comments does not throw away where they were.
-    const isFirstPaint = lastScrolledTaskRef.current !== openTaskId;
-    lastScrolledTaskRef.current = openTaskId;
-    if (!isFirstPaint && !wasAtBottomRef.current) return;
-    commentsEndRef.current?.scrollIntoView({
-      behavior: isFirstPaint ? "auto" : "smooth",
-    });
-  }, [comments, openTaskId]);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   // Held per task rather than as a flag: the run outlives the modal, and its
   // answer must not surface under whatever task is open by the time it lands.
@@ -649,6 +637,22 @@ export default function KanbanBoardClient() {
   );
 
   /**
+   * Drops `?commentId=` from the address bar.
+   *
+   * Replaced, not pushed — the parameter only ever arrives from an inbox link,
+   * and coming Back to it would reopen a thread the reader just closed. Once
+   * it is gone, what is on screen is the card's comments, which is what the
+   * URL should say.
+   */
+  const clearCommentIdInUrl = useCallback(() => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (!params.has("commentId")) return;
+    params.delete("commentId");
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [router, pathname, searchParams]);
+
+  /**
    * Replaced, never pushed: a view switch is not somewhere to come Back to, and
    * Back should keep walking the tasks that were opened. Defaults are dropped
    * from the query so the ordinary link stays the short one.
@@ -776,6 +780,8 @@ export default function KanbanBoardClient() {
   // The URL is the single source of truth for which task is open, so Back and
   // Forward move between tasks instead of only in and out of the board.
   const urlTaskId = searchParams.get("taskId");
+  /** Set only by an inbox link — see `openThread` for what it does. */
+  const urlCommentId = searchParams.get("commentId");
   useEffect(() => {
     if (urlTaskId === openTaskId) return;
     if (urlTaskId) {
@@ -913,11 +919,114 @@ export default function KanbanBoardClient() {
     [projectId, boardId, openTask, taskDetail, refreshTaskDetail],
   );
 
+  /**
+   * Posts a comment, or — with `parentCommentId` — a reply under one.
+   *
+   * A reply travels the same road as anything else: same endpoint, same
+   * stream, same AI trigger when it mentions `@ai`. Only the saved draft
+   * differs, since that belongs to the composer at the foot of the thread and
+   * a reply is written somewhere else.
+   */
+  /**
+   * Which thread has taken over the comments column, as ids rather than as the
+   * comment itself — the thread has to keep redrawing from whatever the
+   * board's stream last said, not from a copy taken when it opened.
+   *
+   * The task travels with it so opening a different card lands on that card's
+   * comments. Without it, a thread left open would have to be cleared in an
+   * effect; carrying the task means a stale one simply stops resolving.
+   */
+  const [threadTarget, setThreadTarget] = useState<{
+    taskId: string;
+    commentId: string;
+  } | null>(null);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  const [isSubmittingReply, setIsSubmittingReply] = useState(false);
+
+  /**
+   * The open thread, rebuilt from the current comments. A reply written in
+   * another window lands in it the same way a comment lands in the card.
+   *
+   * Null once its parent is gone — deleted by its author, or belonging to a
+   * card that is no longer open — which drops the column back to the list
+   * rather than leaving it on a conversation that is not there.
+   */
+  const openThread = useMemo(() => {
+    const threads = toThreads(comments);
+
+    // A thread opened by hand in this session wins over the one the link asked
+    // for — the reader has moved on from whatever the notice was about.
+    if (threadTarget) {
+      if (threadTarget.taskId !== openTaskId) return null;
+      return (
+        threads.find((t) => t.comment.id === threadTarget.commentId) ?? null
+      );
+    }
+
+    // Arriving from the inbox. The notice names a comment; only a reply says
+    // "open a thread", and the thread to open is the one it hangs off. A
+    // mention on a top-level comment leaves the card on its comments, where
+    // the mention is already in plain sight.
+    if (!urlCommentId) return null;
+    const target = comments.find((c) => c.id === urlCommentId);
+    if (!target?.parentCommentId) return null;
+    return threads.find((t) => t.comment.id === target.parentCommentId) ?? null;
+  }, [comments, threadTarget, openTaskId, urlCommentId]);
+
+  /**
+   * Whether a conversation has taken the column over. The scroll effects below
+   * are declared after it because they need it — a thread swaps the list out
+   * for something else, and both the listener and the restore have to know.
+   */
+  const isThreadOpen = openThread !== null;
+
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (!thread) return;
+    const track = () => {
+      wasAtBottomRef.current =
+        thread.scrollHeight - thread.scrollTop - thread.clientHeight <
+        AUTOSCROLL_SLACK_PX;
+    };
+    track();
+    thread.addEventListener("scroll", track, { passive: true });
+    return () => thread.removeEventListener("scroll", track);
+  }, [openTaskId, isThreadOpen]);
+
+  useEffect(() => {
+    if (!openTaskId) return;
+    // Opening a card always lands on the newest comment; after that the thread
+    // only follows along for a reader who is already at the bottom, so loading
+    // older comments does not throw away where they were.
+    const isFirstPaint = lastScrolledTaskRef.current !== openTaskId;
+    lastScrolledTaskRef.current = openTaskId;
+    if (!isFirstPaint && !wasAtBottomRef.current) return;
+    commentsEndRef.current?.scrollIntoView({
+      behavior: isFirstPaint ? "auto" : "smooth",
+    });
+  }, [comments, openTaskId]);
+
+  /**
+   * Puts the list back where it was after a thread closes.
+   *
+   * Declared last on purpose: the effect above may have just pulled the column
+   * to the newest comment, and a remembered position has to win over that.
+   * Consumed once — a later scroll to the bottom, or opening another card, is
+   * then free to do whatever it would normally do.
+   */
+  useEffect(() => {
+    if (isThreadOpen || listScrollTopRef.current === null) return;
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = listScrollTopRef.current;
+    listScrollTopRef.current = null;
+  }, [isThreadOpen]);
+
   const handleAddComment = useCallback(
-    async (value: ComposerValue) => {
+    async (value: ComposerValue, parentCommentId?: string) => {
       if (!openTask) return;
       const taskId = openTask.id;
-      setIsSubmittingComment(true);
+      const isReply = parentCommentId !== undefined;
+      if (!isReply) setIsSubmittingComment(true);
       try {
         // Not folded into state here: the comment comes back on the board's
         // stream like everyone else's, and adding it twice is worse than
@@ -925,16 +1034,22 @@ export default function KanbanBoardClient() {
         await api.projects.createKanbanComment(projectId, boardId, taskId, {
           content: value.content,
           contentJson: value.contentJson,
+          parentCommentId,
         });
-        localStorage.removeItem(draftKey(taskId));
-        setDraft(null);
+        if (!isReply) {
+          localStorage.removeItem(draftKey(taskId));
+          setDraft(null);
+        }
       } catch (err) {
+        // A reply reports its own failure beside the composer that wrote it,
+        // where the words being lost are still on screen.
+        if (isReply) throw err;
         setGlobalError(
           err instanceof Error ? err.message : "Failed to post the comment",
         );
         return;
       } finally {
-        setIsSubmittingComment(false);
+        if (!isReply) setIsSubmittingComment(false);
       }
 
       // The mention is the whole trigger: without one the AI never reads the
@@ -954,6 +1069,25 @@ export default function KanbanBoardClient() {
       }
     },
     [projectId, boardId, openTask],
+  );
+
+  const handlePostReply = useCallback(
+    async (value: ComposerValue, parentCommentId: string) => {
+      setIsSubmittingReply(true);
+      setReplyError(null);
+      try {
+        await handleAddComment(value, parentCommentId);
+      } catch (err) {
+        // Shown above the thread's own composer, where the words that failed
+        // to send are still on screen.
+        setReplyError(
+          err instanceof Error ? err.message : "Could not post that reply.",
+        );
+      } finally {
+        setIsSubmittingReply(false);
+      }
+    },
+    [handleAddComment],
   );
 
   const handleEditComment = useCallback(
@@ -1800,7 +1934,11 @@ export default function KanbanBoardClient() {
         <Modal.Container placement="center" className="max-md:!p-0">
           {/* Edge to edge on a phone: a 90vw sheet wastes the only axis that
               is scarce there. Desktop keeps the inset dialog. */}
-          <Modal.Dialog className="!w-[calc(var(--modal-vw)*0.9)] !h-[90vh] !max-w-[calc(var(--modal-vw)*0.9)] !p-0 max-md:!h-[100dvh] max-md:!max-h-[100dvh] max-md:!w-screen max-md:!max-w-none max-md:!rounded-none">
+          {/* An outline on the panel itself. The comments column is painted
+              darker than the modal now, so along that edge the dialog ran
+              straight into the dimmed board behind it with nothing to say
+              where one stopped and the other started. */}
+          <Modal.Dialog className="!w-[calc(var(--modal-vw)*0.9)] !h-[90vh] !max-w-[calc(var(--modal-vw)*0.9)] !p-0 border border-border overflow-hidden max-md:!h-[100dvh] max-md:!max-h-[100dvh] max-md:!w-screen max-md:!max-w-none max-md:!rounded-none max-md:!border-0">
             <Modal.CloseTrigger className="!top-3" />
             <Modal.Header className="border-b border-border px-4 py-3 !mb-0 md:px-6 md:py-4">
               {/* One row on desktop. On mobile the breadcrumb and the actions
@@ -2167,68 +2305,119 @@ export default function KanbanBoardClient() {
                         </button>
                       </div>
                     </div>
+                    {/* `bg-background` rather than the modal's own surface:
+                        a comment card is painted with surface too, so on the
+                        panel's colour the cards read as a list of borders.
+                        Dropping the column a shade turns them into cards
+                        sitting on something. */}
                     <div
-                      className={`flex flex-col overflow-hidden md:col-span-5 md:border-l md:border-border px-4 py-4 md:py-6 md:pl-6 md:pr-6 ${
+                      className={`flex flex-col overflow-hidden bg-background md:col-span-5 md:border-l md:border-border px-4 pt-4 pb-3 md:pt-6 md:pb-3 md:pl-6 md:pr-6 ${
                         mobilePane === "comments" ? "" : "max-md:hidden"
                       }`}
                     >
-                      <div
-                        ref={threadRef}
-                        className="min-h-0 flex-1 overflow-y-auto"
-                      >
-                        <KanbanCommentList
-                          comments={comments}
+                      {openThread ? (
+                        <KanbanCommentThread
+                          parent={openThread.comment}
+                          replies={openThread.replies}
                           currentUserId={user?.id ?? ""}
                           isProjectOwner={isProjectOwner}
                           members={members}
+                          submitting={isSubmittingReply}
+                          error={replyError}
+                          onClose={() => {
+                            setThreadTarget(null);
+                            setReplyError(null);
+                            clearCommentIdInUrl();
+                          }}
                           onDelete={handleDeleteComment}
                           onEdit={handleEditComment}
+                          onReply={(value) =>
+                            void handlePostReply(value, openThread.comment.id)
+                          }
                         />
-                        {awaitingAiOnTaskId === taskDetail.task.id && (
-                          <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
-                            <SparklesIcon
-                              aria-hidden="true"
-                              className="size-4 shrink-0 animate-pulse text-accent"
+                      ) : (
+                        <>
+                          {/* `pb-3` so the newest comment clears the rule
+                              above the composer instead of sitting on it when
+                              the column is scrolled to the bottom. */}
+                          <div
+                            ref={threadRef}
+                            className="min-h-0 flex-1 overflow-y-auto pb-3"
+                          >
+                            <KanbanCommentList
+                              comments={comments}
+                              currentUserId={user?.id ?? ""}
+                              isProjectOwner={isProjectOwner}
+                              members={members}
+                              onDelete={handleDeleteComment}
+                              onEdit={handleEditComment}
+                              onOpenThread={(commentId) => {
+                                // Read now, while the list is still mounted:
+                                // by the time the thread renders, the element
+                                // holding this number is gone.
+                                listScrollTopRef.current =
+                                  threadRef.current?.scrollTop ?? null;
+                                setThreadTarget({
+                                  taskId: taskDetail.task.id,
+                                  commentId,
+                                });
+                                setReplyError(null);
+                              }}
                             />
-                            Reading the code on{" "}
-                            {taskDetail.task.branch ? (
-                              <code className="font-mono">
-                                {taskDetail.task.branch}
-                              </code>
-                            ) : (
-                              "the default branch"
+                            {awaitingAiOnTaskId === taskDetail.task.id && (
+                              <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
+                                <SparklesIcon
+                                  aria-hidden="true"
+                                  className="size-4 shrink-0 animate-pulse text-accent"
+                                />
+                                Reading the code on{" "}
+                                {taskDetail.task.branch ? (
+                                  <code className="font-mono">
+                                    {taskDetail.task.branch}
+                                  </code>
+                                ) : (
+                                  "the default branch"
+                                )}
+                                …
+                              </div>
                             )}
-                            …
+                            {aiReplyError && (
+                              <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+                                {aiReplyError}
+                              </p>
+                            )}
+                            <div ref={commentsEndRef} />
                           </div>
-                        )}
-                        {aiReplyError && (
-                          <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
-                            {aiReplyError}
-                          </p>
-                        )}
-                        <div ref={commentsEndRef} />
-                      </div>
-                      <div className="shrink-0 pt-4">
-                        <KanbanCommentComposer
-                          // Keyed by task so reopening a different card builds
-                          // a fresh editor rather than reusing this one's
-                          // document, which BlockNote only reads on mount.
-                          key={taskDetail.task.id}
-                          members={members}
-                          currentUserId={user?.id ?? ""}
-                          initialJson={draft}
-                          onSubmit={(value) => void handleAddComment(value)}
-                          submitting={isSubmittingComment}
-                          onDraftChange={(json) => {
-                            const key = draftKey(taskDetail.task.id);
-                            if (json) {
-                              localStorage.setItem(key, JSON.stringify(json));
-                            } else {
-                              localStorage.removeItem(key);
-                            }
-                          }}
-                        />
-                      </div>
+                          {/* Negative margins cancel the column's padding so
+                              the rule runs the full width, then the padding is
+                              put back on the composer itself. */}
+                          <div className="-mx-4 shrink-0 border-t border-border px-4 pt-3 md:-mx-6 md:px-6">
+                            <KanbanCommentComposer
+                              // Keyed by task so reopening a different card
+                              // builds a fresh editor rather than reusing this
+                              // one's document, which BlockNote only reads on
+                              // mount.
+                              key={taskDetail.task.id}
+                              members={members}
+                              currentUserId={user?.id ?? ""}
+                              initialJson={draft}
+                              onSubmit={(value) => void handleAddComment(value)}
+                              submitting={isSubmittingComment}
+                              onDraftChange={(json) => {
+                                const key = draftKey(taskDetail.task.id);
+                                if (json) {
+                                  localStorage.setItem(
+                                    key,
+                                    JSON.stringify(json),
+                                  );
+                                } else {
+                                  localStorage.removeItem(key);
+                                }
+                              }}
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
