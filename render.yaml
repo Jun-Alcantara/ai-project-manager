@@ -123,7 +123,7 @@ services:
       - key: ANTHROPIC_BASE_URL
         value: https://api.deepseek.com/anthropic
       - key: AI_MODEL
-        value: deepseek-v4.1-flash[1m]
+        value: deepseek-flash[1m]
       - key: ANTHROPIC_API_KEY
         sync: false
       # Embeddings only — this powers kanban semantic search, nothing else.
