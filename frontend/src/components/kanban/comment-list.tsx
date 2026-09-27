@@ -94,6 +94,7 @@ export function KanbanCommentList({
   onDelete,
   onEdit,
   onOpenThread,
+  onResolve,
 }: {
   comments: KanbanComment[];
   currentUserId: string;
@@ -104,6 +105,8 @@ export function KanbanCommentList({
   onEdit: (commentId: string, value: ComposerValue) => Promise<void>;
   /** Opens the thread under a comment — to read it, or to add to it. */
   onOpenThread: (commentId: string) => void;
+  /** Settles an open question from its thread and folds it into the ticket. */
+  onResolve: (commentId: string) => Promise<void>;
 }) {
   if (comments.length === 0) {
     return (
@@ -123,6 +126,9 @@ export function KanbanCommentList({
           onDelete={onDelete}
           onEdit={onEdit}
           onReply={onOpenThread}
+          // Only where there is something to read: resolving reads the replies,
+          // so a question nobody has answered has nothing to settle it with.
+          onResolve={replies.length > 0 ? onResolve : undefined}
           footer={
             replies.length > 0 ? <RepliesSummary replies={replies} /> : null
           }

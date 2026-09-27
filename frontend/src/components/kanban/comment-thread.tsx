@@ -38,6 +38,8 @@ export function KanbanCommentThread({
   onDelete,
   onEdit,
   onReply,
+  onResolve,
+  thinking,
 }: {
   parent: KanbanComment;
   replies: KanbanComment[];
@@ -51,6 +53,15 @@ export function KanbanCommentThread({
   onDelete: (commentId: string) => Promise<void>;
   onEdit: (commentId: string, value: ComposerValue) => Promise<void>;
   onReply: (value: ComposerValue) => void;
+  /** Settles an open question from this thread and folds it into the ticket. */
+  onResolve: (commentId: string) => Promise<void>;
+  /**
+   * The "an answer is coming" strip, when an AI run is bound for *this*
+   * thread. Passed in rather than decided here: which thread a run is
+   * answering into is board state, and the thread only needs to know where to
+   * put it.
+   */
+  thinking?: React.ReactNode;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -75,13 +86,21 @@ export function KanbanCommentThread({
             className="size-4 text-muted hover:text-foreground"
           />
         </Button>
-        <span className="text-xs text-muted">Thread by</span>
-        <CommentAvatar comment={parent} />
-        <span className="text-xs font-medium text-foreground">
-          {parent.user
-            ? `${parent.user.firstName} ${parent.user.lastName}`.trim()
-            : "AI Agent"}
-        </span>
+        {parent.kind === "open_question" ? (
+          <span className="text-xs text-muted">
+            {parent.resolvedAt ? "Settled question" : "Open question"}
+          </span>
+        ) : (
+          <>
+            <span className="text-xs text-muted">Thread by</span>
+            <CommentAvatar comment={parent} />
+            <span className="text-xs font-medium text-foreground">
+              {parent.user
+                ? `${parent.user.firstName} ${parent.user.lastName}`.trim()
+                : "AI Agent"}
+            </span>
+          </>
+        )}
       </div>
 
       {/* `pb-3` for the same reason the card's own list has it: the last
@@ -99,6 +118,11 @@ export function KanbanCommentThread({
             members={members}
             onDelete={onDelete}
             onEdit={onEdit}
+            // The thread view is where a question is actually settled: the
+            // argument that decides it is on screen, which is not true of the
+            // collapsed row in the card's list.
+            onResolve={replies.length > 0 ? onResolve : undefined}
+            startExpanded
           />
         </div>
 
@@ -130,6 +154,8 @@ export function KanbanCommentThread({
             ))}
           </div>
         )}
+        {/* Under the last reply, where the answer itself will appear. */}
+        {thinking}
         <div ref={endRef} />
       </div>
 

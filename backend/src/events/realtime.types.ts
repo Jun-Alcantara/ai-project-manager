@@ -1,5 +1,5 @@
 import type { NotificationType } from '../entities/notification.entity';
-import type { CommentWithUser } from '../kanban/kanban.service';
+import type { CommentWithUser, TaskView } from '../kanban/kanban.service';
 
 /** Everything pushed down a board's stream. Discriminated on `type`. */
 export type BoardEvent =
@@ -7,12 +7,24 @@ export type BoardEvent =
   | { type: 'comment.updated'; taskId: string; comment: CommentWithUser }
   | { type: 'comment.deleted'; taskId: string; commentId: string }
   /**
+   * A task's own fields changed underneath whoever has it open. Raised where a
+   * write nobody in the room made lands on the card — resolving an open
+   * question rewrites the description, and the reader who pressed the button is
+   * not necessarily the only one looking at it.
+   */
+  | { type: 'task.updated'; taskId: string; task: TaskView }
+  /**
    * An AI run starting and stopping. Broadcast rather than kept on the client
    * that asked, so a second reader sees "a reply is coming" too, and so the
    * person who asked still sees it after a reload.
+   *
+   * `rootCommentId` is the thread the answer will land in — an `@ai` reply is
+   * always answered inside the conversation that asked, so without it the
+   * client can only say "something is running on this card" and has to guess
+   * where to say it.
    */
-  | { type: 'ai.started'; taskId: string }
-  | { type: 'ai.finished'; taskId: string };
+  | { type: 'ai.started'; taskId: string; rootCommentId: string | null }
+  | { type: 'ai.finished'; taskId: string; rootCommentId: string | null };
 
 /** A person's own stream: the inbox, and nothing board-specific. */
 export type UserEvent = {

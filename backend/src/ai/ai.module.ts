@@ -24,6 +24,9 @@ import { GitModule } from '../git/git.module';
 import { EventsModule } from '../events/events.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { PageContextService } from './page-context.service';
+import { TaskDraftService } from './task-draft.service';
+import { TaskDraftController } from './task-draft.controller';
+import { OpenQuestionService } from './open-question.service';
 
 @Module({
   imports: [
@@ -55,6 +58,7 @@ import { PageContextService } from './page-context.service';
     ProjectFeaturesController,
     FeatureDocumentationController,
     TaskCommentAiController,
+    TaskDraftController,
   ],
   providers: [
     AiService,
@@ -62,6 +66,8 @@ import { PageContextService } from './page-context.service';
     FeatureDocumentationService,
     TaskCommentAiService,
     PageContextService,
+    TaskDraftService,
+    OpenQuestionService,
   ],
   exports: [AiService, AgentsService],
 })

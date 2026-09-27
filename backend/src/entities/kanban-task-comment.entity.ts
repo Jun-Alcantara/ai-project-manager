@@ -14,8 +14,13 @@ import { User } from './user.entity';
 /**
  * `error` marks a comment the AI left to explain why it could not answer, so
  * the thread carries the failure instead of a toast that dies on reload.
+ *
+ * `open_question` is one of the things a drafted spec was unsure about, raised
+ * as its own thread so it can be argued in one place and settled there. It is
+ * the only kind that can be resolved, and resolving it writes the decision back
+ * into the card.
  */
-export type KanbanTaskCommentKind = 'message' | 'error';
+export type KanbanTaskCommentKind = 'message' | 'error' | 'open_question';
 
 @Entity('kanban_task_comments')
 export class KanbanTaskComment {
@@ -118,6 +123,29 @@ export class KanbanTaskComment {
    */
   @Column({ type: 'timestamp with time zone', nullable: true })
   editedAt: Date | null;
+
+  /**
+   * When an `open_question` was settled, or null while it is still open.
+   *
+   * Only meaningful on that kind. A resolved question keeps its thread — the
+   * argument is the record of why the card says what it says — but stops
+   * counting as something outstanding.
+   */
+  @Column({ type: 'timestamp with time zone', nullable: true })
+  resolvedAt: Date | null;
+
+  /** Who pressed resolve. Null while open, or if that account is since gone. */
+  @Column({ type: 'varchar', nullable: true })
+  resolvedByUserId: string | null;
+
+  /**
+   * What the AI took the thread to have agreed, written when the question was
+   * resolved. Kept beside the comment rather than only folded into the card:
+   * the card says what was decided, this says it was decided here, and the two
+   * drifting apart is worth being able to see.
+   */
+  @Column({ type: 'text', nullable: true })
+  resolution: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

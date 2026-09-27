@@ -66,6 +66,7 @@ import { KanbanColumnShell } from "@/components/kanban/column-shell";
 import { KanbanTaskCard } from "@/components/kanban/task-card";
 import { KanbanSubtaskList } from "@/components/kanban/subtask-list";
 import { EditableTaskTitle } from "@/components/kanban/task-title";
+import { CreateTaskModal } from "@/components/kanban/create-task-modal";
 import {
   KanbanCommentList,
   toThreads,
@@ -103,12 +104,35 @@ type BoardEvent =
   | { type: "comment.created"; taskId: string; comment: KanbanComment }
   | { type: "comment.updated"; taskId: string; comment: KanbanComment }
   | { type: "comment.deleted"; taskId: string; commentId: string }
-  | { type: "ai.started"; taskId: string }
-  | { type: "ai.finished"; taskId: string };
+  | { type: "task.updated"; taskId: string; task: KanbanTask }
+  | { type: "ai.started"; taskId: string; rootCommentId: string | null }
+  | { type: "ai.finished"; taskId: string; rootCommentId: string | null };
 
 /** Where an unsent comment is parked while its card is closed. */
 function draftKey(taskId: string): string {
   return `kanban-comment-draft:${taskId}`;
+}
+
+/**
+ * The "an answer is coming" strip.
+ *
+ * Rendered wherever the answer is bound to land — at the foot of the card's
+ * list, or inside the thread that asked. It used to live only in the list,
+ * which meant asking `@ai` inside a conversation put the spinner on a screen
+ * you had to navigate away from the conversation to see.
+ */
+function AiThinking({ branch }: { branch: string | null }) {
+  return (
+    <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
+      <SparklesIcon
+        aria-hidden="true"
+        className="size-4 shrink-0 animate-pulse text-accent"
+      />
+      Reading the code on{" "}
+      {branch ? <code className="font-mono">{branch}</code> : "the default branch"}
+      …
+    </div>
+  );
 }
 
 function readDraft(taskId: string): unknown[] | null {
@@ -324,7 +348,6 @@ export default function KanbanBoardClient() {
   const [columnName, setColumnName] = useState("");
 
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
-  const [taskTitle, setTaskTitle] = useState("");
 
   // Detail modal: openTaskId drives it open, taskDetail carries the loaded
   // content (task, comments, subtasks, ancestor chain for the breadcrumb).
@@ -428,11 +451,19 @@ export default function KanbanBoardClient() {
   const listScrollTopRef = useRef<number | null>(null);
 
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
-  // Held per task rather than as a flag: the run outlives the modal, and its
-  // answer must not surface under whatever task is open by the time it lands.
-  const [awaitingAiOnTaskId, setAwaitingAiOnTaskId] = useState<string | null>(
-    null,
-  );
+  /**
+   * The AI run in flight, if any.
+   *
+   * Held per task rather than as a flag: the run outlives the modal, and its
+   * answer must not surface under whatever task is open by the time it lands.
+   * `rootCommentId` is the thread the answer is bound for — an `@ai` asked
+   * inside a conversation is answered inside it, so the spinner has to go
+   * there rather than at the foot of the card.
+   */
+  const [awaitingAi, setAwaitingAi] = useState<{
+    taskId: string;
+    rootCommentId: string | null;
+  } | null>(null);
   const [aiReplyError, setAiReplyError] = useState<string | null>(null);
   /**
    * The unsent comment for the open card, restored from localStorage. Held in
@@ -706,8 +737,13 @@ export default function KanbanBoardClient() {
         if (taskRequestRef.current === requestId) {
           setTaskDetail(detail);
           // A run started before this card was opened — possibly in another
-          // window, possibly by someone else — still shows as in progress.
-          setAwaitingAiOnTaskId(detail.aiReplyRunning ? taskId : null);
+          // window, possibly by someone else — still shows as in progress,
+          // and in the thread it is answering into.
+          setAwaitingAi(
+            detail.aiReplyRunning
+              ? { taskId, rootCommentId: detail.aiReplyThreadId }
+              : null,
+          );
         }
       } catch (err) {
         if (taskRequestRef.current === requestId) {
@@ -1104,6 +1140,31 @@ export default function KanbanBoardClient() {
     [projectId, boardId, openTask],
   );
 
+  /**
+   * Settles an open question from what its thread agreed.
+   *
+   * Deliberately not caught: the reason a resolve failed is almost always
+   * "this thread hasn't decided anything yet", which is a sentence about that
+   * one question and belongs on its card, not in a banner over the board.
+   *
+   * Nothing is patched into local state here. The server publishes both the
+   * rewritten task and the closed comment over the board stream, so the card
+   * updates the same way for everyone looking at it, not just for whoever
+   * pressed the button.
+   */
+  const handleResolveQuestion = useCallback(
+    async (commentId: string) => {
+      if (!openTask) return;
+      await api.projects.resolveOpenQuestion(
+        projectId,
+        boardId,
+        openTask.id,
+        commentId,
+      );
+    },
+    [projectId, boardId, openTask],
+  );
+
   const handleDeleteComment = useCallback(
     async (commentId: string) => {
       if (!openTask) return;
@@ -1184,13 +1245,27 @@ export default function KanbanBoardClient() {
               : prev,
           );
           break;
+        case "task.updated":
+          // Raised when a write nobody in the room made lands on the card —
+          // resolving an open question rewrites the description underneath
+          // whoever has it open. The card's own edits do not come through
+          // here, so this cannot clobber something being typed.
+          setTaskDetail((prev) =>
+            prev?.task.id === event.taskId
+              ? { ...prev, task: { ...prev.task, ...event.task } }
+              : prev,
+          );
+          break;
         case "ai.started":
-          setAwaitingAiOnTaskId(event.taskId);
+          setAwaitingAi({
+            taskId: event.taskId,
+            rootCommentId: event.rootCommentId,
+          });
           setAiReplyError(null);
           break;
         case "ai.finished":
-          setAwaitingAiOnTaskId((current) =>
-            current === event.taskId ? null : current,
+          setAwaitingAi((current) =>
+            current?.taskId === event.taskId ? null : current,
           );
           break;
       }
@@ -1381,8 +1456,6 @@ export default function KanbanBoardClient() {
     (columnId: string) => {
       const column = board?.columns.find((col) => col.id === columnId);
       if (!column) return;
-      setTaskTitle("");
-      setFormError(null);
       setTaskColumn(column);
     },
     [board],
@@ -1448,33 +1521,6 @@ export default function KanbanBoardClient() {
     } catch (err) {
       setGlobalError(
         err instanceof Error ? err.message : "Failed to delete column",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleCreateTask = async () => {
-    if (!taskColumn) return;
-    if (!taskTitle.trim()) {
-      setFormError("Please enter a task title.");
-      return;
-    }
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      // Creation only captures a title; the body is written in the detail
-      // modal, which opens on the new task as soon as it exists.
-      const created = await api.projects.createKanbanTask(projectId, boardId, {
-        columnId: taskColumn.id,
-        title: taskTitle.trim(),
-      });
-      await loadBoard();
-      setTaskColumn(null);
-      openTaskById(created.id);
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to create task",
       );
     } finally {
       setSubmitting(false);
@@ -1852,76 +1898,19 @@ export default function KanbanBoardClient() {
         </Modal.Container>
       </Modal.Backdrop>
 
-      <Modal.Backdrop
-        isOpen={!!taskColumn}
-        onOpenChange={(open) => {
-          if (!open) {
-            setTaskColumn(null);
-            setFormError(null);
-          }
+      <CreateTaskModal
+        column={taskColumn}
+        projectId={projectId}
+        boardId={boardId}
+        projectName={projectName}
+        boardName={board?.name ?? ""}
+        onClose={() => setTaskColumn(null)}
+        onCreated={async (taskId) => {
+          setTaskColumn(null);
+          await loadBoard();
+          openTaskById(taskId);
         }}
-      >
-        <Modal.Container placement="center">
-          {/* A single title field — the body is written in the detail modal. */}
-          <Modal.Dialog className="!w-[32rem] !max-w-[calc(var(--modal-vw)*0.9)] !p-0">
-            <Modal.CloseTrigger className="!top-3" />
-            <Modal.Header className="border-b border-border px-6 py-4 !mb-0">
-              <nav className="flex items-center gap-1.5 text-xs text-muted">
-                <span>{projectName || "Project"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span>{board?.name ?? "Board"}</span>
-                <span className="text-[10px]">&rsaquo;</span>
-                <span className="text-foreground">{taskColumn?.name}</span>
-              </nav>
-              <Modal.Heading className="sr-only">
-                New task in {taskColumn?.name}
-              </Modal.Heading>
-            </Modal.Header>
-            <Modal.Body className="flex-1 overflow-hidden !p-0 !m-0 -mt-px">
-              <div className="flex flex-col gap-4 p-6">
-                <TextField
-                  fullWidth
-                  name="taskTitle"
-                  value={taskTitle}
-                  onChange={(value) => {
-                    setTaskTitle(value);
-                    if (formError) setFormError(null);
-                  }}
-                  isInvalid={!!formError}
-                >
-                  <Label>Title</Label>
-                  <Input
-                    placeholder="What needs to be done?"
-                    className="border border-border"
-                    autoComplete="off"
-                    autoFocus
-                    onKeyDown={(event) => {
-                      // The only field in the form, so Enter should submit it.
-                      if (event.key === "Enter" && !submitting) {
-                        event.preventDefault();
-                        void handleCreateTask();
-                      }
-                    }}
-                  />
-                  {formError && <FieldError>{formError}</FieldError>}
-                </TextField>
-              </div>
-            </Modal.Body>
-            <Modal.Footer className="px-6 pb-6 pt-4">
-              <Button slot="close" variant="secondary" isDisabled={submitting}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                isPending={submitting}
-                onPress={handleCreateTask}
-              >
-                {submitting ? "Creating..." : "Create Task"}
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+      />
 
       <Modal.Backdrop
         isOpen={!!openTaskId}
@@ -2334,6 +2323,17 @@ export default function KanbanBoardClient() {
                           onReply={(value) =>
                             void handlePostReply(value, openThread.comment.id)
                           }
+                          onResolve={handleResolveQuestion}
+                          // Only when the run is answering into this thread.
+                          // A run on another conversation on the same card is
+                          // not news here.
+                          thinking={
+                            awaitingAi?.taskId === taskDetail.task.id &&
+                            awaitingAi.rootCommentId ===
+                              openThread.comment.id ? (
+                              <AiThinking branch={taskDetail.task.branch} />
+                            ) : null
+                          }
                         />
                       ) : (
                         <>
@@ -2351,6 +2351,7 @@ export default function KanbanBoardClient() {
                               members={members}
                               onDelete={handleDeleteComment}
                               onEdit={handleEditComment}
+                              onResolve={handleResolveQuestion}
                               onOpenThread={(commentId) => {
                                 // Read now, while the list is still mounted:
                                 // by the time the thread renders, the element
@@ -2364,22 +2365,8 @@ export default function KanbanBoardClient() {
                                 setReplyError(null);
                               }}
                             />
-                            {awaitingAiOnTaskId === taskDetail.task.id && (
-                              <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-muted">
-                                <SparklesIcon
-                                  aria-hidden="true"
-                                  className="size-4 shrink-0 animate-pulse text-accent"
-                                />
-                                Reading the code on{" "}
-                                {taskDetail.task.branch ? (
-                                  <code className="font-mono">
-                                    {taskDetail.task.branch}
-                                  </code>
-                                ) : (
-                                  "the default branch"
-                                )}
-                                …
-                              </div>
+                            {awaitingAi?.taskId === taskDetail.task.id && (
+                              <AiThinking branch={taskDetail.task.branch} />
                             )}
                             {aiReplyError && (
                               <p className="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">

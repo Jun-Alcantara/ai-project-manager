@@ -2,10 +2,12 @@
 
 import { Button } from "@heroui/react";
 import {
+  CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ExclamationTriangleIcon,
   PencilSquareIcon,
+  QuestionMarkCircleIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import { useEffect, useRef, useState } from "react";
@@ -224,6 +226,8 @@ export function KanbanCommentRow({
   onDelete,
   onEdit,
   onReply,
+  onResolve,
+  startExpanded = false,
   footer,
 }: {
   comment: KanbanComment;
@@ -236,6 +240,17 @@ export function KanbanCommentRow({
   /** Given only where replying is possible — a thread opener, never a reply. */
   onReply?: (commentId: string) => void;
   /**
+   * Settles an open question from its thread. Given only where resolving is
+   * possible — an unresolved question, never a reply or an ordinary comment.
+   */
+  onResolve?: (commentId: string) => Promise<void>;
+  /**
+   * Opens folded by default. Set on the comment a thread hangs off: there it
+   * is the context for everything below it, so folding it away would leave a
+   * screen of answers to a question you cannot read.
+   */
+  startExpanded?: boolean;
+  /**
    * What the footer strip shows instead of "Reply" — the replies summary, on a
    * comment that already has some.
    */
@@ -245,7 +260,9 @@ export function KanbanCommentRow({
   const [isSaving, setIsSaving] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [isUnfolded, setIsUnfolded] = useState(false);
+  const [isUnfolded, setIsUnfolded] = useState(startExpanded);
+  const [isResolving, setIsResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
 
   const isAgent = comment.userId === null;
   /**
@@ -256,6 +273,8 @@ export function KanbanCommentRow({
    */
   const isFolded = comment.agentName !== null && !isUnfolded;
   const isError = comment.kind === "error";
+  const isQuestion = comment.kind === "open_question";
+  const isResolved = isQuestion && comment.resolvedAt !== null;
   // Editing is the author's alone, and never applies to an AI or agent
   // comment: what the thread shows has to be what the agent said.
   const canEdit = !isAgent && comment.userId === currentUserId;
@@ -287,10 +306,73 @@ export function KanbanCommentRow({
     }
   };
 
+  const handleResolve = async () => {
+    if (!onResolve) return;
+    setIsResolving(true);
+    setResolveError(null);
+    try {
+      await onResolve(comment.id);
+    } catch (err) {
+      // Shown on the card, not as a toast: the usual failure is "this thread
+      // hasn't decided anything yet", which is a sentence about *this*
+      // question and is useless anywhere else.
+      setResolveError(
+        err instanceof Error ? err.message : "Could not resolve that question.",
+      );
+    } finally {
+      setIsResolving(false);
+    }
+  };
+
+  /**
+   * A settled question folds to one line.
+   *
+   * Its decision already lives on the ticket, which is the whole point of
+   * resolving it — what is left here is the record of how it got there. Worth
+   * keeping, not worth the column it was taking: a spec lands with several of
+   * these, and at full height they pushed every real comment off the screen.
+   */
+  if (isResolved && !isUnfolded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsUnfolded(true)}
+        aria-expanded={false}
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left outline-none transition-colors hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+      >
+        <CheckCircleIcon
+          aria-hidden="true"
+          className="size-4 shrink-0 text-success"
+        />
+        <span className="shrink-0 text-[11px] font-medium text-success">
+          Settled
+        </span>
+        {/* The question, not the decision: it is what you scan the column for
+            when you want to find this thread again. The decision is one click
+            away and is the reason to open it. */}
+        <span className="min-w-0 flex-1 truncate text-xs text-muted">
+          {firstLine(comment.content)}
+        </span>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3 shrink-0 text-muted transition-colors group-hover:text-foreground"
+        />
+      </button>
+    );
+  }
+
   return (
     <div
       className={`group rounded-lg border ${
-        isError ? "border-danger/40 bg-danger/5" : "border-border bg-surface"
+        isError
+          ? "border-danger/40 bg-danger/5"
+          : // An unsettled question is the one thing in the thread that is
+            // asking something of the reader, so it is the one thing tinted.
+            // Once resolved it drops back to an ordinary card — the decision
+            // now lives on the ticket, and the thread is just how it got there.
+            isQuestion && !isResolved
+            ? "border-warning/40 bg-warning/5"
+            : "border-border bg-surface"
       }`}
     >
       <div className="p-3">
@@ -305,6 +387,18 @@ export function KanbanCommentRow({
               aria-hidden="true"
               className="size-6 shrink-0 p-0.5 text-danger"
             />
+          ) : isQuestion ? (
+            isResolved ? (
+              <CheckCircleIcon
+                aria-hidden="true"
+                className="size-6 shrink-0 p-0.5 text-success"
+              />
+            ) : (
+              <QuestionMarkCircleIcon
+                aria-hidden="true"
+                className="size-6 shrink-0 p-0.5 text-warning"
+              />
+            )
           ) : (
             <CommentAvatar comment={comment} />
           )}
@@ -313,6 +407,14 @@ export function KanbanCommentRow({
             {comment.user ? (
               <span className="text-xs font-medium text-foreground">
                 {comment.user.firstName} {comment.user.lastName}
+              </span>
+            ) : isQuestion ? (
+              <span
+                className={`text-xs font-medium ${
+                  isResolved ? "text-success" : "text-warning"
+                }`}
+              >
+                {isResolved ? "Settled" : "Open question"}
               </span>
             ) : (
               <span
@@ -442,6 +544,66 @@ export function KanbanCommentRow({
               setDeleteError(null);
             }}
           />
+        )}
+
+        {/* What the thread was taken to have agreed. Kept on the card as well
+            as folded into the ticket, so the decision can be read without
+            diffing the description against what it used to say. */}
+        {isResolved && comment.resolution && (
+          <div className="mt-3 rounded-md border border-success/30 bg-success/5 p-2.5">
+            <p className="mb-1 text-[11px] font-medium text-success">
+              Agreed{comment.resolvedAt && ` ${timeAgo(comment.resolvedAt)}`}
+            </p>
+            <p className="text-xs leading-relaxed text-foreground">
+              {comment.resolution}
+            </p>
+          </div>
+        )}
+
+        {/* The way back to one line. Only a settled question gets this — an
+            agent comment has its own Collapse under the body, and nothing else
+            here folds at all. */}
+        {isResolved && (
+          <button
+            type="button"
+            onClick={() => setIsUnfolded(false)}
+            className="mt-2 inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-muted transition-colors hover:text-foreground"
+          >
+            <ChevronDownIcon aria-hidden="true" className="size-3 rotate-180" />
+            Collapse
+          </button>
+        )}
+
+        {/* Always on show, not tucked behind hover like edit and delete: an
+            unsettled question is asking to be acted on, and the whole point of
+            lifting these out of the description was that they stop being
+            invisible. */}
+        {!isEditing && isQuestion && !isResolved && onResolve && (
+          <div className="mt-3 flex flex-col gap-2">
+            {resolveError && (
+              <p className="text-[11px] leading-relaxed text-danger">
+                {resolveError}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                isPending={isResolving}
+                isDisabled={isResolving}
+                onPress={() => void handleResolve()}
+                className="!h-6 text-[11px]"
+              >
+                <CheckCircleIcon aria-hidden="true" className="size-3.5" />
+                {isResolving ? "Reading the thread..." : "Resolve"}
+              </Button>
+              <span className="text-[11px] text-muted">
+                {isResolving
+                  ? "Working out what was agreed and writing it into the ticket."
+                  : "Settles this from the replies and updates the ticket."}
+              </span>
+            </div>
+          </div>
         )}
       </div>
 

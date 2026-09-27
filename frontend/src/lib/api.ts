@@ -426,7 +426,17 @@ export interface KanbanBoardDetail extends KanbanBoard {
 }
 
 /** `error` marks a note the AI left about why it could not answer. */
-export type KanbanCommentKind = "message" | "error";
+export type KanbanCommentKind = "message" | "error" | "open_question";
+
+/**
+ * Something a drafted spec could not settle. Posted to the new card as its own
+ * comment thread rather than written into any of the bodies.
+ */
+export interface DraftOpenQuestion {
+  question: string;
+  blocks: string;
+  recommendation: string;
+}
 
 export interface KanbanComment {
   id: string;
@@ -447,6 +457,11 @@ export interface KanbanComment {
   kind: KanbanCommentKind;
   /** When the author last edited it, or null if they never did. */
   editedAt: string | null;
+  /** When an open question was settled, or null while it is still open. */
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+  /** What the thread was taken to have agreed. Null until resolved. */
+  resolution: string | null;
   createdAt: string;
   updatedAt: string;
   user: {
@@ -536,6 +551,11 @@ export interface KanbanTaskDetail {
    * opens the card mid-run sees the answer is coming rather than an empty wait.
    */
   aiReplyRunning: boolean;
+  /**
+   * The thread the in-flight answer is bound for, so the spinner appears where
+   * the reply will. Null when nothing is running.
+   */
+  aiReplyThreadId: string | null;
 }
 
 /** A pending request from a CLI/editor to be granted an account token. */
@@ -1101,6 +1121,46 @@ export const api = {
       );
     },
 
+    /**
+     * Writes a task title, description and acceptance criteria from a rough
+     * note. Creates nothing — the caller decides whether to keep the draft.
+     */
+    draftKanbanTask(
+      projectId: string,
+      data: {
+        brief: string;
+        attachments?: { url: string; name: string }[];
+      },
+    ) {
+      return request<{
+        title: string;
+        description: string;
+        technicalNotes: string;
+        acceptanceCriteria: string;
+        openQuestions: DraftOpenQuestion[];
+      }>(`/api/projects/${projectId}/kanban/task-draft`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+
+    /**
+     * Settles an open question from what its thread agreed: writes the decision
+     * into the card and closes the question. Rejects when the thread has not
+     * actually decided anything, leaving the question open.
+     */
+    resolveOpenQuestion(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      commentId: string,
+    ) {
+      return request<{ task: KanbanTask; comment: KanbanComment }>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/comments/${commentId}/resolve`,
+        { method: "POST" },
+      );
+    },
+
     createKanbanTask(
       projectId: string,
       boardId: string,
@@ -1119,6 +1179,11 @@ export const api = {
         /** Task that must land first; null clears the dependency. */
         blockedByTaskId?: string | null;
         position?: number;
+        /**
+         * Raised as comment threads in the same call, so the card never exists
+         * for a moment without the questions it was filed with.
+         */
+        openQuestions?: DraftOpenQuestion[];
       },
     ) {
       return request<KanbanTask>(

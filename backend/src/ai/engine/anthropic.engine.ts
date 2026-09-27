@@ -8,6 +8,12 @@ import type {
 } from './ai-engine.interface';
 import type { AITool } from '../tools/tool.interface';
 
+/**
+ * How many turns at the end of a run are reserved for `finalTurnTool`. More
+ * than one so a submission the tool rejects can be corrected.
+ */
+const FINAL_TURN_ATTEMPTS = 3;
+
 interface AnthropicEngineConfig {
   apiKey: string;
   /** Optional override; unset means api.anthropic.com. */
@@ -16,6 +22,22 @@ interface AnthropicEngineConfig {
   tools: AITool[];
   workspaceRoot: string;
   projectId: string;
+  /**
+   * How many times the model may come back wanting another tool call. The
+   * default suits an open-ended chat; a run a person is waiting on inside a
+   * modal wants a far smaller one.
+   */
+  maxTurns?: number;
+  /**
+   * Name of a tool the model is forced to call at the end of the run. For a
+   * run that has to end in a specific call, this is what guarantees it happens
+   * instead of the turn budget simply running out.
+   *
+   * It takes effect over the last few turns rather than only the very last, so
+   * a call the tool rejects — a half-filled one, say — still has somewhere to
+   * be retried.
+   */
+  finalTurnTool?: string;
 }
 
 export class AnthropicEngine implements AIEngine {
@@ -26,6 +48,8 @@ export class AnthropicEngine implements AIEngine {
   private readonly toolMap: Map<string, AITool>;
   private readonly workspaceRoot: string;
   private readonly projectId: string;
+  private readonly maxTurns: number;
+  private readonly finalTurnTool?: string;
 
   constructor(config: AnthropicEngineConfig) {
     this.client = new Anthropic({
@@ -35,6 +59,8 @@ export class AnthropicEngine implements AIEngine {
     this.model = config.model;
     this.workspaceRoot = config.workspaceRoot;
     this.projectId = config.projectId;
+    this.maxTurns = config.maxTurns ?? 100;
+    this.finalTurnTool = config.finalTurnTool;
     this.toolMap = new Map();
 
     this.toolDefinitions = config.tools.map((tool) => {
@@ -71,6 +97,44 @@ export class AnthropicEngine implements AIEngine {
     return parts.join('');
   }
 
+  /**
+   * Tells the model, in the last thing it reads, that the research is over.
+   *
+   * It is written into the trailing tool result rather than sent as a message
+   * of its own: the conversation ends on a user turn carrying tool results,
+   * and a second user message after it is not a shape the API accepts.
+   */
+  private appendFinalTurnNotice(
+    conversation: Anthropic.MessageParam[],
+    forceTool: boolean,
+  ): void {
+    const notice = forceTool
+      ? `\n\n[SYSTEM] Research budget spent. \`${this.finalTurnTool}\` is the ` +
+        `only tool you still have. Call it now with what you already know; ` +
+        `note anything unconfirmed as an open question rather than looking ` +
+        `it up.`
+      : `\n\n[SYSTEM] Research budget spent. Your tools have been taken away. ` +
+        `Answer now, in full, from what you already found. Where you could ` +
+        `not confirm something, say plainly that you could not — do not ask ` +
+        `for another search and do not stall.`;
+
+    const last = conversation[conversation.length - 1];
+    if (!last || last.role !== 'user' || !Array.isArray(last.content)) return;
+
+    for (let i = last.content.length - 1; i >= 0; i--) {
+      const block = last.content[i];
+      if (block.type !== 'tool_result') continue;
+      if (typeof block.content === 'string') {
+        block.content += notice;
+      } else if (Array.isArray(block.content)) {
+        block.content.push({ type: 'text', text: notice });
+      } else {
+        block.content = notice;
+      }
+      return;
+    }
+  }
+
   async *generateStream(
     systemPrompt: string,
     prompt: string,
@@ -89,15 +153,47 @@ export class AnthropicEngine implements AIEngine {
       ? `${systemPrompt}\n\n${options.systemSuffix}`
       : systemPrompt;
 
-    const maxTurns = 100;
     let turn = 0;
 
-    while (turn < maxTurns) {
+    while (turn < this.maxTurns) {
       turn++;
 
       this.logger.log(
         `Turn ${turn}: ${conversation.length} messages (model=${this.model}, max_tokens=${options?.maxTokens ?? 4096})`,
       );
+
+      // On the last turn the model is made to call the tool that ends the run,
+      // rather than asked to. A budget stated in the prompt does not work: the
+      // model cannot see the turn counter, so it researches happily up to the
+      // cap and gets cut off having produced nothing.
+      //
+      // It is done by taking every other tool away rather than with
+      // `tool_choice`, which DeepSeek rejects outright while thinking mode is
+      // on. Leaving one tool on the table is the portable way to say the same
+      // thing, and it needs the instruction below to land reliably.
+      const forceFrom = Math.max(1, this.maxTurns - FINAL_TURN_ATTEMPTS + 1);
+      const closing = turn >= forceFrom && this.toolDefinitions.length > 0;
+      const forceTool =
+        closing && !!this.finalTurnTool && this.toolMap.has(this.finalTurnTool);
+
+      if (closing) {
+        this.logger.log(
+          `Turn ${turn}/${this.maxTurns} — research closed, ${
+            forceTool ? `forcing ${this.finalTurnTool}` : 'answer only'
+          }`,
+        );
+        this.appendFinalTurnNotice(conversation, forceTool);
+      }
+
+      // Restricted to the one tool that ends the run, or — where the answer is
+      // the reply itself rather than a tool call — to no tools at all. Either
+      // way the model stops being able to ask for one more search, which is
+      // the only thing that reliably stops it doing so.
+      const turnTools = !closing
+        ? this.toolDefinitions
+        : forceTool
+          ? this.toolDefinitions.filter((t) => t.name === this.finalTurnTool)
+          : [];
 
       const stream = this.client.messages.stream({
         model: this.model,
@@ -105,8 +201,7 @@ export class AnthropicEngine implements AIEngine {
         messages: conversation,
         max_tokens: options?.maxTokens ?? 4096,
         temperature: options?.temperature,
-        tools:
-          this.toolDefinitions.length > 0 ? this.toolDefinitions : undefined,
+        tools: turnTools.length > 0 ? turnTools : undefined,
       });
 
       for await (const chunk of stream) {
@@ -129,6 +224,16 @@ export class AnthropicEngine implements AIEngine {
           `tool_uses=${toolBlocks.length}, ` +
           `output_tokens=${message.usage?.output_tokens ?? '?'}`,
       );
+
+      // Worth its own line: a tool call cut off here arrives with its later
+      // arguments simply absent, which reads downstream as the model having
+      // chosen to leave them empty.
+      if (message.stop_reason === 'max_tokens') {
+        this.logger.warn(
+          `Turn ${turn} hit max_tokens (${options?.maxTokens ?? 4096}) — ` +
+            'any tool call in it may be truncated',
+        );
+      }
 
       if (toolBlocks.length === 0) {
         return;
@@ -219,7 +324,10 @@ export class AnthropicEngine implements AIEngine {
       });
     }
 
-    this.logger.warn(`Reached max tool-calling turns (${maxTurns})`);
+    // Only reachable when the model asked for a tool on the very last turn,
+    // which the closing turns above are there to prevent. Left as a backstop
+    // rather than removed: silence would be worse than a stub.
+    this.logger.warn(`Reached max tool-calling turns (${this.maxTurns})`);
     yield {
       type: 'text',
       content:

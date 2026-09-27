@@ -39,8 +39,30 @@ import {
   MoveTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
+  OpenQuestionDto,
 } from './dto/kanban.dto';
 import { RealtimeService } from '../events/realtime.service';
+
+/**
+ * An open question as it reads in the thread it opens.
+ *
+ * The question is the first line and carries no heading, so the comment row
+ * shows it whole in a collapsed thread. What it blocks and what the draft would
+ * do by default follow underneath, where they inform the argument without
+ * getting in the way of it.
+ */
+function formatOpenQuestion(question: OpenQuestionDto): string {
+  const parts = [question.question.trim()];
+
+  if (question.blocks?.trim()) {
+    parts.push(`**Blocks:** ${question.blocks.trim()}`);
+  }
+  if (question.recommendation?.trim()) {
+    parts.push(`**Suggested default:** ${question.recommendation.trim()}`);
+  }
+
+  return parts.join('\n\n');
+}
 import { AiRunsService } from '../events/ai-runs.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { mentionedUserIds, toExcerpt } from './mentions';
@@ -147,6 +169,12 @@ export interface TaskWithDetails {
    * that asked for it.
    */
   aiReplyRunning: boolean;
+  /**
+   * The thread that in-flight answer is bound for, so the spinner appears
+   * where the reply will, not at the foot of the card. Null when nothing is
+   * running.
+   */
+  aiReplyThreadId: string | null;
 }
 
 export interface CommentWithUser {
@@ -164,10 +192,19 @@ export interface CommentWithUser {
   content: string;
   /** The block tree behind the markdown, when one was stored. */
   contentJson: unknown[] | null;
-  /** `error` marks a note the AI left about why it could not answer. */
+  /**
+   * `error` marks a note the AI left about why it could not answer;
+   * `open_question` is something the draft could not settle, and is the only
+   * kind that can be resolved.
+   */
   kind: KanbanTaskCommentKind;
   /** When the author last edited the body, or null if they never did. */
   editedAt: Date | null;
+  /** When an open question was settled, or null while it is still open. */
+  resolvedAt: Date | null;
+  resolvedByUserId: string | null;
+  /** What the thread was taken to have agreed. Null until resolved. */
+  resolution: string | null;
   createdAt: Date;
   updatedAt: Date;
   user: {
@@ -852,6 +889,9 @@ export class KanbanService implements OnModuleInit {
         position,
       }),
     );
+    if (dto.openQuestions?.length) {
+      await this.raiseOpenQuestions(task.id, dto.openQuestions);
+    }
     // After the task row, because the join rows need its id.
     if (dto.assigneeUserIds?.length) {
       await this.setAssignees(task.id, dto.assigneeUserIds);
@@ -987,6 +1027,7 @@ export class KanbanService implements OnModuleInit {
       ancestors: this.buildAncestors(boardTasks, task),
       embedding: await this.taskEmbeddings.getState(taskId),
       aiReplyRunning: this.aiRuns.isRunning(taskId),
+      aiReplyThreadId: this.aiRuns.runningThread(taskId),
       comments: comments.map((c) => this.toCommentView(c)),
     };
   }
@@ -1080,6 +1121,9 @@ export class KanbanService implements OnModuleInit {
       contentJson: comment.contentJson,
       kind: comment.kind,
       editedAt: comment.editedAt,
+      resolvedAt: comment.resolvedAt,
+      resolvedByUserId: comment.resolvedByUserId,
+      resolution: comment.resolution,
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,
       user: comment.user
@@ -1348,6 +1392,165 @@ export class KanbanService implements OnModuleInit {
       await this.actorName(userId, null),
     );
     return view;
+  }
+
+  /**
+   * Opens one thread per unsettled question on a freshly drafted card.
+   *
+   * Authored by nobody — `userId` stays null, the same as an AI answer — since
+   * the question came from the draft rather than from the person who asked for
+   * it. Each is its own root so the argument for one decision never lands in
+   * another's thread.
+   *
+   * No `announceComment`: the card does not exist for anyone else yet, so there
+   * is no one to notify and nothing on screen to patch. The questions arrive
+   * with the task itself.
+   */
+  private async raiseOpenQuestions(
+    taskId: string,
+    questions: OpenQuestionDto[],
+  ): Promise<void> {
+    for (const question of questions) {
+      const comment = await this.commentRepo.save(
+        this.commentRepo.create({
+          taskId,
+          userId: null,
+          content: formatOpenQuestion(question),
+          contentJson: null,
+          kind: 'open_question',
+          depth: 0,
+        }),
+      );
+      // A top-level comment is the root of its own thread, which it cannot
+      // know until it has an id.
+      comment.rootCommentId = comment.id;
+      await this.commentRepo.save(comment);
+    }
+  }
+
+  /**
+   * The whole of a question's thread: the question, then its replies oldest
+   * first. What the resolver reads to work out what was agreed.
+   */
+  async loadQuestionThread(
+    taskId: string,
+    commentId: string,
+  ): Promise<{ question: KanbanTaskComment; replies: CommentWithUser[] }> {
+    const question = await this.commentRepo.findOne({
+      where: { id: commentId, taskId },
+    });
+    if (!question) throw new NotFoundException('Comment not found');
+    if (question.kind !== 'open_question') {
+      throw new BadRequestException(
+        'Only an open question can be resolved; this is an ordinary comment.',
+      );
+    }
+
+    const thread = await this.commentRepo.find({
+      where: { rootCommentId: commentId },
+      relations: { user: true },
+      order: { createdAt: 'ASC' },
+    });
+
+    return {
+      question,
+      replies: thread
+        .filter((c) => c.id !== commentId)
+        .map((c) => this.toCommentView(c)),
+    };
+  }
+
+  /**
+   * Writes a settled question's outcome into the card and closes the thread.
+   *
+   * One transaction with the task row locked, for the same reason
+   * `patch_task_body` takes one: two resolutions landing at once would
+   * otherwise each patch the text the other had already replaced, and the
+   * second save would quietly discard the first. Marking the comment resolved
+   * rides along, so a card can never show a resolved question whose decision
+   * never made it into the body.
+   */
+  async applyQuestionResolution(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    commentId: string,
+    outcome: {
+      resolution: string;
+      descriptionEdits: BodyEdit[];
+      acceptanceCriteriaEdits: BodyEdit[];
+    },
+    userId: string,
+  ): Promise<{ task: TaskView; comment: CommentWithUser }> {
+    await this.findBoard(projectId, boardId, userId);
+
+    const edited = await this.dataSource.transaction(async (manager) => {
+      const task = await manager.findOne(KanbanTask, {
+        where: { id: taskId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!task) throw new NotFoundException('Task not found');
+
+      const fields: [TaskBodyField, BodyEdit[]][] = [
+        ['description', outcome.descriptionEdits],
+        ['acceptanceCriteria', outcome.acceptanceCriteriaEdits],
+      ];
+
+      for (const [field, edits] of fields) {
+        if (!edits.length) continue;
+        const current = task[field] ?? '';
+        if (!current.trim()) {
+          throw new BadRequestException(
+            `The resolution edits ${field}, which is empty on this task.`,
+          );
+        }
+        try {
+          task[field] = applyBodyEdits(current, edits).text;
+        } catch (err) {
+          if (err instanceof BodyPatchError) {
+            throw new BadRequestException(
+              `The resolution could not be written into ${field}: ${err.message}`,
+            );
+          }
+          throw err;
+        }
+        // Same as everywhere else a markdown-only writer touches a body: the
+        // stored block document is what the editor renders, and it is stale
+        // the moment the text behind it moves.
+        task[TASK_BODY_FIELDS[field]] = null;
+      }
+
+      const saved = await manager.save(task);
+
+      const comment = await manager.findOne(KanbanTaskComment, {
+        where: { id: commentId, taskId },
+      });
+      if (!comment) throw new NotFoundException('Comment not found');
+      comment.resolvedAt = new Date();
+      comment.resolvedByUserId = userId;
+      comment.resolution = outcome.resolution;
+      await manager.save(comment);
+
+      return saved;
+    });
+
+    const [task] = await this.toTaskViews([edited]);
+    const comment = await this.loadCommentView(commentId);
+
+    // Everyone with the card open is looking at both the body and the thread,
+    // and only one of the two arriving is worse than neither.
+    this.realtime.publishToBoard(boardId, {
+      type: 'task.updated',
+      taskId,
+      task,
+    });
+    this.realtime.publishToBoard(boardId, {
+      type: 'comment.updated',
+      taskId,
+      comment,
+    });
+
+    return { task, comment };
   }
 
   async listComments(
