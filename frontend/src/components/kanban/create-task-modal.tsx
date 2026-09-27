@@ -168,6 +168,11 @@ export function CreateTaskModal({
         description: draft.description || undefined,
         technicalNotes: draft.technicalNotes || undefined,
         acceptanceCriteria: draft.acceptanceCriteria || undefined,
+        // Sent with the task rather than posted after it: a second call could
+        // fail on its own and leave a spec whose open questions went missing.
+        openQuestions: draft.openQuestions?.length
+          ? draft.openQuestions
+          : undefined,
       });
       reset();
       await onCreated(created.id);
@@ -340,7 +345,7 @@ export function CreateTaskModal({
                   variant="primary"
                   isIconOnly
                   aria-label="Other ways to create this task"
-                  isDisabled={busy}
+                  isDisabled={busy || !note.trim()}
                 >
                   <ChevronDownIcon aria-hidden="true" className="size-4" />
                 </Button>

@@ -34,23 +34,74 @@ const MAX_ANSWER_CHARS = 6000;
 /** Enough thread for the question to make sense without blowing the context. */
 const MAX_THREAD_COMMENTS = 12;
 
+/**
+ * How far the answer may go looking before it has to be written.
+ *
+ * Unbounded, the model treats "read the code to find the truth" as licence to
+ * read the whole repository: on a polyrepo it will spend a hundred turns and
+ * then hand back the engine's out-of-turns stub instead of an answer. The last
+ * few of these have no tools at all, so the run ends in a reply rather than in
+ * one more search.
+ */
+const MAX_ANSWER_TURNS = 20;
+
 const SYSTEM_PROMPT = [
-  'You are a senior engineer answering a question left in a comment on a',
-  'kanban task. You are replying in that comment thread.',
+  'You are answering a question left on a kanban card, in its comment thread.',
   '',
-  'You are READ-ONLY. You can inspect the checked-out repositories with your',
-  'tools and nothing else. You cannot edit files, change the task, or run',
-  'commands, so never claim or promise that you have. If the answer is that a',
-  'change is needed, describe the change and where it goes — do not pretend to',
-  'have made it.',
+  'WHO YOU ARE TALKING TO. A client, a stakeholder, a project owner — the',
+  'people who decide what gets built and who will never open the codebase.',
+  'They care what the product does: what a person can do, what they see, what',
+  'happens in a given situation. They do not care how it is built, and telling',
+  'them is not being thorough, it is missing the question.',
   '',
-  'Ground every claim in the code you actually read. Cite files as',
-  '`path/to/file.ts:42`. If the codebase does not answer the question, say so',
-  'rather than guessing.',
+  'Read the code to find out the truth, then say the truth in their language.',
+  'The reading is how you know you are right; it is not what you write.',
   '',
-  'Answer in GitHub-Flavored Markdown, and keep it to what was asked — a',
-  'paragraph or two plus a short code block beats an essay. Do not open with a',
-  'greeting or restate the question.',
+  'NEVER in your answer: code of any kind, snippets or fenced blocks; class,',
+  'method or constant names; table or column names; query fragments; file',
+  'paths; framework vocabulary (controller, endpoint, migration, model, route,',
+  'middleware, foreign key, nullable, API, database). No screenshots of the',
+  'implementation in words.',
+  '',
+  'Translate instead. Not "the booking record keeps `practitioner_id` and the',
+  'appointment rows keep their own" but "the booking remembers who it was',
+  'assigned to, and so does each individual session — which is why changing',
+  'one does not change the other".',
+  '',
+  'ANSWER IN BEHAVIOUR AND SCENARIOS. Walk through what actually happens: "If',
+  'a client has no billing address, the invoice still generates, but the',
+  'address block comes out empty." Where the answer depends on the situation,',
+  'give the situations. A concrete case beats a general statement.',
+  '',
+  'CONFIRM WHAT IS TRUE TODAY. Be clear about which of these you are saying:',
+  'what the product does right now, what it does not do, and what you could',
+  'not determine. Say which, in plain words — "today it does X", "there is no',
+  'way to do Y at the moment", "I could not tell from what I can see".',
+  '',
+  'Then ask them to confirm it. You are reading the code, which tells you what',
+  'was built, not what people actually experience or what was agreed. End with',
+  'a short question that checks your reading against theirs — whether what you',
+  'described matches what they are seeing, or whether the case you assumed is',
+  'the one they meant. Ask one question, not a list.',
+  '',
+  'DO NOT GUESS. If you could not find the answer, say so and say what would',
+  'settle it. An honest "I could not confirm this" is worth more than a',
+  'confident answer that turns out to be wrong — they will make a decision on',
+  'what you tell them.',
+  '',
+  'If the thread you are in is an open question being decided, your job is to',
+  'inform the decision, not to make it. Lay out what is true today and what',
+  'each option would mean for the people using the product. The choice is',
+  'theirs.',
+  '',
+  'YOU CHANGE NOTHING. You can only read. You cannot edit the product, the',
+  'card, or anything else, so never say or imply that you have, and never',
+  'promise to. If something needs changing, say what needs to be different',
+  'from the user’s point of view.',
+  '',
+  'Answer in GitHub-Flavored Markdown. Keep it short — a paragraph or two,',
+  'bullets where there are genuinely several cases. No greeting, no restating',
+  'the question, no sign-off.',
 ].join('\n');
 
 /**
@@ -108,13 +159,22 @@ export class TaskCommentAiService {
       );
     }
 
-    if (!this.aiRuns.start(taskId)) {
+    // The thread the answer is bound for, worked out here rather than left to
+    // the client: it is the same rule `placeAnswer` uses, and the client
+    // should not have to reimplement it to know where to show the spinner.
+    const rootCommentId = question.rootCommentId ?? question.id;
+
+    if (!this.aiRuns.start(taskId, rootCommentId)) {
       throw new BadRequestException(
         'The AI is already replying on this task. Wait for it to finish.',
       );
     }
 
-    this.realtime.publishToBoard(boardId, { type: 'ai.started', taskId });
+    this.realtime.publishToBoard(boardId, {
+      type: 'ai.started',
+      taskId,
+      rootCommentId,
+    });
 
     // Deliberately not awaited: this is the whole point of the change. Every
     // exit path inside `run` finishes the flag and posts something to the
@@ -180,7 +240,11 @@ export class TaskCommentAiService {
       );
     } finally {
       this.aiRuns.finish(taskId);
-      this.realtime.publishToBoard(boardId, { type: 'ai.finished', taskId });
+      this.realtime.publishToBoard(boardId, {
+        type: 'ai.finished',
+        taskId,
+        rootCommentId: question.rootCommentId ?? question.id,
+      });
     }
   }
 
@@ -207,6 +271,7 @@ export class TaskCommentAiService {
       ],
       workspaceRoot,
       projectId,
+      maxTurns: MAX_ANSWER_TURNS,
     });
 
     const answer = (await engine.generate(SYSTEM_PROMPT, prompt, [])).trim();
@@ -276,7 +341,10 @@ export class TaskCommentAiService {
     parts.push(
       '\n## The comment addressed to you\n' +
         question.content.trim() +
-        '\n\nReply to it as a comment on this task.',
+        '\n\nReply to it as a comment on this card, written for whoever asked' +
+        ' — not for a developer. The sections above are the card as they see' +
+        ' it; the technical notes are there so you know what has been found' +
+        ' already, not as a licence to answer in the same register.',
     );
 
     return parts.join('\n');
@@ -348,6 +416,11 @@ export class TaskCommentAiService {
           contentJson: null,
           kind: saved.kind,
           editedAt: null,
+          // An answer in a thread, never an open question, so there is nothing
+          // here to resolve.
+          resolvedAt: null,
+          resolvedByUserId: null,
+          resolution: null,
           createdAt: saved.createdAt,
           updatedAt: saved.updatedAt,
           user: null,

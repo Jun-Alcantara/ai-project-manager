@@ -26,6 +26,7 @@ import { DocumentsModule } from '../documents/documents.module';
 import { PageContextService } from './page-context.service';
 import { TaskDraftService } from './task-draft.service';
 import { TaskDraftController } from './task-draft.controller';
+import { OpenQuestionService } from './open-question.service';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { TaskDraftController } from './task-draft.controller';
     TaskCommentAiService,
     PageContextService,
     TaskDraftService,
+    OpenQuestionService,
   ],
   exports: [AiService, AgentsService],
 })

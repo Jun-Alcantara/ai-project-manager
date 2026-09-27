@@ -13,12 +13,18 @@ import { Injectable } from '@nestjs/common';
  */
 @Injectable()
 export class AiRunsService {
-  private readonly running = new Set<string>();
+  /**
+   * Task id → the thread the answer is bound for. A map rather than a set
+   * because a reader who opens the card mid-run needs to know *where* the
+   * answer is coming, not just that it is: an `@ai` asked inside a
+   * conversation is answered inside it, and the spinner belongs there.
+   */
+  private readonly running = new Map<string, string | null>();
 
   /** Returns false if a run is already in flight for this task. */
-  start(taskId: string): boolean {
+  start(taskId: string, rootCommentId: string | null = null): boolean {
     if (this.running.has(taskId)) return false;
-    this.running.add(taskId);
+    this.running.set(taskId, rootCommentId);
     return true;
   }
 
@@ -28,5 +34,10 @@ export class AiRunsService {
 
   isRunning(taskId: string): boolean {
     return this.running.has(taskId);
+  }
+
+  /** The thread a run is answering into, or null when nothing is running. */
+  runningThread(taskId: string): string | null {
+    return this.running.get(taskId) ?? null;
   }
 }

@@ -104,12 +104,19 @@ export class AnthropicEngine implements AIEngine {
    * of its own: the conversation ends on a user turn carrying tool results,
    * and a second user message after it is not a shape the API accepts.
    */
-  private appendFinalTurnNotice(conversation: Anthropic.MessageParam[]): void {
-    const notice =
-      `\n\n[SYSTEM] Research budget spent. This is your last turn and ` +
-      `\`${this.finalTurnTool}\` is the only tool you still have. Call it now ` +
-      `with what you already know; note anything unconfirmed as an open ` +
-      `question rather than looking it up.`;
+  private appendFinalTurnNotice(
+    conversation: Anthropic.MessageParam[],
+    forceTool: boolean,
+  ): void {
+    const notice = forceTool
+      ? `\n\n[SYSTEM] Research budget spent. \`${this.finalTurnTool}\` is the ` +
+        `only tool you still have. Call it now with what you already know; ` +
+        `note anything unconfirmed as an open question rather than looking ` +
+        `it up.`
+      : `\n\n[SYSTEM] Research budget spent. Your tools have been taken away. ` +
+        `Answer now, in full, from what you already found. Where you could ` +
+        `not confirm something, say plainly that you could not — do not ask ` +
+        `for another search and do not stall.`;
 
     const last = conversation[conversation.length - 1];
     if (!last || last.role !== 'user' || !Array.isArray(last.content)) return;
@@ -165,21 +172,28 @@ export class AnthropicEngine implements AIEngine {
       // on. Leaving one tool on the table is the portable way to say the same
       // thing, and it needs the instruction below to land reliably.
       const forceFrom = Math.max(1, this.maxTurns - FINAL_TURN_ATTEMPTS + 1);
-      const forceFinal =
-        !!this.finalTurnTool &&
-        turn >= forceFrom &&
-        this.toolMap.has(this.finalTurnTool);
+      const closing = turn >= forceFrom && this.toolDefinitions.length > 0;
+      const forceTool =
+        closing && !!this.finalTurnTool && this.toolMap.has(this.finalTurnTool);
 
-      if (forceFinal) {
+      if (closing) {
         this.logger.log(
-          `Turn ${turn}/${this.maxTurns} — research closed, forcing ${this.finalTurnTool}`,
+          `Turn ${turn}/${this.maxTurns} — research closed, ${
+            forceTool ? `forcing ${this.finalTurnTool}` : 'answer only'
+          }`,
         );
-        this.appendFinalTurnNotice(conversation);
+        this.appendFinalTurnNotice(conversation, forceTool);
       }
 
-      const turnTools = forceFinal
-        ? this.toolDefinitions.filter((t) => t.name === this.finalTurnTool)
-        : this.toolDefinitions;
+      // Restricted to the one tool that ends the run, or — where the answer is
+      // the reply itself rather than a tool call — to no tools at all. Either
+      // way the model stops being able to ask for one more search, which is
+      // the only thing that reliably stops it doing so.
+      const turnTools = !closing
+        ? this.toolDefinitions
+        : forceTool
+          ? this.toolDefinitions.filter((t) => t.name === this.finalTurnTool)
+          : [];
 
       const stream = this.client.messages.stream({
         model: this.model,
@@ -310,6 +324,9 @@ export class AnthropicEngine implements AIEngine {
       });
     }
 
+    // Only reachable when the model asked for a tool on the very last turn,
+    // which the closing turns above are there to prevent. Left as a backstop
+    // rather than removed: silence would be worse than a stub.
     this.logger.warn(`Reached max tool-calling turns (${this.maxTurns})`);
     yield {
       type: 'text',

@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayUnique,
   IsArray,
   IsNumber,
@@ -9,7 +10,31 @@ import {
   MaxLength,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+
+/**
+ * One thing a drafted spec was unsure about. Raised on the new card as its own
+ * comment thread rather than written into a body, so it can be argued in one
+ * place and resolved there.
+ */
+export class OpenQuestionDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  question: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  blocks?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  recommendation?: string;
+}
 
 export class CreateBoardDto {
   @IsString()
@@ -129,6 +154,15 @@ export class CreateTaskDto {
   @IsOptional()
   @IsNumber()
   position?: number;
+
+  // Posted as comment threads in the same call that creates the task, so the
+  // card never exists for a moment without the questions it was filed with.
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  @ValidateNested({ each: true })
+  @Type(() => OpenQuestionDto)
+  openQuestions?: OpenQuestionDto[];
 }
 
 export class UpdateTaskDto {

@@ -16,6 +16,7 @@ import { webFetchTool } from './tools/web-fetch.tool';
 import {
   createTaskDraftCapture,
   type CapturedDraft,
+  type OpenQuestion,
 } from './tools/task-draft.tool';
 import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { syncWorkspaceToDefault } from './workspace-git';
@@ -38,10 +39,20 @@ const MAX_ATTACHMENTS = 20;
 /**
  * Someone is watching a spinner in a modal while this runs, so the research
  * has to be bounded. Left unbounded the model will happily read a polyrepo for
- * several minutes; the prompt tells it the same number so it can pace itself
- * rather than be cut off mid-thought.
+ * several minutes.
+ *
+ * The last few of these turns are not research: the engine takes the read
+ * tools away and leaves only `submit_task_draft`, so the run ends in a filed
+ * ticket rather than in an exhausted budget.
  */
 const MAX_RESEARCH_TURNS = 24;
+
+/**
+ * Mirrors `FINAL_TURN_ATTEMPTS` in the engine — how many of the turns above
+ * are reserved for filing. Only used to tell the model where the line is, so
+ * a drift here costs an inaccurate sentence in the prompt, nothing more.
+ */
+const FINAL_TURN_ATTEMPTS = 3;
 
 /**
  * Three bodies in one tool call is a lot of output, and the default 4096 is
@@ -60,6 +71,11 @@ export interface TaskDraft {
   description: string;
   technicalNotes: string;
   acceptanceCriteria: string;
+  /**
+   * Raised as comment threads on the card once it exists, not written into any
+   * of the bodies above. The caller creates the task, then posts these.
+   */
+  openQuestions: OpenQuestion[];
 }
 
 const SYSTEM_PROMPT = [
@@ -109,14 +125,24 @@ const SYSTEM_PROMPT = [
   '  concrete and testable, each stated as observable behaviour rather than as',
   '  a change to the code. Group under ### subsections named for a part of the',
   '  product a stakeholder would recognise, never for a layer of the stack.',
-  '- ## Open Questions — ONLY if something material is genuinely undecided and',
-  '  the answer would change what gets built. Number them; for each say what it',
-  '  blocks and give a recommended default. Leave the section out entirely if',
-  '  there are none.',
   '',
-  'No ## Technical Notes, ## Acceptance Criteria or ## Attachments section at',
-  'the end — the first two are their own fields, and uploaded files are added',
-  'for you.',
+  'No ## Open Questions, ## Technical Notes, ## Acceptance Criteria or',
+  '## Attachments section at the end. Questions go in `openQuestions`, the',
+  'first two are their own fields, and uploaded files are added for you.',
+  '',
+  '=== openQuestions — what is still undecided ===',
+  'Each one is posted to the card as its own discussion thread, so people can',
+  'argue them separately and settle them one at a time. Keep them separable:',
+  'one decision per entry, and write the question so a stakeholder could answer',
+  'it without reading code.',
+  '',
+  'For each, say what it `blocks` — the part of the ticket that hangs on the',
+  'answer — and give a `recommendation`: what you would do by default, and why.',
+  '',
+  'Only genuine ambiguity qualifies. Not questions the codebase already answers,',
+  'and not technical design decisions, which belong to the planning stage. Send',
+  'an empty list when nothing material is undecided; padding this out with',
+  'questions nobody needs to answer is worse than sending none.',
   '',
   '=== technicalNotes — for whoever BUILDS it ===',
   'Everything the description is forbidden to say, said once, properly. This is',
@@ -150,7 +176,7 @@ const SYSTEM_PROMPT = [
   'with emailed reset tokens", not "Password stuff".',
   '',
   'SCOPE. Spec what was asked. If the note is big enough to be several tickets,',
-  'still write one, and note the suggested breakdown under Open Questions',
+  'still write one, and raise the suggested breakdown as an open question',
   'rather than quietly widening it.',
   '',
   'MARKDOWN. All three fields are parsed into a BlockNote rich-text editor:',
@@ -158,16 +184,18 @@ const SYSTEM_PROMPT = [
   'numbered lists, "- [ ] " checklists, tables, blockquotes and dividers, with',
   'a blank line between blocks. Raw HTML is flattened to plain text.',
   '',
-  'BUDGET. Your research is capped at roughly 20 rounds of tool calls, and on',
-  'the last one you will be made to file the ticket whether you feel ready or',
-  'not. So pace yourself: go broad early, and stop reading once you can write',
-  'accurate requirements. A good spec filed beats a perfect one that never',
-  'lands — anything you could not confirm belongs under Open Questions, not in',
-  'one more search.',
+  `BUDGET. Your research is capped at ${MAX_RESEARCH_TURNS - FINAL_TURN_ATTEMPTS} rounds of tool calls, after`,
+  'which the research tools are taken away and filing the ticket is the only',
+  'move you have left. So pace yourself: go broad early, and stop reading once',
+  'you can write accurate requirements. A good spec filed beats a perfect one',
+  'that never lands — anything you could not confirm belongs in `openQuestions`',
+  'or in the technical notes, not in one more search.',
   '',
-  'FINISHING: when the research is done, call `submit_task_draft` exactly once.',
-  'That call is the answer — do not write the ticket out as text instead, and',
-  'do not call it more than once. After it returns, stop.',
+  'FINISHING: when the research is done, call `submit_task_draft`. That call is',
+  'the answer — do not write the ticket out as text instead. Fill in every',
+  'field: a call missing the description or the acceptance criteria is rejected',
+  'and nothing is saved, and you must then call it again with the whole ticket.',
+  'Once a call comes back accepted, stop.',
 ].join('\n');
 
 /**
@@ -225,6 +253,7 @@ export class TaskDraftService {
       ),
       technicalNotes: parsed.technicalNotes.slice(0, MAX_TECHNICAL_NOTES_CHARS),
       acceptanceCriteria: parsed.acceptanceCriteria,
+      openQuestions: parsed.openQuestions,
     };
   }
 
@@ -387,6 +416,10 @@ export class TaskDraftService {
           typeof obj.acceptanceCriteria === 'string'
             ? obj.acceptanceCriteria.trim()
             : '',
+        // Not salvaged. This path is already reading a reply that should have
+        // been a tool call, and a mangled question raised as its own thread on
+        // the card is worse than no question at all.
+        openQuestions: [],
       };
     }
 
