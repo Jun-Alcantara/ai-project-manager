@@ -1,10 +1,19 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { extname } from 'path';
 import { KanbanService } from '../../kanban/kanban.service';
 import { TaskEmbeddingService } from '../../embeddings/task-embedding.service';
 import { UploadsService } from '../../uploads/uploads.service';
 import { WorkspaceLinksService } from './workspace-links.service';
-import { DocumentsService } from '../../documents/documents.service';
+import {
+  DocumentsService,
+  type MarkdownEditInput,
+} from '../../documents/documents.service';
+import {
+  buildOutline,
+  flattenNodes,
+  searchBlocks,
+  sectionBlockIds,
+} from '../../documents/document-tools';
 import { FoldersService } from '../../documents/folders.service';
 import type { OwnerView } from '../../documents/views';
 
@@ -453,6 +462,150 @@ Only jpeg, png, gif and webp are viewable this way. Other attachment types — p
         required: ['url'],
       },
     },
+    {
+      name: 'get_document_outline',
+      description: `A document's layout without its text: every heading with its words, its block id, and how many blocks sit under it (until the next heading of the same or a higher level).
+
+Use this on a long document to decide which part to read, then fetch just that part with get_document_blocks (underHeading = a heading's id). Much cheaper than get_document, which returns everything. leadingBlocks counts the blocks before the first heading.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'Document id, from list_documents.',
+          },
+        },
+        required: ['documentId'],
+      },
+    },
+    {
+      name: 'search_document',
+      description: `Find the blocks of one document that contain a word or phrase, without reading the whole document.
+
+This is a literal text match (case and spacing ignored), not a search by meaning — search for words that would actually appear in the text, and try a shorter or different phrase if nothing comes back. Each match comes with its markdown, its block id and version (what edit_document_blocks needs), the nearest heading above it, and a short excerpt of the blocks before and after it.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'Document id, from list_documents.',
+          },
+          query: {
+            type: 'string',
+            description: 'The word or phrase to look for.',
+          },
+          limit: {
+            type: 'number',
+            description: 'Most matches to return. Default 20, max 50.',
+          },
+        },
+        required: ['documentId', 'query'],
+      },
+    },
+    {
+      name: 'get_document_blocks',
+      description: `Read only part of a document: specific blocks by id, or one heading's whole section. Pass exactly one of ids or underHeading.
+
+Each block comes back with its id, parentId, depth (0 = top level), type, version and markdown. A block's markdown is its own content only — blocks nested under it (sub-bullets, say) are separate entries right after it. The version is what edit_document_blocks needs as expectedVersion. At most 200 blocks are returned; truncated says there were more.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'Document id, from list_documents.',
+          },
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Block ids to read.',
+          },
+          underHeading: {
+            type: 'string',
+            description:
+              'A heading block id (from get_document_outline): returns the heading and everything under it.',
+          },
+          includeChildren: {
+            type: 'boolean',
+            description:
+              'With ids: also return the blocks nested under them. Default true.',
+          },
+        },
+        required: ['documentId'],
+      },
+    },
+    {
+      name: 'edit_document_blocks',
+      description: `Change a document block by block, in markdown: replace a block's content, insert new blocks, or delete blocks. Edits apply in order, all or nothing.
+
+- replace { id, expectedVersion, markdown }: replaces that block's own content; blocks nested under it are kept. If the markdown holds several blocks, the first replaces the block and the rest are inserted right after it.
+- insert { markdown, afterId?, position? }: new blocks go right after afterId, as its siblings; without afterId, at the "start" or "end" (default) of the document.
+- delete { id, expectedVersion }: removes the block and everything nested under it.
+
+expectedVersion is the block's version from get_document_blocks or search_document. If anyone changed one of those blocks since you read it — the user may be editing in the browser — the whole call is refused and lists the conflicts: re-read those blocks, apply your change to their current content, and try again. Never retry with a guessed version.
+
+Prefer small, targeted edits over rewriting whole sections. Every call is saved as its own version in the document's History, so the user can see exactly what you changed and restore the old text.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'Document id, from list_documents.',
+          },
+          edits: {
+            type: 'array',
+            description: 'Up to 50 edits, applied in order.',
+            items: {
+              type: 'object',
+              properties: {
+                op: { type: 'string', enum: ['replace', 'insert', 'delete'] },
+                id: {
+                  type: 'string',
+                  description: 'The block to replace or delete.',
+                },
+                expectedVersion: {
+                  type: 'number',
+                  description:
+                    'The block version you read. Required for replace and delete.',
+                },
+                markdown: {
+                  type: 'string',
+                  description: 'New content. Required for replace and insert.',
+                },
+                afterId: {
+                  type: 'string',
+                  description: 'insert: put the new blocks right after this one.',
+                },
+                position: {
+                  type: 'string',
+                  enum: ['start', 'end'],
+                  description: 'insert without afterId: where in the document.',
+                },
+              },
+              required: ['op'],
+            },
+          },
+        },
+        required: ['documentId', 'edits'],
+      },
+    },
+    {
+      name: 'create_document',
+      description: `Create a new document in the current project from a title and markdown. You become its owner and it is private to you until shared, like any document.
+
+folderId (from list_documents' folder ids) puts it in a folder you can create in; without it the document sits at the project root.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Up to 200 characters.' },
+          markdown: {
+            type: 'string',
+            description: 'The body, as GitHub-flavored markdown.',
+          },
+          folderId: { type: 'string', description: 'Optional folder id.' },
+        },
+        required: ['title'],
+      },
+    },
   ];
 
   async processMessage(
@@ -865,6 +1018,109 @@ Only jpeg, png, gif and webp are viewable this way. Other attachment types — p
           break;
         }
 
+        case 'get_document_outline': {
+          const doc = await this.documents.getDocument(
+            project.id,
+            this.requireDocumentId(args),
+            userId,
+          );
+          text = JSON.stringify(
+            {
+              id: doc.id,
+              title: doc.title,
+              version: doc.version,
+              ...buildOutline(doc.contentJson),
+            },
+            null,
+            2,
+          );
+          break;
+        }
+
+        case 'search_document':
+          text = JSON.stringify(
+            await this.searchDocumentForTool(project.id, args, userId),
+            null,
+            2,
+          );
+          break;
+
+        case 'get_document_blocks':
+          text = JSON.stringify(
+            await this.getDocumentBlocksForTool(project.id, args, userId),
+            null,
+            2,
+          );
+          break;
+
+        case 'edit_document_blocks': {
+          const documentId = this.requireDocumentId(args);
+          const edits = this.parseDocumentEdits(args.edits);
+          try {
+            text = JSON.stringify(
+              await this.documents.editBlocksWithMarkdown(
+                project.id,
+                documentId,
+                edits,
+                userId,
+              ),
+              null,
+              2,
+            );
+          } catch (err) {
+            // The conflict list is the useful part — which blocks to re-read
+            // — and the generic handler below would keep only the message.
+            if (err instanceof ConflictException) {
+              return {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({ error: err.getResponse() }, null, 2),
+                    },
+                  ],
+                  isError: true,
+                },
+              };
+            }
+            throw err;
+          }
+          break;
+        }
+
+        case 'create_document': {
+          const title = args.title;
+          if (typeof title !== 'string' || !title.trim()) {
+            throw new Error('title is required');
+          }
+          const created = await this.documents.createDocument(
+            project.id,
+            {
+              title: title.trim().slice(0, 200),
+              content:
+                typeof args.markdown === 'string' ? args.markdown : undefined,
+              folderId:
+                typeof args.folderId === 'string' ? args.folderId : undefined,
+            },
+            userId,
+          );
+          const frontendUrl = (
+            process.env.FRONTEND_URL ?? 'http://localhost:3000'
+          ).replace(/\/$/, '');
+          text = JSON.stringify(
+            {
+              id: created.id,
+              title: created.title,
+              _link: `${frontendUrl}/projects/${project.id}/documents/${created.id}`,
+            },
+            null,
+            2,
+          );
+          break;
+        }
+
         default:
           return {
             jsonrpc: '2.0',
@@ -998,6 +1254,183 @@ Only jpeg, png, gif and webp are viewable this way. Other attachment types — p
         content: [{ type: 'text', text: JSON.stringify({ url }) }],
       },
     };
+  }
+
+  private requireDocumentId(args: Record<string, unknown>): string {
+    const documentId = args.documentId;
+    if (typeof documentId !== 'string' || !documentId) {
+      throw new Error('documentId is required — get one from list_documents');
+    }
+    return documentId;
+  }
+
+  /** search_document: text hits, each with what an edit of it needs. */
+  private async searchDocumentForTool(
+    projectId: string,
+    args: Record<string, unknown>,
+    userId: string,
+  ): Promise<unknown> {
+    const query = args.query;
+    if (typeof query !== 'string' || !query.trim()) {
+      throw new Error('query is required');
+    }
+    const limit = Math.min(
+      50,
+      Math.max(1, typeof args.limit === 'number' ? Math.floor(args.limit) : 20),
+    );
+    const doc = await this.documents.getDocument(
+      projectId,
+      this.requireDocumentId(args),
+      userId,
+    );
+    const nodes = new Map(
+      flattenNodes(doc.contentJson).map((f) => [f.node.id, f.node]),
+    );
+    const { hits, truncated } = searchBlocks(doc.contentJson, query, limit);
+    return {
+      version: doc.version,
+      matches: await Promise.all(
+        hits.map(async (hit) => {
+          const node = nodes.get(hit.id)!;
+          return {
+            id: hit.id,
+            type: node.type,
+            version: doc.blockVersions[hit.id],
+            markdown: await this.documents.blockMarkdown(node),
+            heading: hit.heading,
+            before: hit.before,
+            after: hit.after,
+          };
+        }),
+      ),
+      truncated,
+    };
+  }
+
+  /** get_document_blocks: a slice of the document, by ids or by section. */
+  private async getDocumentBlocksForTool(
+    projectId: string,
+    args: Record<string, unknown>,
+    userId: string,
+  ): Promise<unknown> {
+    const ids = Array.isArray(args.ids)
+      ? args.ids.filter((id): id is string => typeof id === 'string')
+      : null;
+    const underHeading =
+      typeof args.underHeading === 'string' ? args.underHeading : null;
+    if ((ids === null) === (underHeading === null)) {
+      throw new Error('Pass exactly one of ids or underHeading');
+    }
+
+    const doc = await this.documents.getDocument(
+      projectId,
+      this.requireDocumentId(args),
+      userId,
+    );
+    const flat = flattenNodes(doc.contentJson);
+    let wanted: Set<string>;
+    let missing: string[] = [];
+
+    if (underHeading !== null) {
+      const section = sectionBlockIds(doc.contentJson, underHeading);
+      if (!section) {
+        throw new Error(
+          `${underHeading} is not a heading in this document — take a heading id from get_document_outline`,
+        );
+      }
+      wanted = new Set(section);
+    } else {
+      const present = new Set(flat.map((f) => f.node.id));
+      missing = ids!.filter((id) => !present.has(id));
+      wanted = new Set(ids!.filter((id) => present.has(id)));
+      if (args.includeChildren !== false) {
+        // Flattened order puts every descendant after its parent, so one
+        // pass picks up whole subtrees.
+        for (const f of flat) {
+          if (f.parentId !== null && wanted.has(f.parentId)) {
+            wanted.add(f.node.id);
+          }
+        }
+      }
+    }
+
+    const selected = flat.filter((f) => wanted.has(f.node.id));
+    const MAX_BLOCKS = 200;
+    const blocks = await Promise.all(
+      selected.slice(0, MAX_BLOCKS).map(async (f) => ({
+        id: f.node.id,
+        parentId: f.parentId,
+        depth: f.depth,
+        type: f.node.type,
+        version: doc.blockVersions[f.node.id],
+        markdown: await this.documents.blockMarkdown(f.node),
+      })),
+    );
+    return {
+      version: doc.version,
+      blocks,
+      truncated: selected.length > MAX_BLOCKS,
+      ...(missing.length > 0 ? { missing } : {}),
+    };
+  }
+
+  /** Validates edit_document_blocks' edits into the service's shape. */
+  private parseDocumentEdits(raw: unknown): MarkdownEditInput[] {
+    if (!Array.isArray(raw) || raw.length === 0) {
+      throw new Error('edits must be a non-empty array');
+    }
+    if (raw.length > 50) throw new Error('At most 50 edits per call');
+    return raw.map((item: unknown, i): MarkdownEditInput => {
+      const edit = (item ?? {}) as Record<string, unknown>;
+      const where = `edits[${i}]`;
+      const str = (key: string) =>
+        typeof edit[key] === 'string' ? (edit[key] as string) : undefined;
+      const version = () => {
+        const v = edit.expectedVersion;
+        if (typeof v !== 'number' || !Number.isInteger(v)) {
+          throw new Error(
+            `${where}: expectedVersion is required — the block's version from get_document_blocks`,
+          );
+        }
+        return v;
+      };
+      const id = () => {
+        const v = str('id');
+        if (!v) throw new Error(`${where}: id is required`);
+        return v;
+      };
+      const markdown = () => {
+        const v = str('markdown');
+        if (v === undefined) throw new Error(`${where}: markdown is required`);
+        return v;
+      };
+
+      switch (edit.op) {
+        case 'replace':
+          return {
+            op: 'replace',
+            id: id(),
+            expectedVersion: version(),
+            markdown: markdown(),
+          };
+        case 'delete':
+          return { op: 'delete', id: id(), expectedVersion: version() };
+        case 'insert': {
+          const position = str('position');
+          if (position !== undefined && position !== 'start' && position !== 'end') {
+            throw new Error(`${where}: position must be "start" or "end"`);
+          }
+          return {
+            op: 'insert',
+            markdown: markdown(),
+            afterId: str('afterId'),
+            position,
+          };
+        }
+        default:
+          throw new Error(`${where}: op must be replace, insert or delete`);
+      }
+    });
   }
 
   /** list_documents' shape: flat, each document's folder resolved to a name. */

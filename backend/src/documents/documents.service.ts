@@ -27,6 +27,7 @@ import {
   type BlockOp,
   type BlockRow,
 } from './block-tree';
+import { planMarkdownEdits, type MarkdownEdit } from './markdown-edits';
 import {
   diffStates,
   planRevisions,
@@ -87,6 +88,17 @@ export interface SaveBlocksResult {
   rewritten: Record<string, Record<string, unknown>>;
   updatedAt: Date;
 }
+
+/** An edit as an MCP caller sends it: markdown, not yet parsed. */
+export type MarkdownEditInput =
+  | { op: 'replace'; id: string; expectedVersion: number; markdown: string }
+  | {
+      op: 'insert';
+      markdown: string;
+      afterId?: string;
+      position?: 'start' | 'end';
+    }
+  | { op: 'delete'; id: string; expectedVersion: number };
 
 /** One entry of a document's history list. */
 export interface DocumentVersionSummary {
@@ -404,6 +416,102 @@ export class DocumentsService {
         updatedAt: locked.updatedAt,
       };
     });
+  }
+
+  // ------------------------------------------------------------ AI edits
+
+  /**
+   * Block edits written in markdown — the MCP tools' way in. Goes through the
+   * same version check as the editor, so an agent working from a stale read
+   * is refused rather than overwriting the user.
+   *
+   * Never merged into an editing session: an agent acts as the user it runs
+   * for, so a merge would fold its change into that person's own recent
+   * edit, and History would no longer show what the agent did on its own.
+   */
+  async editBlocksWithMarkdown(
+    projectId: string,
+    documentId: string,
+    edits: MarkdownEditInput[],
+    userId: string,
+  ): Promise<{
+    version: number;
+    changed: { id: string; version: number; markdown: string }[];
+    deleted: string[];
+  }> {
+    await this.projectsService.findOne(projectId, userId);
+    const doc = await this.loadDocument(projectId, documentId);
+    const level = await this.resolveDocumentAccess(doc, userId);
+    if (!level) throw new NotFoundException('Document not found');
+    if (level === 'view') {
+      throw new ForbiddenException('You can only view this document');
+    }
+
+    // Parsed before the lock: conversion is the slow part and needs no state.
+    const parsed: MarkdownEdit[] = await Promise.all(
+      edits.map(async (edit): Promise<MarkdownEdit> => {
+        if (edit.op === 'delete') return edit;
+        const blocks = await this.markdown.fromMarkdown(edit.markdown);
+        return edit.op === 'replace'
+          ? { ...edit, blocks }
+          : {
+              op: 'insert',
+              blocks,
+              afterId: edit.afterId,
+              position: edit.position,
+            };
+      }),
+    );
+
+    return this.dataSource.transaction(async (manager) => {
+      const { doc: locked, rows } = await this.loadBody(manager, doc.id);
+      const plan = planMarkdownEdits(rows, parsed);
+      if ('error' in plan) throw new BadRequestException(plan.error);
+      await this.moveInlineImages(plan.ops);
+      const result = await this.commitOps(
+        manager,
+        locked,
+        rows,
+        plan.ops,
+        userId,
+        { merge: false },
+      );
+      if ('conflicts' in result) {
+        throw new ConflictException({
+          message:
+            'Some blocks were changed since you read them — re-read them and apply your edit to the current content',
+          conflicts: result.conflicts,
+          version: locked.version,
+        });
+      }
+      const changed = await Promise.all(
+        result.upserts.map(async (row) => ({
+          id: row.id,
+          version: row.version,
+          markdown: await this.blockMarkdown(row),
+        })),
+      );
+      return { version: locked.version, changed, deleted: result.deletes };
+    });
+  }
+
+  /** One block's own markdown, its nested blocks left out. */
+  async blockMarkdown(block: {
+    id: string;
+    type: string;
+    props?: Record<string, unknown>;
+    content?: unknown;
+  }): Promise<string> {
+    const node: BlockNode = {
+      id: block.id,
+      type: block.type,
+      props: block.props ?? {},
+      children: [],
+    };
+    if (block.content !== null && block.content !== undefined) {
+      node.content = block.content;
+    }
+    return this.markdown.toMarkdown([node]);
   }
 
   // ------------------------------------------------------------- history
