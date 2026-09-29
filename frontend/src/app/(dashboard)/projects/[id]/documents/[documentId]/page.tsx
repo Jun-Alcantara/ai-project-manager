@@ -10,7 +10,8 @@ import {
   ShareIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import { api, type DocumentDetail } from "@/lib/api";
+import { api, ApiError, type DocumentDetail } from "@/lib/api";
+import { diffBlocks } from "@/lib/document-blocks";
 import { BlockNoteEditor } from "@/components/kanban/blocknote-editor";
 import { ShareDialog } from "@/components/documents/share-dialog";
 
@@ -33,10 +34,21 @@ export default function DocumentEditorPage() {
 
   const pendingRef = useRef<{
     title?: string;
-    content?: { markdown: string; json: unknown[] };
+    /** The editor's latest block tree, not yet diffed or sent. */
+    blocks?: unknown[];
   } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const docRef = useRef<DocumentDetail | null>(null);
+  // The body as the server last confirmed it, and each block's version then.
+  // A save sends only the difference from this, then moves it forward.
+  const savedBlocksRef = useRef<unknown[]>([]);
+  const blockVersionsRef = useRef<Record<string, number>>({});
+  // Saves run one after another: each diffs against what the one before it
+  // stored, so two in flight at once would both send the same new blocks.
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Set once a save is refused because someone else changed the same blocks.
+  // Autosave stops there rather than retrying into the same conflict.
+  const conflictedRef = useRef(false);
 
   useEffect(() => {
     docRef.current = doc;
@@ -49,6 +61,9 @@ export default function DocumentEditorPage() {
       try {
         const data = await api.projects.getDocument(projectId, documentId);
         if (cancelled) return;
+        savedBlocksRef.current = data.contentJson;
+        blockVersionsRef.current = data.blockVersions;
+        conflictedRef.current = false;
         setDoc(data);
         setTitle(data.title);
       } catch (err) {
@@ -68,6 +83,44 @@ export default function DocumentEditorPage() {
     };
   }, [projectId, documentId]);
 
+  const saveBlocks = useCallback(
+    async (docId: string, blocks: unknown[]) => {
+      if (conflictedRef.current) return;
+      const ops = diffBlocks(
+        savedBlocksRef.current,
+        blocks,
+        blockVersionsRef.current,
+      );
+      if (ops.length === 0) return;
+      try {
+        const result = await api.projects.saveDocumentBlocks(
+          projectId,
+          docId,
+          ops,
+        );
+        const versions = {
+          ...blockVersionsRef.current,
+          ...result.blockVersions,
+        };
+        for (const id of result.deleted) delete versions[id];
+        blockVersionsRef.current = versions;
+        savedBlocksRef.current = blocks;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          conflictedRef.current = true;
+          setGlobalError(
+            "Someone else changed this document while you were editing, so " +
+              "your latest changes were not saved. Copy anything you need, " +
+              "then reload the page to get their version.",
+          );
+        }
+        // Anything else is dropped: autosave is best-effort, and the next
+        // edit diffs against the last confirmed save, so it resends this.
+      }
+    },
+    [projectId],
+  );
+
   const flush = useCallback(async () => {
     const pending = pendingRef.current;
     pendingRef.current = null;
@@ -79,29 +132,26 @@ export default function DocumentEditorPage() {
     const current = docRef.current;
     if (!current) return;
 
-    try {
-      const payload: {
-        title?: string;
-        content?: string;
-        contentJson?: unknown[];
-      } = {};
-      if (pending.title !== undefined) payload.title = pending.title;
-      if (pending.content) {
-        payload.content = pending.content.markdown.trim();
-        payload.contentJson = pending.content.json;
+    const run = async () => {
+      if (pending.title !== undefined) {
+        try {
+          const updated = await api.projects.updateDocument(
+            projectId,
+            current.id,
+            { title: pending.title },
+          );
+          setDoc((prev) =>
+            prev?.id === updated.id ? { ...prev, ...updated } : prev,
+          );
+        } catch {
+          // Autosave is best-effort; a failed title save is dropped.
+        }
       }
-      const updated = await api.projects.updateDocument(
-        projectId,
-        current.id,
-        payload,
-      );
-      setDoc((prev) =>
-        prev?.id === updated.id ? { ...prev, ...updated } : prev,
-      );
-    } catch {
-      // Autosave is best-effort; a failed flush is dropped rather than retried.
-    }
-  }, [projectId]);
+      if (pending.blocks) await saveBlocks(current.id, pending.blocks);
+    };
+    saveChainRef.current = saveChainRef.current.then(run);
+    await saveChainRef.current;
+  }, [projectId, saveBlocks]);
 
   const scheduleFlush = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -110,20 +160,11 @@ export default function DocumentEditorPage() {
     }, AUTOSAVE_DELAY_MS);
   }, [flush]);
 
-  // A document opened and left alone must not mark itself dirty. The editor
-  // suppresses its hydration-change, and this guard catches anything else.
+  // The markdown is ignored: the backend rebuilds it from the stored blocks.
+  // A document opened and left alone never saves — the diff comes out empty.
   const stageContent = useCallback(
-    (markdown: string, json: unknown[]) => {
-      const current = docRef.current;
-      const storedJson = current?.contentJson ?? null;
-      const unchanged =
-        !!current &&
-        markdown.trim() === (current.content ?? "") &&
-        (storedJson
-          ? JSON.stringify(json) === JSON.stringify(storedJson)
-          : true);
-      if (unchanged) return;
-      pendingRef.current = { ...pendingRef.current, content: { markdown, json } };
+    (_markdown: string, json: unknown[]) => {
+      pendingRef.current = { ...pendingRef.current, blocks: json };
       scheduleFlush();
     },
     [scheduleFlush],

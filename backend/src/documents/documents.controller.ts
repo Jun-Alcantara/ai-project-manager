@@ -18,6 +18,7 @@ import { RequireModule } from '../roles/require-module.decorator';
 import { DocumentsService } from './documents.service';
 import {
   CreateDocumentDto,
+  SaveBlocksDto,
   ShareDocumentDto,
   UpdateDocumentDto,
 } from './dto/documents.dto';
@@ -71,6 +72,17 @@ export class DocumentsController {
       dto,
       req.user.id,
     );
+  }
+
+  /** Partial body save: only the blocks that changed. */
+  @Patch(':documentId/blocks')
+  saveBlocks(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Body() dto: SaveBlocksDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.saveBlocks(projectId, documentId, dto, req.user.id);
   }
 
   @Delete(':documentId')
