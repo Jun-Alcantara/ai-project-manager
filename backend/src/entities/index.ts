@@ -26,6 +26,11 @@ export {
 } from './kanban-task-comment.entity';
 export { DocumentFolder } from './document-folder.entity';
 export { Document } from './document.entity';
+export { DocumentBlock } from './document-block.entity';
+export {
+  DocumentBlockRevision,
+  type BlockRevisionKind,
+} from './document-block-revision.entity';
 export { DocumentShare, type ShareRole } from './document-share.entity';
 export { FolderShare } from './folder-share.entity';
 export { Notification, type NotificationType } from './notification.entity';
