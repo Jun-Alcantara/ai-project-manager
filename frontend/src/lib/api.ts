@@ -693,6 +693,48 @@ export interface SaveDocumentBlocksResult {
   /** Ids the save deleted, nested blocks included. */
   deleted: string[];
   updatedAt: string;
+  /**
+   * Blocks whose props the server changed while saving (a pasted base64 image
+   * moved into file storage, say), by id, with each one's new full props.
+   */
+  rewritten?: Record<string, Record<string, unknown>>;
+}
+
+/** One entry in a document's history, newest first; numbers skip. */
+export interface DocumentVersionSummary {
+  version: number;
+  savedAt: string;
+  user: DocumentOwner | null;
+  added: number;
+  edited: number;
+  moved: number;
+  deleted: number;
+}
+
+/** The whole body as it was at one version. */
+export interface DocumentVersion {
+  version: number;
+  contentJson: unknown[];
+  content: string;
+}
+
+/** A block as a version diff reports it: no children. */
+export interface DocumentVersionBlock {
+  id: string;
+  type: string;
+  props: Record<string, unknown>;
+  content?: unknown;
+}
+
+/** What changed between two versions of a body. */
+export interface DocumentVersionDiff {
+  from: number;
+  to: number;
+  added: DocumentVersionBlock[];
+  removed: DocumentVersionBlock[];
+  edited: { before: DocumentVersionBlock; after: DocumentVersionBlock }[];
+  /** Ids of blocks that only changed place. */
+  moved: string[];
 }
 
 export interface DocumentShare {
@@ -1545,6 +1587,46 @@ export const api = {
       return request<SaveDocumentBlocksResult>(
         `/api/projects/${projectId}/documents/${documentId}/blocks`,
         { method: "PATCH", body: JSON.stringify({ ops }) },
+      );
+    },
+
+    listDocumentVersions(projectId: string, documentId: string) {
+      return request<DocumentVersionSummary[]>(
+        `/api/projects/${projectId}/documents/${documentId}/versions`,
+      );
+    },
+
+    getDocumentVersion(projectId: string, documentId: string, version: number) {
+      return request<DocumentVersion>(
+        `/api/projects/${projectId}/documents/${documentId}/versions/${version}`,
+      );
+    },
+
+    /** `from` omitted diffs against the version just before this one. */
+    getDocumentVersionDiff(
+      projectId: string,
+      documentId: string,
+      version: number,
+      from?: number,
+    ) {
+      const query = from === undefined ? "" : `?from=${from}`;
+      return request<DocumentVersionDiff>(
+        `/api/projects/${projectId}/documents/${documentId}/versions/${version}/diff${query}`,
+      );
+    },
+
+    /**
+     * Restoring writes the old body as a new version; history is kept. Can
+     * fail with a 409 like a block save.
+     */
+    restoreDocumentVersion(
+      projectId: string,
+      documentId: string,
+      version: number,
+    ) {
+      return request<DocumentDetail>(
+        `/api/projects/${projectId}/documents/${documentId}/versions/${version}/restore`,
+        { method: "POST" },
       );
     },
 

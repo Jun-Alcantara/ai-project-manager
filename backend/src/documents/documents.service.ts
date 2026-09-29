@@ -14,15 +14,25 @@ import { DocumentShare } from '../entities/document-share.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsService } from '../projects/projects.service';
 import { FoldersService } from './folders.service';
+import { DocumentBlockRevision } from '../entities/document-block-revision.entity';
 import { BlockNoteMarkdownService } from './blocknote-markdown.service';
+import { InlineImagesService } from './inline-images.service';
 import {
   applyBlockOps,
   buildTree,
-  flattenTree,
+  opsForTree,
+  type ApplyConflict,
+  type ApplyResult,
   type BlockNode,
   type BlockOp,
   type BlockRow,
 } from './block-tree';
+import {
+  diffStates,
+  planRevisions,
+  stateFromRevisions,
+  type VersionDiff,
+} from './block-history';
 import {
   CreateDocumentDto,
   SaveBlocksDto,
@@ -70,7 +80,39 @@ export interface SaveBlocksResult {
   blockVersions: Record<string, number>;
   /** Ids this save deleted, nested blocks included. */
   deleted: string[];
+  /**
+   * New full props of blocks whose props the server changed — a pasted
+   * base64 image moved into file storage — so the editor can match them.
+   */
+  rewritten: Record<string, Record<string, unknown>>;
   updatedAt: Date;
+}
+
+/** One entry of a document's history list. */
+export interface DocumentVersionSummary {
+  version: number;
+  savedAt: Date;
+  user: OwnerView | null;
+  /** Blocks created, edited, only moved, and deleted in this version. */
+  added: number;
+  edited: number;
+  moved: number;
+  deleted: number;
+}
+
+/** A past version of the whole body. */
+export interface DocumentVersionView {
+  version: number;
+  contentJson: BlockNode[];
+  content: string;
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
 }
 
 /**
@@ -92,6 +134,8 @@ export class DocumentsService {
     private readonly docRepo: Repository<Document>,
     @InjectRepository(DocumentBlock)
     private readonly blockRepo: Repository<DocumentBlock>,
+    @InjectRepository(DocumentBlockRevision)
+    private readonly revisionRepo: Repository<DocumentBlockRevision>,
     @InjectRepository(DocumentShare)
     private readonly shareRepo: Repository<DocumentShare>,
     @InjectRepository(User)
@@ -99,6 +143,7 @@ export class DocumentsService {
     private readonly projectsService: ProjectsService,
     private readonly folders: FoldersService,
     private readonly markdown: BlockNoteMarkdownService,
+    private readonly inlineImages: InlineImagesService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -199,6 +244,8 @@ export class DocumentsService {
       );
     }
     const tree = await this.treeFromInput(dto.contentJson, dto.content);
+    const ops = opsForTree(tree, []);
+    await this.moveInlineImages(ops);
     const doc = await this.dataSource.transaction(async (manager) => {
       const created = await manager.save(
         manager.create(Document, {
@@ -210,7 +257,9 @@ export class DocumentsService {
           contentJson: null,
         }),
       );
-      await this.replaceBody(manager, created, tree);
+      // Commits as version 1. An empty body commits nothing and stays at 0,
+      // which the first open treats as an (empty) split — same end state.
+      await this.commitOps(manager, created, [], ops, userId);
       return created;
     });
     return this.toView(doc, await this.loadOwner(userId), 'owner');
@@ -266,12 +315,24 @@ export class DocumentsService {
       : null;
 
     const saved = await this.dataSource.transaction(async (manager) => {
-      const locked = await this.lockDocument(manager, doc.id);
+      if (!tree) {
+        const locked = await this.lockDocument(manager, doc.id);
+        locked.title = doc.title;
+        locked.folderId = doc.folderId;
+        return manager.save(locked);
+      }
+      const { doc: locked, rows } = await this.loadBody(manager, doc.id);
       locked.title = doc.title;
       locked.folderId = doc.folderId;
-      if (tree) {
-        await this.replaceBody(manager, locked, tree);
-        return locked;
+      const ops = opsForTree(tree, rows);
+      await this.moveInlineImages(ops);
+      const result = await this.commitOps(manager, locked, rows, ops, userId, {
+        merge: false,
+      });
+      if ('conflicts' in result) {
+        // The tree was built from this very row set under the lock; a
+        // conflict here would be a bug, not a race.
+        throw new ConflictException({ conflicts: result.conflicts });
       }
       return manager.save(locked);
     });
@@ -319,10 +380,13 @@ export class DocumentsService {
       };
     });
 
+    // Uploads happen before the lock is taken: they can be slow, and nothing
+    // about them depends on the document's current state.
+    const rewritten = await this.moveInlineImages(ops);
+
     return this.dataSource.transaction(async (manager) => {
       const { doc: locked, rows } = await this.loadBody(manager, doc.id);
-      const version = locked.version + 1;
-      const result = applyBlockOps(rows, ops, version);
+      const result = await this.commitOps(manager, locked, rows, ops, userId);
       if ('conflicts' in result) {
         throw new ConflictException({
           message: 'Some blocks were changed by someone else',
@@ -330,40 +394,169 @@ export class DocumentsService {
           version: locked.version,
         });
       }
-
-      if (result.deletes.length > 0) {
-        await manager.delete(DocumentBlock, {
-          documentId: doc.id,
-          id: In(result.deletes),
-        });
-      }
-      if (result.upserts.length > 0) {
-        await manager.upsert(
-          DocumentBlock,
-          this.toEntities(doc.id, result.upserts),
-          ['documentId', 'id'],
-        );
-      }
-
-      const deleted = new Set(result.deletes);
-      const written = new Map(result.upserts.map((row) => [row.id, row]));
-      const finalRows = [
-        ...rows.filter((row) => !deleted.has(row.id) && !written.has(row.id)),
-        ...result.upserts,
-      ];
-      locked.content = await this.markdown.toMarkdown(buildTree(finalRows));
-      locked.version = version;
-      const saved = await manager.save(locked);
-
       return {
-        version,
+        version: locked.version,
         blockVersions: Object.fromEntries(
           result.upserts.map((row) => [row.id, row.version]),
         ),
         deleted: result.deletes,
-        updatedAt: saved.updatedAt,
+        rewritten,
+        updatedAt: locked.updatedAt,
       };
     });
+  }
+
+  // ------------------------------------------------------------- history
+
+  /** Every version still in history, newest first. */
+  async listVersions(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<DocumentVersionSummary[]> {
+    await this.assertCanView(projectId, documentId, userId);
+    const rows = await this.revisionRepo.query<
+      {
+        version: number;
+        savedAt: Date;
+        userId: string | null;
+        added: number;
+        edited: number;
+        moved: number;
+        deleted: number;
+      }[]
+    >(
+      `SELECT "version",
+              max("updatedAt") AS "savedAt",
+              (array_agg("userId") FILTER (WHERE "userId" IS NOT NULL))[1] AS "userId",
+              count(*) FILTER (WHERE "kind" = 'created')::int AS "added",
+              count(*) FILTER (WHERE "kind" = 'edited')::int AS "edited",
+              count(*) FILTER (WHERE "kind" = 'moved')::int AS "moved",
+              count(*) FILTER (WHERE "kind" = 'deleted')::int AS "deleted"
+         FROM "document_block_revisions"
+        WHERE "documentId" = $1
+        GROUP BY "version"
+        ORDER BY "version" DESC`,
+      [documentId],
+    );
+
+    const userIds = [
+      ...new Set(rows.map((r) => r.userId).filter((id) => id !== null)),
+    ];
+    const users = userIds.length
+      ? await this.userRepo.find({ where: { id: In(userIds) } })
+      : [];
+    const byId = new Map(users.map((u) => [u.id, this.toOwnerView(u)]));
+    return rows.map((row) => ({
+      version: row.version,
+      savedAt: row.savedAt,
+      user: row.userId ? (byId.get(row.userId) ?? null) : null,
+      added: row.added,
+      edited: row.edited,
+      moved: row.moved,
+      deleted: row.deleted,
+    }));
+  }
+
+  /** The whole document as it was at one version. */
+  async getVersion(
+    projectId: string,
+    documentId: string,
+    version: number,
+    userId: string,
+  ): Promise<DocumentVersionView> {
+    const doc = await this.assertCanView(projectId, documentId, userId);
+    await this.assertVersionExists(doc, version);
+    const tree = buildTree(
+      await this.stateAt(this.dataSource.manager, doc.id, version),
+    );
+    return {
+      version,
+      contentJson: tree,
+      content: await this.markdown.toMarkdown(tree),
+    };
+  }
+
+  /**
+   * What changed between two versions. `from` defaults to the version just
+   * before `version` that is still in history — 0, the empty document, when
+   * there is none.
+   */
+  async diffVersions(
+    projectId: string,
+    documentId: string,
+    version: number,
+    from: number | undefined,
+    userId: string,
+  ): Promise<VersionDiff & { from: number; to: number }> {
+    const doc = await this.assertCanView(projectId, documentId, userId);
+    await this.assertVersionExists(doc, version);
+    let base = from;
+    if (base === undefined) {
+      const [row] = await this.revisionRepo.query<{ version: number | null }[]>(
+        `SELECT max("version") AS "version" FROM "document_block_revisions"
+          WHERE "documentId" = $1 AND "version" < $2`,
+        [doc.id, version],
+      );
+      base = row?.version ?? 0;
+    } else if (base !== 0) {
+      await this.assertVersionExists(doc, base);
+    }
+    const manager = this.dataSource.manager;
+    const [before, after] = await Promise.all([
+      base === 0 ? Promise.resolve([]) : this.stateAt(manager, doc.id, base),
+      this.stateAt(manager, doc.id, version),
+    ]);
+    return { from: base, to: version, ...diffStates(before, after) };
+  }
+
+  /**
+   * Puts the body back the way it was at `version`, as a new version on top —
+   * history is never rewritten, so a restore can itself be undone.
+   */
+  async restoreVersion(
+    projectId: string,
+    documentId: string,
+    version: number,
+    userId: string,
+  ): Promise<DocumentDetailView> {
+    await this.projectsService.findOne(projectId, userId);
+    const doc = await this.loadDocument(projectId, documentId);
+    const level = await this.resolveDocumentAccess(doc, userId);
+    if (!level) throw new NotFoundException('Document not found');
+    if (level === 'view') {
+      throw new ForbiddenException('You can only view this document');
+    }
+    await this.assertVersionExists(doc, version);
+
+    const { doc: saved, rows } = await this.dataSource.transaction(
+      async (manager) => {
+        const { doc: locked, rows: current } = await this.loadBody(
+          manager,
+          doc.id,
+        );
+        const target = buildTree(await this.stateAt(manager, doc.id, version));
+        const ops = opsForTree(target, current);
+        const result = await this.commitOps(
+          manager,
+          locked,
+          current,
+          ops,
+          userId,
+          { merge: false },
+        );
+        if ('conflicts' in result) {
+          throw new ConflictException({ conflicts: result.conflicts });
+        }
+        return { doc: locked, rows: result.rows };
+      },
+    );
+    return this.toDetailView(
+      saved,
+      await this.loadOwner(saved.ownerUserId),
+      level,
+      rows,
+    );
   }
 
   /** Deletion is owner-only; everyone else reads a 404. */
@@ -459,41 +652,240 @@ export class DocumentsService {
     const doc = await this.lockDocument(manager, documentId);
     if (doc.version === 0) {
       const tree = await this.treeFromInput(doc.contentJson, doc.content);
-      const rows = flattenTree(tree, 1);
+      const ops = opsForTree(tree, []);
+      await this.moveInlineImages(ops);
       await manager.delete(DocumentBlock, { documentId });
-      if (rows.length > 0) {
-        await manager.insert(DocumentBlock, this.toEntities(documentId, rows));
+      // Its baseline revisions belong to nobody (userId null): the split is
+      // the system's doing, not an edit. `touch: false` so merely opening an
+      // old document does not show it as just updated.
+      const result = await this.commitOps(manager, doc, [], ops, null, {
+        touch: false,
+      });
+      if ('conflicts' in result) {
+        throw new ConflictException({ conflicts: result.conflicts });
       }
-      // Raw, so a read that happens to do the split does not bump updatedAt.
-      await manager.query(
-        `UPDATE "documents" SET "version" = 1, "contentJson" = NULL WHERE "id" = $1`,
-        [documentId],
-      );
-      doc.version = 1;
-      doc.contentJson = null;
-      return { doc, rows };
+      if (result.rows.length === 0) {
+        // Empty body: nothing was committed, so mark it split by hand.
+        await manager.query(
+          `UPDATE "documents" SET "version" = 1, "contentJson" = NULL WHERE "id" = $1`,
+          [documentId],
+        );
+        doc.version = 1;
+        doc.contentJson = null;
+      }
+      return { doc, rows: result.rows };
     }
 
     const rows = await manager.find(DocumentBlock, { where: { documentId } });
     return { doc, rows: rows.map((row) => this.toRow(row)) };
   }
 
-  /** Replaces every block of the body and rebuilds its markdown copy. */
-  private async replaceBody(
+  /**
+   * The one way a body changes: applies ops to the rows, writes the changed
+   * block rows, records their history, and rebuilds the markdown copy — all
+   * inside the caller's transaction, which must hold the document's lock.
+   *
+   * A save that turns out to change nothing writes nothing and keeps the
+   * version where it was.
+   */
+  private async commitOps(
     manager: EntityManager,
     doc: Document,
-    tree: BlockNode[],
-  ): Promise<void> {
+    rows: BlockRow[],
+    ops: BlockOp[],
+    userId: string | null,
+    options: { touch?: boolean; merge?: boolean } = {},
+  ): Promise<ApplyConflict | (ApplyResult & { rows: BlockRow[] })> {
     const version = doc.version + 1;
-    const rows = flattenTree(tree, version);
-    await manager.delete(DocumentBlock, { documentId: doc.id });
-    if (rows.length > 0) {
-      await manager.insert(DocumentBlock, this.toEntities(doc.id, rows));
+    const result = applyBlockOps(rows, ops, version);
+    if ('conflicts' in result) return result;
+    if (result.upserts.length === 0 && result.deletes.length === 0) {
+      return { ...result, rows };
     }
-    doc.content = await this.markdown.toMarkdown(buildTree(rows));
+
+    if (result.deletes.length > 0) {
+      await manager.delete(DocumentBlock, {
+        documentId: doc.id,
+        id: In(result.deletes),
+      });
+    }
+    if (result.upserts.length > 0) {
+      await manager.upsert(
+        DocumentBlock,
+        this.toEntities(doc.id, result.upserts),
+        ['documentId', 'id'],
+      );
+    }
+
+    const deleted = new Set(result.deletes);
+    const current = new Map(
+      rows.filter((row) => !deleted.has(row.id)).map((row) => [row.id, row]),
+    );
+    for (const row of result.upserts) current.set(row.id, row);
+    const finalRows = [...current.values()];
+
+    await this.recordHistory(manager, doc.id, {
+      kinds: result.kinds,
+      deletes: result.deletes,
+      current,
+      version,
+      userId,
+      merge: options.merge,
+    });
+
+    doc.content = await this.markdown.toMarkdown(buildTree(finalRows));
     doc.contentJson = null;
     doc.version = version;
-    await manager.save(doc);
+    if (options.touch === false) {
+      await manager.query(
+        `UPDATE "documents" SET "version" = $2, "content" = $3, "contentJson" = NULL
+          WHERE "id" = $1`,
+        [doc.id, version, doc.content],
+      );
+    } else {
+      await manager.save(doc);
+    }
+    return { ...result, rows: finalRows };
+  }
+
+  /** Writes one save's revisions, merged into open editing sessions. */
+  private async recordHistory(
+    manager: EntityManager,
+    documentId: string,
+    change: {
+      kinds: ApplyResult['kinds'];
+      deletes: string[];
+      current: Map<string, BlockRow>;
+      version: number;
+      userId: string | null;
+      merge?: boolean;
+    },
+  ): Promise<void> {
+    const ids = [...Object.keys(change.kinds), ...change.deletes];
+    if (ids.length === 0) return;
+    const latest = await manager
+      .getRepository(DocumentBlockRevision)
+      .createQueryBuilder('r')
+      .distinctOn(['r.blockId'])
+      .where('r.documentId = :documentId', { documentId })
+      .andWhere('r.blockId IN (:...ids)', { ids })
+      .orderBy('r.blockId')
+      .addOrderBy('r.version', 'DESC')
+      .getMany();
+
+    const writes = planRevisions({
+      ...change,
+      latest: new Map(latest.map((r) => [r.blockId, r])),
+      now: new Date(),
+    });
+
+    const inserts = writes.flatMap((w) =>
+      w.action === 'insert' ? [{ ...w.revision, documentId }] : [],
+    );
+    const removes = writes.flatMap((w) =>
+      w.action === 'remove' ? [w.id] : [],
+    );
+    for (const chunk of chunks(inserts, 500)) {
+      await manager.insert(
+        DocumentBlockRevision,
+        chunk as QueryDeepPartialEntity<DocumentBlockRevision>[],
+      );
+    }
+    for (const w of writes) {
+      if (w.action !== 'update') continue;
+      await manager.update(
+        DocumentBlockRevision,
+        { id: w.id },
+        w.revision as QueryDeepPartialEntity<DocumentBlockRevision>,
+      );
+    }
+    if (removes.length > 0) {
+      await manager.delete(DocumentBlockRevision, { id: In(removes) });
+    }
+  }
+
+  /**
+   * The document's rows at `version`: per block, its latest revision up to
+   * then says whether and where it exists, and its latest revision with
+   * content says what it holds.
+   */
+  private async stateAt(
+    manager: EntityManager,
+    documentId: string,
+    version: number,
+  ): Promise<BlockRow[]> {
+    const latestUpTo = (withContent: boolean) => {
+      const qb = manager
+        .getRepository(DocumentBlockRevision)
+        .createQueryBuilder('r')
+        .distinctOn(['r.blockId'])
+        .where('r.documentId = :documentId', { documentId })
+        .andWhere('r.version <= :version', { version });
+      if (withContent) qb.andWhere('r.hasContent = true');
+      return qb.orderBy('r.blockId').addOrderBy('r.version', 'DESC').getMany();
+    };
+    const [placements, contents] = await Promise.all([
+      latestUpTo(false),
+      latestUpTo(true),
+    ]);
+    return stateFromRevisions(placements, contents);
+  }
+
+  /**
+   * Swaps base64 images inside upserts for uploaded files, in place, and
+   * returns the new props of each block it changed so the writer's editor
+   * can show the same url. Never fails a save: an image that cannot be
+   * uploaded stays inline.
+   */
+  private async moveInlineImages(
+    ops: BlockOp[],
+  ): Promise<Record<string, Record<string, unknown>>> {
+    const upserts = ops.filter((op) => op.op === 'upsert');
+    const { rows, rewritten } = await this.inlineImages.extractFromRows(
+      upserts.map((op) => ({ id: op.id, props: op.props ?? {} })),
+    );
+    upserts.forEach((op, i) => {
+      if (rewritten[op.id]) op.props = rows[i].props;
+    });
+    return rewritten;
+  }
+
+  /** Access check for the read-only history endpoints; returns the doc. */
+  private async assertCanView(
+    projectId: string,
+    documentId: string,
+    userId: string,
+  ): Promise<Document> {
+    await this.projectsService.findOne(projectId, userId);
+    const doc = await this.loadDocument(projectId, documentId);
+    if (!(await this.resolveDocumentAccess(doc, userId))) {
+      throw new NotFoundException('Document not found');
+    }
+    return doc;
+  }
+
+  /**
+   * Only versions still in history can be opened. Merging a session moves
+   * its revision up to the session's last version, and pruning thins old
+   * ones, so a number below the current version may simply not exist any
+   * more — opening it would show a misleading in-between state.
+   */
+  private async assertVersionExists(
+    doc: Document,
+    version: number,
+  ): Promise<void> {
+    const found =
+      Number.isInteger(version) &&
+      version >= 1 &&
+      version <= doc.version &&
+      (
+        await this.revisionRepo.query<unknown[]>(
+          `SELECT 1 FROM "document_block_revisions"
+            WHERE "documentId" = $1 AND "version" = $2 LIMIT 1`,
+          [doc.id, version],
+        )
+      ).length > 0;
+    if (!found) throw new NotFoundException('Version not found');
   }
 
   /** A block tree from whichever form a caller has; the tree wins. */

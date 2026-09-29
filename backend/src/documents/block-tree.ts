@@ -52,11 +52,19 @@ export interface DeleteBlockOp {
 
 export type BlockOp = UpsertBlockOp | DeleteBlockOp;
 
+/** What happened to an upserted block — decides what its history records. */
+export type UpsertKind = 'created' | 'edited' | 'moved';
+
 export interface ApplyResult {
-  /** Rows to insert or update, with their final position and version. */
+  /**
+   * Rows to insert or update, with their final position and version. A block
+   * re-sent unchanged and still in its place is left out.
+   */
   upserts: BlockRow[];
   /** Ids to delete, descendants of deleted blocks included. */
   deletes: string[];
+  /** For each upserted id: new, content changed, or only moved. */
+  kinds: Record<string, UpsertKind>;
 }
 
 export interface ApplyConflict {
@@ -94,6 +102,40 @@ export function flattenTree(tree: BlockNode[], version: number): BlockRow[] {
   };
   walk(tree, null);
   return rows;
+}
+
+/**
+ * The ops that make `current` into `tree`: every block of the tree as an
+ * upsert, in document order, and a delete for each current block the tree
+ * lacks. Blocks that end up unchanged are dropped by applyBlockOps, so a
+ * whole-body write still only touches, and only records history for, what
+ * really changed.
+ */
+export function opsForTree(tree: BlockNode[], current: BlockRow[]): BlockOp[] {
+  const versions = new Map(current.map((row) => [row.id, row.version]));
+  const rows = flattenTree(tree, 0);
+  const lastChild = new Map<string | null, string>();
+  const ops: BlockOp[] = rows.map((row) => {
+    const afterId = lastChild.get(row.parentId) ?? null;
+    lastChild.set(row.parentId, row.id);
+    return {
+      op: 'upsert',
+      id: row.id,
+      parentId: row.parentId,
+      afterId,
+      type: row.type,
+      props: row.props,
+      content: row.content,
+      expectedVersion: versions.get(row.id) ?? null,
+    };
+  });
+  const kept = new Set(rows.map((row) => row.id));
+  for (const row of current) {
+    if (!kept.has(row.id)) {
+      ops.push({ op: 'delete', id: row.id, expectedVersion: row.version });
+    }
+  }
+  return ops;
 }
 
 /**
@@ -164,7 +206,14 @@ export function applyBlockOps(
   }
   if (conflicts.length > 0) return { conflicts };
 
+  const original = new Set(rows.map((row) => row.id));
+  // Blocks this save deletes are still in `working` while upserts are placed
+  // (deletes run last), but they must not count as anyone's neighbour.
+  const leaving = new Set(
+    ops.flatMap((op) => (op.op === 'delete' ? [op.id] : [])),
+  );
   const touched = new Set<string>();
+  const kinds = new Map<string, UpsertKind>();
   for (const op of ops) {
     if (op.op !== 'upsert') continue;
 
@@ -190,17 +239,39 @@ export function applyBlockOps(
       }
     }
 
-    const position = placeAfter(working, op, touched);
+    const props = op.props ?? {};
+    const content = op.content ?? null;
+    const existing = working.get(op.id);
+    const sameContent =
+      !!existing &&
+      existing.type === op.type &&
+      sameJson(existing.props, props) &&
+      sameJson(existing.content, content);
+    // A writer re-sends a block whose neighbour changed, since its own
+    // afterId did; when it already sits right there, nothing about it moved.
+    const inPlace =
+      !!existing &&
+      existing.parentId === op.parentId &&
+      previousSibling(working, existing, leaving) === op.afterId;
+    if (sameContent && inPlace) continue;
+
+    const position = inPlace
+      ? existing.position
+      : placeAfter(working, op, touched);
     working.set(op.id, {
       id: op.id,
       parentId: op.parentId,
       position,
       type: op.type,
-      props: op.props ?? {},
-      content: op.content ?? null,
+      props,
+      content,
       version,
     });
     touched.add(op.id);
+    kinds.set(
+      op.id,
+      !original.has(op.id) ? 'created' : sameContent ? 'moved' : 'edited',
+    );
   }
   if (conflicts.length > 0) return { conflicts };
 
@@ -214,10 +285,70 @@ export function applyBlockOps(
     }
   }
 
+  const upserts = [...touched].map((id) => working.get(id)!);
   return {
-    upserts: [...touched].map((id) => working.get(id)!),
+    upserts,
     deletes: [...deletes],
+    // A sibling renumbered to make room only changed position.
+    kinds: Object.fromEntries(
+      upserts.map((row) => [row.id, kinds.get(row.id) ?? 'moved']),
+    ),
   };
+}
+
+/**
+ * JSON equality that ignores key order: props and content come back from
+ * jsonb with keys in Postgres's order, not the writer's.
+ */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== 'object' ||
+    typeof b !== 'object'
+  ) {
+    // `undefined` and `null` both mean "no content".
+    return (a ?? null) === (b ?? null);
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    return (
+      a.length === other.length && a.every((v, i) => sameJson(v, other[i]))
+    );
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(ao), ...Object.keys(bo)]);
+  for (const key of keys) {
+    if (!sameJson(ao[key], bo[key])) return false;
+  }
+  return true;
+}
+
+/**
+ * The id of the sibling sitting right before `row`, or null when first,
+ * skipping blocks in `ignore`.
+ */
+function previousSibling(
+  working: Map<string, BlockRow>,
+  row: BlockRow,
+  ignore: Set<string>,
+): string | null {
+  let best: BlockRow | null = null;
+  for (const other of working.values()) {
+    if (
+      other.parentId === row.parentId &&
+      other.id !== row.id &&
+      !ignore.has(other.id) &&
+      other.position < row.position &&
+      (!best || other.position > best.position)
+    ) {
+      best = other;
+    }
+  }
+  return best?.id ?? null;
 }
 
 /**

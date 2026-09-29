@@ -6,16 +6,77 @@ import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Modal, Spinner } from "@heroui/react";
 import {
   ArrowLeftIcon,
+  ClockIcon,
   DocumentTextIcon,
   ShareIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import type { PartialBlock } from "@blocknote/core";
 import { api, ApiError, type DocumentDetail } from "@/lib/api";
 import { diffBlocks } from "@/lib/document-blocks";
-import { BlockNoteEditor } from "@/components/kanban/blocknote-editor";
+import {
+  BlockNoteEditor,
+  type BlockNoteEditorInstance,
+} from "@/components/kanban/blocknote-editor";
 import { ShareDialog } from "@/components/documents/share-dialog";
+import { HistoryDialog } from "@/components/documents/history-dialog";
 
 const AUTOSAVE_DELAY_MS = 800;
+
+type Props = Record<string, unknown>;
+
+/** A server-side props change: what the save sent, and what it stored. */
+interface PropsRewrite {
+  before: Props;
+  after: Props;
+}
+
+interface TreeBlock {
+  id: string;
+  props?: Props;
+  children?: TreeBlock[];
+}
+
+/** A copy of the tree with `fn` applied to every block's props. */
+function mapProps(
+  tree: unknown[],
+  fn: (id: string, props: Props) => Props,
+): unknown[] {
+  return (tree as TreeBlock[]).map((block) => ({
+    ...block,
+    props: fn(block.id, block.props ?? {}),
+    ...(block.children
+      ? { children: mapProps(block.children, fn) as TreeBlock[] }
+      : {}),
+  }));
+}
+
+/** Every block's props by id. */
+function propsById(tree: unknown[]): Map<string, Props> {
+  const out = new Map<string, Props>();
+  const walk = (nodes: TreeBlock[]) => {
+    for (const node of nodes) {
+      out.set(node.id, node.props ?? {});
+      walk(node.children ?? []);
+    }
+  };
+  walk(tree as TreeBlock[]);
+  return out;
+}
+
+/**
+ * Only the keys the server changed, and only where `props` still holds the
+ * value that was sent — so a prop the user edited since then is left alone.
+ */
+function changedKeys(props: Props, rewrite: PropsRewrite): Props {
+  const out: Props = {};
+  for (const [key, value] of Object.entries(rewrite.after)) {
+    if (value !== rewrite.before[key] && props[key] === rewrite.before[key]) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
 
 export default function DocumentEditorPage() {
   const params = useParams<{ id: string; documentId: string }>();
@@ -29,8 +90,17 @@ export default function DocumentEditorPage() {
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const [isShareOpen, setIsShareOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Bumped to remount the editor on a body that did not come from typing in
+  // it — a restored version.
+  const [editorKey, setEditorKey] = useState(0);
+  const editorRef = useRef<BlockNoteEditorInstance | null>(null);
+  // Props the server rewrote on a save, by block id. A save already queued
+  // behind that one still carries the old props (a pasted image's base64),
+  // and would send them again without this.
+  const rewritesRef = useRef<Map<string, PropsRewrite>>(new Map());
 
   const pendingRef = useRef<{
     title?: string;
@@ -84,8 +154,16 @@ export default function DocumentEditorPage() {
   }, [projectId, documentId]);
 
   const saveBlocks = useCallback(
-    async (docId: string, blocks: unknown[]) => {
+    async (docId: string, staged: unknown[]) => {
       if (conflictedRef.current) return;
+      const known = rewritesRef.current;
+      const blocks =
+        known.size === 0
+          ? staged
+          : mapProps(staged, (id, props) => {
+              const rewrite = known.get(id);
+              return rewrite ? { ...props, ...changedKeys(props, rewrite) } : props;
+            });
       const ops = diffBlocks(
         savedBlocksRef.current,
         blocks,
@@ -104,7 +182,32 @@ export default function DocumentEditorPage() {
         };
         for (const id of result.deleted) delete versions[id];
         blockVersionsRef.current = versions;
-        savedBlocksRef.current = blocks;
+
+        const rewritten = result.rewritten ?? {};
+        if (Object.keys(rewritten).length === 0) {
+          savedBlocksRef.current = blocks;
+          return;
+        }
+        // The server stored different props than were sent (a pasted image
+        // moved to file storage). Record what it stored as saved, then put the
+        // same props in the editor: the two agree again, so the change event
+        // that updateBlock fires diffs to nothing and saves nothing.
+        const sent = propsById(blocks);
+        savedBlocksRef.current = mapProps(
+          blocks,
+          (id, props) => rewritten[id] ?? props,
+        );
+        const editor = editorRef.current;
+        for (const [id, after] of Object.entries(rewritten)) {
+          const rewrite = { before: sent.get(id) ?? {}, after };
+          known.set(id, rewrite);
+          const live = editor?.getBlock(id);
+          if (!editor || !live) continue;
+          const patch = changedKeys(live.props as Props, rewrite);
+          if (Object.keys(patch).length > 0) {
+            editor.updateBlock(id, { props: patch } as PartialBlock);
+          }
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
           conflictedRef.current = true;
@@ -187,6 +290,37 @@ export default function DocumentEditorPage() {
       void flush();
     };
   }, [flush]);
+
+  const onEditorReady = useCallback((editor: BlockNoteEditorInstance) => {
+    editorRef.current = editor;
+  }, []);
+
+  /**
+   * Save what is staged first, so nothing typed is lost, then restore. Errors
+   * (a 409 included) are left to the history dialog to show.
+   */
+  const handleRestore = async (version: number) => {
+    await flush();
+    const result = await api.projects.restoreDocumentVersion(
+      projectId,
+      documentId,
+      version,
+    );
+    pendingRef.current = null;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    savedBlocksRef.current = result.contentJson;
+    blockVersionsRef.current = result.blockVersions;
+    rewritesRef.current = new Map();
+    conflictedRef.current = false;
+    editorRef.current = null;
+    setDoc(result);
+    setTitle(result.title);
+    setGlobalError(null);
+    setEditorKey((key) => key + 1);
+  };
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -275,26 +409,36 @@ export default function DocumentEditorPage() {
             · {canEdit ? "Can edit" : "Can view"}
           </p>
         </div>
-        {isOwner && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="secondary"
-              className="gap-1.5"
-              onPress={() => setIsShareOpen(true)}
-            >
-              <ShareIcon aria-hidden="true" className="size-4" />
-              Share
-            </Button>
-            <Button
-              variant="ghost"
-              className="gap-1.5 text-muted hover:text-danger"
-              onPress={() => setIsDeleteOpen(true)}
-            >
-              <TrashIcon aria-hidden="true" className="size-4" />
-              Delete
-            </Button>
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="secondary"
+            className="gap-1.5"
+            onPress={() => setIsHistoryOpen(true)}
+          >
+            <ClockIcon aria-hidden="true" className="size-4" />
+            History
+          </Button>
+          {isOwner && (
+            <>
+              <Button
+                variant="secondary"
+                className="gap-1.5"
+                onPress={() => setIsShareOpen(true)}
+              >
+                <ShareIcon aria-hidden="true" className="size-4" />
+                Share
+              </Button>
+              <Button
+                variant="ghost"
+                className="gap-1.5 text-muted hover:text-danger"
+                onPress={() => setIsDeleteOpen(true)}
+              >
+                <TrashIcon aria-hidden="true" className="size-4" />
+                Delete
+              </Button>
+            </>
+          )}
+        </div>
       </header>
 
       {globalError && (
@@ -307,11 +451,12 @@ export default function DocumentEditorPage() {
       )}
 
       <BlockNoteEditor
-        key={doc.id}
+        key={`${doc.id}:${editorKey}`}
         initialMarkdown={doc.content}
         initialJson={doc.contentJson}
         onChange={stageContent}
         editable={canEdit}
+        onEditorReady={onEditorReady}
       />
 
       <Modal.Backdrop
@@ -353,6 +498,16 @@ export default function DocumentEditorPage() {
           resource={{ kind: "document", id: documentId }}
           isOpen
           onOpenChange={setIsShareOpen}
+        />
+      )}
+
+      {isHistoryOpen && (
+        <HistoryDialog
+          projectId={projectId}
+          documentId={documentId}
+          isOpen
+          onOpenChange={setIsHistoryOpen}
+          onRestore={canEdit ? handleRestore : undefined}
         />
       )}
     </div>

@@ -2,6 +2,7 @@ import {
   applyBlockOps,
   buildTree,
   flattenTree,
+  opsForTree,
   type ApplyResult,
   type BlockNode,
   type BlockOp,
@@ -168,7 +169,7 @@ describe('applyBlockOps', () => {
       [{ op: 'delete', id: 'gone', expectedVersion: 1 }],
       2,
     );
-    expect(result).toEqual({ upserts: [], deletes: [] });
+    expect(result).toEqual({ upserts: [], deletes: [], kinds: {} });
   });
 
   it('refuses the whole save when one block is stale', () => {
@@ -218,5 +219,72 @@ describe('applyBlockOps', () => {
     expect(order.slice(61)).toEqual(['b', 'c']);
     // Renumbering moves positions only; nobody's version is bumped by it.
     expect(rows.find((r) => r.id === 'b')!.version).toBe(1);
+  });
+
+  it('labels each upsert as created, edited or moved', () => {
+    const result = applyBlockOps(
+      base(),
+      [
+        upsert('x', null),
+        {
+          ...upsert('a', 'x', null, 1),
+          content: [{ type: 'text', text: '!' }],
+        },
+        { ...upsert('c', 'a', null, 1), content: para('c', 'C').content },
+      ],
+      2,
+    );
+    if ('conflicts' in result) throw new Error('unexpected conflict');
+    expect(result.kinds).toEqual({ x: 'created', a: 'edited', c: 'moved' });
+  });
+
+  it('skips a block re-sent unchanged in its own place', () => {
+    // The editor re-sends "b" when a block is inserted before it, because
+    // its previous sibling changed. It needs no write and no new version.
+    const b = para('b', 'B');
+    const result = applyBlockOps(
+      base(),
+      [upsert('x', 'a'), { ...upsert('b', 'x', null, 1), content: b.content }],
+      2,
+    );
+    if ('conflicts' in result) throw new Error('unexpected conflict');
+    expect(result.upserts.map((r) => r.id)).toEqual(['x']);
+  });
+
+  it('compares content regardless of key order', () => {
+    const rows = flattenTree(
+      [{ id: 'a', type: 'paragraph', props: { a: 1, b: 2 }, content: [] }],
+      1,
+    );
+    const result = applyBlockOps(
+      rows,
+      [{ ...upsert('a', null, null, 1), props: { b: 2, a: 1 } }],
+      2,
+    );
+    expect(result).toEqual({ upserts: [], deletes: [], kinds: {} });
+  });
+});
+
+describe('opsForTree', () => {
+  it('replaces a whole body touching only what changed', () => {
+    const rows = flattenTree(
+      [para('a', 'A', [para('a1', 'A1')]), para('b', 'B'), para('c', 'C')],
+      1,
+    );
+    const target = [para('a', 'A', [para('a1', 'A1!')]), para('c', 'C')];
+    const result = applyBlockOps(rows, opsForTree(target, rows), 2);
+    if ('conflicts' in result) throw new Error('unexpected conflict');
+    expect(result.kinds).toEqual({ a1: 'edited' });
+    expect(result.deletes).toEqual(['b']);
+    expect(shape(merge(rows, result))).toEqual(['a', 'a>a1', 'c']);
+  });
+
+  it('builds a document from nothing in order', () => {
+    const tree = [para('a', 'A', [para('a1', 'A1')]), para('b', 'B')];
+    expect(shape(applied([], opsForTree(tree, []), 1))).toEqual([
+      'a',
+      'a>a1',
+      'b',
+    ]);
   });
 });
