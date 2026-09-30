@@ -74,6 +74,7 @@ Finally, link the current directory to a project:
 | `/thedevelofurr:implement` | Pick up a ticket by reference, branch, build, push, report back |
 | `/thedevelofurr:ship` | Both of the above in one run — spec it, settle the questions, build it |
 | `/thedevelofurr:document` | The reverse — write changes you already made up onto the board |
+| `/thedevelofurr:acceptance-criteria` | Rewrite a ticket's criteria as scenarios a tester can run by hand |
 | `/thedevelofurr:update` | Update the plugin to the latest version |
 | `/thedevelofurr:reset` | Reset the connection, or unlink the directory |
 
@@ -93,6 +94,15 @@ and no ticket exists. It reads the branch, asks what the change was *for* —
 the one thing the diff can't tell it — files the ticket straight into Done,
 records the branch on the card, and closes it out with the same comment
 `implement` writes. It refuses to run on a branch that's already merged.
+
+`/thedevelofurr:acceptance-criteria APRAS-004` rewrites one card's acceptance
+criteria as Given/When/Then scenarios a tester can carry out by hand, with no
+access to the codebase. A criterion that needs a config change or a test command
+to prove is a developer check, not a tester's scenario — it gets moved under a
+"Verified by development" heading rather than deleted, so the requirement keeps
+its traceability. Where the card has a branch it also checks each scenario is
+actually performable, which catches the ones that read fine but can't be run.
+It writes that one field and one comment, and only after showing you the result.
 
 **Skills** — `guide` (task and context management), `kanban` (board usage) and
 `documents` (reading and editing project documents) load automatically when you
