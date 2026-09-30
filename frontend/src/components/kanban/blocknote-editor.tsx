@@ -1,7 +1,10 @@
 "use client";
 
 import "@blocknote/mantine/style.css";
-import type { PartialBlock } from "@blocknote/core";
+import type {
+  BlockNoteEditor as CoreBlockNoteEditor,
+  PartialBlock,
+} from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/mantine";
 import { useCreateBlockNote } from "@blocknote/react";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
@@ -23,7 +26,15 @@ interface BlockNoteEditorProps {
    * is left. Defaults to an editable surface.
    */
   editable?: boolean;
+  /**
+   * Hands out the editor instance once it exists, for callers that need to
+   * change blocks from outside (e.g. `editor.updateBlock`).
+   */
+  onEditorReady?: (editor: BlockNoteEditorInstance) => void;
 }
+
+/** The editor instance this component creates (BlockNote's default schema). */
+export type BlockNoteEditorInstance = CoreBlockNoteEditor;
 
 function themeSubscribe(callback: () => void) {
   const observer = new MutationObserver(callback);
@@ -48,6 +59,7 @@ export function BlockNoteEditor({
   initialJson,
   onChange,
   editable = true,
+  onEditorReady,
 }: BlockNoteEditorProps) {
   const theme = useSyncExternalStore(
     themeSubscribe,
@@ -84,6 +96,10 @@ export function BlockNoteEditor({
       hydrating.current = false;
     }
   }, [editor, initialMarkdown, initialJson]);
+
+  useEffect(() => {
+    if (editor) onEditorReady?.(editor);
+  }, [editor, onEditorReady]);
 
   const handleChange = useCallback(() => {
     if (!editor || hydrating.current) return;

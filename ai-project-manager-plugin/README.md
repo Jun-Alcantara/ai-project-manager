@@ -104,8 +104,9 @@ its traceability. Where the card has a branch it also checks each scenario is
 actually performable, which catches the ones that read fine but can't be run.
 It writes that one field and one comment, and only after showing you the result.
 
-**Skills** — `guide` (task and context management) and `kanban` (board usage)
-load automatically when you ask Claude about project tasks or boards.
+**Skills** — `guide` (task and context management), `kanban` (board usage) and
+`documents` (reading and editing project documents) load automatically when you
+ask Claude about project tasks, boards, or documents.
 
 **MCP tools** — `list_projects`, `link_project`, `current_project` are always
 available; `unlink_project`, `get_project_info`, and `kanban_manage` appear once

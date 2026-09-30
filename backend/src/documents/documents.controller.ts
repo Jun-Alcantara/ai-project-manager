@@ -5,6 +5,8 @@ import {
   Patch,
   Delete,
   Param,
+  ParseIntPipe,
+  Query,
   Body,
   Req,
   UseGuards,
@@ -18,6 +20,7 @@ import { RequireModule } from '../roles/require-module.decorator';
 import { DocumentsService } from './documents.service';
 import {
   CreateDocumentDto,
+  SaveBlocksDto,
   ShareDocumentDto,
   UpdateDocumentDto,
 } from './dto/documents.dto';
@@ -69,6 +72,75 @@ export class DocumentsController {
       projectId,
       documentId,
       dto,
+      req.user.id,
+    );
+  }
+
+  /** Partial body save: only the blocks that changed. */
+  @Patch(':documentId/blocks')
+  saveBlocks(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Body() dto: SaveBlocksDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.saveBlocks(projectId, documentId, dto, req.user.id);
+  }
+
+  @Get(':documentId/versions')
+  listVersions(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.listVersions(projectId, documentId, req.user.id);
+  }
+
+  @Get(':documentId/versions/:version')
+  getVersion(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Param('version', ParseIntPipe) version: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.getVersion(
+      projectId,
+      documentId,
+      version,
+      req.user.id,
+    );
+  }
+
+  /** `from` defaults to the previous version still in history. */
+  @Get(':documentId/versions/:version/diff')
+  diffVersions(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Param('version', ParseIntPipe) version: number,
+    @Query('from', new ParseIntPipe({ optional: true }))
+    from: number | undefined,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.diffVersions(
+      projectId,
+      documentId,
+      version,
+      from,
+      req.user.id,
+    );
+  }
+
+  @Post(':documentId/versions/:version/restore')
+  restoreVersion(
+    @Param('projectId') projectId: string,
+    @Param('documentId') documentId: string,
+    @Param('version', ParseIntPipe) version: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.documents.restoreVersion(
+      projectId,
+      documentId,
+      version,
       req.user.id,
     );
   }

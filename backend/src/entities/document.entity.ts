@@ -16,12 +16,11 @@ import { DocumentFolder } from './document-folder.entity';
  * A Notion-like document. Private by default: only `ownerUserId` can see it
  * until it is shared (directly, or through the folder it sits in).
  *
- * Dual storage, the same deal as a kanban task body:
- * - `content` is lossy markdown — what AI and MCP tools read.
- * - `contentJson` is the BlockNote block tree — the lossless source for the
- *   editor, and the anchor store for future line comments. A line reference is
- *   a BlockNote block id inside `contentJson`; the markdown column is lossy
- *   and must never be used as an anchor.
+ * The body lives in `document_blocks`, one row per BlockNote block — the
+ * lossless source for the editor, and the anchor store for line comments (a
+ * line reference is a block id). `content` is a lossy markdown copy the
+ * backend rebuilds from those rows after every write, for the AI and MCP tools
+ * to read; it must never be used as an anchor.
  */
 @Entity('documents')
 export class Document {
@@ -53,16 +52,24 @@ export class Document {
   @Column()
   title: string;
 
-  /** Lossy markdown — what the AI and MCP tools read. */
+  /** Lossy markdown, rebuilt from the block rows — what AI and MCP tools read. */
   @Column({ type: 'text', nullable: true })
   content: string | null;
 
   /**
-   * The BlockNote block document; source of truth for the editor and the
-   * anchor store for future line comments (a line = a block id).
+   * Legacy: the whole BlockNote tree in one column, from before blocks got
+   * their own rows. Read once, when a document still at version 0 is split
+   * into `document_blocks`, and nulled then. Never written otherwise.
    */
   @Column({ type: 'jsonb', nullable: true })
   contentJson: unknown[] | null;
+
+  /**
+   * Bumped by one on every body write. 0 means the body has not been split
+   * into block rows yet.
+   */
+  @Column({ type: 'int', default: 0 })
+  version: number;
 
   @CreateDateColumn()
   createdAt: Date;
