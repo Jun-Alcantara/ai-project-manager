@@ -911,6 +911,45 @@ export default function KanbanBoardClient() {
     [projectId, boardId],
   );
 
+  /**
+   * Moves the open card to another column, which is what changing its status
+   * means on a board whose columns are its statuses.
+   *
+   * Goes through the same move endpoint a drag does, so the status-change
+   * notice reaches the people on the card either way. It lands at the end of
+   * the column it arrives in — a card dropped at a particular height was put
+   * there on purpose, but one that changed status was not aimed anywhere.
+   */
+  const handleStatusChange = useCallback(
+    async (columnId: string) => {
+      const task = taskDetail?.task;
+      if (!task || task.columnId === columnId) return;
+
+      const last = board?.columns
+        .find((column) => column.id === columnId)
+        ?.tasks.reduce<number | undefined>(
+          (max, t) => (max === undefined || t.position > max ? t.position : max),
+          undefined,
+        );
+
+      setIsSavingAttribute(true);
+      try {
+        await api.projects.moveKanbanTask(projectId, boardId, task.id, {
+          columnId,
+          position: positionBetween(last, undefined),
+        });
+        await Promise.all([refreshTaskDetail(task.id), loadBoard()]);
+      } catch (err) {
+        setGlobalError(
+          err instanceof Error ? err.message : "Failed to change status",
+        );
+      } finally {
+        setIsSavingAttribute(false);
+      }
+    },
+    [projectId, boardId, taskDetail, board, refreshTaskDetail, loadBoard],
+  );
+
   const handleCreateSubtask = useCallback(
     async (title: string) => {
       if (!openTask) return;
@@ -2257,6 +2296,11 @@ export default function KanbanBoardClient() {
                         projectId={projectId}
                         taskId={taskDetail.task.id}
                         members={members}
+                        columns={board?.columns ?? []}
+                        columnId={taskDetail.task.columnId}
+                        onStatusChange={(columnId) =>
+                          void handleStatusChange(columnId)
+                        }
                         createdBy={taskDetail.task.createdBy}
                         createdByAgentName={taskDetail.task.createdByAgentName}
                         assigneeUserIds={taskDetail.task.assignees.map(

@@ -22,6 +22,7 @@ import {
   NoSymbolIcon,
   PencilSquareIcon,
   TagIcon,
+  ViewColumnsIcon,
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -42,6 +43,12 @@ interface TaskAttributesProps {
   /** The open task — excluded from its own blocker options. */
   taskId: string;
   members: ProjectMember[];
+  /** The board's columns, in board order — these are the statuses. */
+  columns: { id: string; name: string }[];
+  /** The column the task sits in. */
+  columnId: string;
+  /** Moves the task to another column, which is what changing status means. */
+  onStatusChange: (columnId: string) => void;
   /** Who filed the ticket. Null when it predates the record, or the account is gone. */
   createdBy: KanbanTask["createdBy"];
   /** The MCP token an agent filed it through, when one did. */
@@ -178,6 +185,9 @@ export function TaskAttributes({
   projectId,
   taskId,
   members,
+  columns,
+  columnId,
+  onStatusChange,
   createdBy,
   createdByAgentName,
   assigneeUserIds,
@@ -235,6 +245,59 @@ export function TaskAttributes({
     // Sits above the description, so the rule that separates it from the rest
     // of the task belongs underneath rather than on top.
     <section className="mb-6 shrink-0 border-b border-border pb-4">
+      {/* First, because it is the attribute most often changed and the one
+          anyone opening a card looks for. A board's columns *are* its
+          statuses, so this picker is the board's columns and changing it moves
+          the card — the same move a drag across the board makes, which is why
+          it files the same notice. */}
+      <AttributeRow
+        icon={<ViewColumnsIcon aria-hidden="true" className="size-3.5" />}
+        label="Status"
+      >
+        <Dropdown>
+          <Button
+            variant="ghost"
+            isDisabled={isDisabled || columns.length === 0}
+            className={VALUE_CONTROL_INSET_INDICATOR}
+          >
+            {/* A column deleted underneath an open card leaves an id matching
+                nothing. Saying so beats rendering an empty control. */}
+            <span className="truncate">
+              {columns.find((column) => column.id === columnId)?.name ?? (
+                <span className="text-muted">No status</span>
+              )}
+            </span>
+            <ChevronDownIcon aria-hidden="true" className={VALUE_AFFORDANCE} />
+          </Button>
+          <Dropdown.Popover>
+            <Dropdown.Menu
+              aria-label="Status"
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={new Set([columnId])}
+              onSelectionChange={(keys) => {
+                if (keys === "all") return;
+                const [next] = [...keys];
+                if (next && String(next) !== columnId) {
+                  onStatusChange(String(next));
+                }
+              }}
+            >
+              {columns.map((column) => (
+                <Dropdown.Item
+                  key={column.id}
+                  id={column.id}
+                  textValue={column.name}
+                >
+                  {column.name}
+                  <Dropdown.ItemIndicator />
+                </Dropdown.Item>
+              ))}
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+      </AttributeRow>
+
       {/* A fact about the ticket, not a setting on it: who filed it cannot be
           changed, so this row takes the static treatment — no hover fill, no
           chevron, nothing that reads as clickable. */}
