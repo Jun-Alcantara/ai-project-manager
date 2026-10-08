@@ -20,11 +20,14 @@ import {
   ChevronRightIcon,
   CodeBracketSquareIcon,
   NoSymbolIcon,
+  TagIcon,
   UserCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { UserAvatar, UserAvatarGroup, fullName } from "@/components/user-avatar";
+import { TagChip } from "@/components/kanban/tag-chip";
 import type {
+  KanbanTag,
   KanbanTask,
   ProjectMember,
   ProjectRepository,
@@ -55,6 +58,12 @@ interface TaskAttributesProps {
   /** Every task in the project — a dependency may cross boards. */
   projectTasks: ProjectTaskOption[];
   onBlockedByChange: (taskId: string | null) => void;
+  /** The tags on this task, name and colour resolved by the server. */
+  tags: KanbanTask["tags"];
+  /** Everything this board defines, including tags no card wears yet. */
+  boardTags: KanbanTag[];
+  /** Called with the full new list, not a delta — an empty array untags. */
+  onTagsChange: (tagIds: string[]) => void;
   isDisabled?: boolean;
 }
 
@@ -173,6 +182,9 @@ export function TaskAttributes({
   blockedBy,
   projectTasks,
   onBlockedByChange,
+  tags,
+  boardTags,
+  onTagsChange,
   isDisabled,
 }: TaskAttributesProps) {
   // A repository row without its repository loaded can't produce a URL, and a
@@ -198,6 +210,8 @@ export function TaskAttributes({
     }
     return options;
   }, [projectTasks, taskId, blockedBy]);
+
+  const tagIds = useMemo(() => tags.map((tag) => tag.id), [tags]);
 
   // Without a DateField.Group to anchor to, the popover would position itself
   // against the viewport origin, so it is pointed at the trigger by hand.
@@ -497,6 +511,66 @@ export function TaskAttributes({
             </>
           )}
         </div>
+      </AttributeRow>
+
+      {/* Tags are board-scoped, so this offers what the board defines and
+          nothing else. A board with none says so and points at where they are
+          made, rather than opening an empty menu with no way out of it. */}
+      <AttributeRow
+        icon={<TagIcon aria-hidden="true" className="size-3.5" />}
+        label="Tags"
+      >
+        {boardTags.length === 0 ? (
+          <span className={`${VALUE_STATIC} text-muted`}>
+            No tags on this board yet — add some under Board Settings.
+          </span>
+        ) : (
+          // A Dropdown rather than a Select, for the same reason the assignee
+          // row is one: react-aria's Select cannot do multiple selection, and
+          // the menu staying open is what lets several tags go on in one go.
+          <Dropdown>
+            <Button
+              variant="ghost"
+              isDisabled={isDisabled}
+              className={VALUE_CONTROL_INSET_INDICATOR}
+            >
+              {tags.length === 0 ? (
+                <span className="text-muted">No tags</span>
+              ) : (
+                <span className="flex min-w-0 flex-wrap items-center gap-1">
+                  {tags.map((tag) => (
+                    <TagChip key={tag.id} name={tag.name} color={tag.color} />
+                  ))}
+                </span>
+              )}
+              <ChevronDownIcon aria-hidden="true" className={VALUE_AFFORDANCE} />
+            </Button>
+            <Dropdown.Popover>
+              <Dropdown.Menu
+                aria-label="Tags"
+                selectionMode="multiple"
+                selectedKeys={new Set(tagIds)}
+                onSelectionChange={(keys) =>
+                  // "all" arrives only from a select-all affordance this menu
+                  // does not render, but the type includes it, so it is mapped
+                  // to every tag rather than falling through as an empty list.
+                  onTagsChange(
+                    keys === "all"
+                      ? boardTags.map((tag) => tag.id)
+                      : [...keys].map(String),
+                  )
+                }
+              >
+                {boardTags.map((tag) => (
+                  <Dropdown.Item key={tag.id} id={tag.id} textValue={tag.name}>
+                    <TagChip name={tag.name} color={tag.color} />
+                    <Dropdown.ItemIndicator />
+                  </Dropdown.Item>
+                ))}
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown>
+        )}
       </AttributeRow>
     </section>
   );

@@ -71,6 +71,14 @@ function serviceWith(
         return Promise.resolve({});
       },
     } as never,
+    // tagRepo and taskTagRepo. Untagged tasks throughout these tests, so the
+    // empty find is enough to let `loadTags` bail out before it reaches the
+    // tags themselves.
+    {
+      find: () => Promise.resolve([]),
+      count: () => Promise.resolve(0),
+    } as never,
+    { find: () => Promise.resolve([]) } as never,
     {
       findOne: ({ where }: { where: { id: string } }) =>
         Promise.resolve({ id: where.id, firstName: 'Jun', lastName: 'A' }),

@@ -26,6 +26,7 @@ import {
   AlertDialog,
   Button,
   Chip,
+  Dropdown,
   FieldError,
   Input,
   Label,
@@ -38,16 +39,19 @@ import {
   Bars3BottomLeftIcon,
   ChatBubbleLeftRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   CircleStackIcon,
   ClipboardDocumentCheckIcon,
   CodeBracketIcon,
+  Cog6ToothIcon,
   PencilIcon,
   PencilSquareIcon,
   PlusIcon,
   ShareIcon,
   SparklesIcon,
   Squares2X2Icon,
+  TagIcon,
   TrashIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
@@ -81,6 +85,7 @@ import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { KanbanTaskListView } from "@/components/kanban/task-list-view";
 import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
+import { ManageTagsModal } from "@/components/kanban/manage-tags-modal";
 import { useAuth } from "@/contexts/auth-context";
 import { mentionsAi } from "@/lib/mentions";
 import {
@@ -347,6 +352,8 @@ export default function KanbanBoardClient() {
   );
   const [columnName, setColumnName] = useState("");
 
+  const [isManageTagsOpen, setIsManageTagsOpen] = useState(false);
+
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
 
   // Detail modal: openTaskId drives it open, taskDetail carries the loaded
@@ -590,6 +597,7 @@ export default function KanbanBoardClient() {
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
+      tagIds?: string[];
     }): Promise<boolean> => {
       const task = taskDetail?.task;
       if (!task) return false;
@@ -1643,18 +1651,40 @@ export default function KanbanBoardClient() {
             selectedUserIds={assigneeFilter}
             onChange={(next) => setViewParams({ assignees: next })}
           />
-          <Button
-            variant="secondary"
-            className="gap-1.5"
-            onPress={() => {
-              setColumnName("");
-              setFormError(null);
-              setIsAddColumnOpen(true);
-            }}
-          >
-            <PlusIcon aria-hidden="true" className="size-4" />
-            Add Column
-          </Button>
+          {/* One menu for everything that changes the board itself rather than
+              what is being looked at. Add Column lived out here as its own
+              button; it moved in when Manage Tags joined it, so the header does
+              not grow a button per board-level setting. */}
+          <Dropdown>
+            <Button variant="secondary" className="gap-1.5">
+              <Cog6ToothIcon aria-hidden="true" className="size-4" />
+              Board Settings
+              <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+            </Button>
+            <Dropdown.Popover>
+              <Dropdown.Menu
+                aria-label="Board settings"
+                onAction={(key) => {
+                  if (key === "add-column") {
+                    setColumnName("");
+                    setFormError(null);
+                    setIsAddColumnOpen(true);
+                  } else if (key === "manage-tags") {
+                    setIsManageTagsOpen(true);
+                  }
+                }}
+              >
+                <Dropdown.Item id="add-column" textValue="Add Column">
+                  <PlusIcon aria-hidden="true" className="size-4" />
+                  Add Column
+                </Dropdown.Item>
+                <Dropdown.Item id="manage-tags" textValue="Manage Tags">
+                  <TagIcon aria-hidden="true" className="size-4" />
+                  Manage Tags
+                </Dropdown.Item>
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown>
         </div>
       </header>
 
@@ -1797,6 +1827,7 @@ export default function KanbanBoardClient() {
                                           hasDescription={!!task.description}
                                           subtaskCount={task.subtaskCount ?? 0}
                                           commentCount={task.commentCount ?? 0}
+                                          tags={task.tags}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
                                           isRecentlyClosed={
@@ -1916,6 +1947,20 @@ export default function KanbanBoardClient() {
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      <ManageTagsModal
+        isOpen={isManageTagsOpen}
+        onClose={() => setIsManageTagsOpen(false)}
+        projectId={projectId}
+        boardId={boardId}
+        tags={board?.tags ?? []}
+        // The board carries the tags and the cards wear them, so a rename or a
+        // delete has to reach both — reloading is what repaints the chips.
+        onChanged={() => {
+          void loadBoard();
+          if (openTaskId) void refreshTaskDetail(openTaskId);
+        }}
+      />
 
       <CreateTaskModal
         column={taskColumn}
@@ -2137,6 +2182,11 @@ export default function KanbanBoardClient() {
                         projectTasks={projectTasks}
                         onBlockedByChange={(blockedByTaskId) =>
                           saveTaskFields({ blockedByTaskId })
+                        }
+                        tags={taskDetail.task.tags}
+                        boardTags={board?.tags ?? []}
+                        onTagsChange={(nextTagIds) =>
+                          saveTaskFields({ tagIds: nextTagIds })
                         }
                         isDisabled={isSavingAttribute}
                       />

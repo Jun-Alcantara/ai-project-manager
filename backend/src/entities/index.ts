@@ -24,6 +24,8 @@ export {
   KanbanTaskComment,
   type KanbanTaskCommentKind,
 } from './kanban-task-comment.entity';
+export { KanbanTag } from './kanban-tag.entity';
+export { KanbanTaskTag } from './kanban-task-tag.entity';
 export { DocumentFolder } from './document-folder.entity';
 export { Document } from './document.entity';
 export { DocumentBlock } from './document-block.entity';

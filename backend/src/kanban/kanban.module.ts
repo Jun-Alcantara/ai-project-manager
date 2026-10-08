@@ -6,6 +6,8 @@ import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
 import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
+import { KanbanTag } from '../entities/kanban-tag.entity';
+import { KanbanTaskTag } from '../entities/kanban-task-tag.entity';
 import { ShortLink } from '../entities/short-link.entity';
 import { User } from '../entities/user.entity';
 import { ProjectsModule } from '../projects/projects.module';
@@ -27,6 +29,8 @@ import { KanbanService } from './kanban.service';
       KanbanTask,
       KanbanTaskComment,
       KanbanTaskAssignee,
+      KanbanTag,
+      KanbanTaskTag,
       ShortLink,
       User,
     ]),

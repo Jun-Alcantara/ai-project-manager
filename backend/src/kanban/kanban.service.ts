@@ -18,6 +18,8 @@ import {
   type KanbanTaskCommentKind,
 } from '../entities/kanban-task-comment.entity';
 import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
+import { KanbanTag } from '../entities/kanban-tag.entity';
+import { KanbanTaskTag } from '../entities/kanban-task-tag.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
   applyBodyEdits,
@@ -34,6 +36,8 @@ import {
   UpdateBoardDto,
   CreateColumnDto,
   UpdateColumnDto,
+  CreateTagDto,
+  UpdateTagDto,
   CreateTaskDto,
   UpdateTaskDto,
   MoveTaskDto,
@@ -105,10 +109,23 @@ export interface TaskBlocker {
   title: string;
 }
 
+/**
+ * A tag as a card wears it. The colour travels with the name because the chip
+ * is drawn wherever the task is — a board that sent only ids would have every
+ * client holding the board's tag list to render a card.
+ */
+export interface TaskTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
 export type TaskView = Omit<KanbanTask, 'blockedBy'> & {
   /** Sorted by name. Empty when nobody is on the task. */
   assignees: TaskAssignee[];
   blockedBy: TaskBlocker | null;
+  /** Sorted by name. Empty when the card is untagged. */
+  tags: TaskTag[];
 };
 
 /**
@@ -145,6 +162,12 @@ export type TaskWithSubtaskCount = TaskView & {
 
 export interface BoardWithContent extends KanbanBoard {
   columns: (KanbanColumn & { tasks: TaskWithSubtaskCount[] })[];
+  /**
+   * Every tag this board defines, in name order — the vocabulary, not just the
+   * tags currently in use. It is what the tag picker on a card offers and what
+   * the Manage Tags dialog edits, and both want the unused ones too.
+   */
+  tags: KanbanTag[];
 }
 
 export interface TaskAncestor {
@@ -246,6 +269,10 @@ export class KanbanService implements OnModuleInit {
     private readonly commentRepo: Repository<KanbanTaskComment>,
     @InjectRepository(KanbanTaskAssignee)
     private readonly taskAssigneeRepo: Repository<KanbanTaskAssignee>,
+    @InjectRepository(KanbanTag)
+    private readonly tagRepo: Repository<KanbanTag>,
+    @InjectRepository(KanbanTaskTag)
+    private readonly taskTagRepo: Repository<KanbanTaskTag>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly realtime: RealtimeService,
@@ -490,6 +517,83 @@ export class KanbanService implements OnModuleInit {
     );
   }
 
+  /**
+   * Every task's tags in two queries, keyed by task id. Batched for the same
+   * reason `loadAssignees` is: a board renders a few hundred cards, and a
+   * lookup per card is what turns one board load into a few hundred of them.
+   */
+  private async loadTags(tasks: KanbanTask[]): Promise<Map<string, TaskTag[]>> {
+    const taskIds = tasks.map((task) => task.id);
+    if (taskIds.length === 0) return new Map();
+
+    const rows = await this.taskTagRepo.find({
+      where: { taskId: In(taskIds) },
+    });
+    if (rows.length === 0) return new Map();
+
+    const tags = await this.tagRepo.find({
+      where: { id: In([...new Set(rows.map((row) => row.tagId))]) },
+    });
+    const byId = new Map(
+      tags.map((tag) => [
+        tag.id,
+        { id: tag.id, name: tag.name, color: tag.color },
+      ]),
+    );
+
+    const byTask = new Map<string, TaskTag[]>();
+    for (const row of rows) {
+      const tag = byId.get(row.tagId);
+      // The FK cascades, so a join row outliving its tag should not happen —
+      // but dropping it beats rendering a chip with no name on it.
+      if (!tag) continue;
+      const list = byTask.get(row.taskId);
+      if (list) list.push(tag);
+      else byTask.set(row.taskId, [tag]);
+    }
+
+    // By name, not by when the row was written: `setTags` inserts a whole list
+    // in one statement, so every row of one save shares a single `now()`. Name
+    // ordering is what stops the chips on a card from shuffling between loads.
+    for (const list of byTask.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return byTask;
+  }
+
+  /**
+   * Replaces a task's tags wholesale. Delete-then-insert, like `setAssignees`
+   * and for the same reason: the lists are tiny and a diff buys nothing but a
+   * chance to get it wrong.
+   */
+  private async setTags(taskId: string, tagIds: string[]): Promise<void> {
+    await this.taskTagRepo.delete({ taskId });
+    const unique = [...new Set(tagIds)];
+    if (unique.length === 0) return;
+    await this.taskTagRepo.insert(unique.map((tagId) => ({ taskId, tagId })));
+  }
+
+  /**
+   * A card may only wear tags its own board defines. Tags are board-scoped, so
+   * one borrowed from another board would render on a card whose Manage Tags
+   * dialog cannot see it — unremovable without opening the other board.
+   */
+  private async assertTagsAllowed(
+    boardId: string,
+    tagIds: string[] | undefined,
+  ): Promise<void> {
+    if (!tagIds?.length) return;
+    const unique = [...new Set(tagIds)];
+    const found = await this.tagRepo.count({
+      where: { boardId, id: In(unique) },
+    });
+    if (found !== unique.length) {
+      throw new BadRequestException(
+        'A task can only carry tags defined on its own board',
+      );
+    }
+  }
+
   /** Summarises the blocker of each task in one round trip, keyed by task id. */
   private async loadBlockers(
     tasks: KanbanTask[],
@@ -529,10 +633,12 @@ export class KanbanService implements OnModuleInit {
     task: KanbanTask,
     assignees: Map<string, TaskAssignee[]>,
     blockers: Map<string, TaskBlocker>,
+    tags: Map<string, TaskTag[]>,
   ): TaskView {
     // Drop the relation property so a whole blocking task cannot ride along in
-    // the response. Assignees need no such guard — the entity deliberately has
-    // no relation property for them, and the map holds trimmed views already.
+    // the response. Assignees and tags need no such guard — the entity
+    // deliberately has no relation property for either, and the maps hold
+    // trimmed views already.
     const { blockedBy: _blockedBy, ...rest } = task;
     return {
       ...rest,
@@ -540,15 +646,19 @@ export class KanbanService implements OnModuleInit {
       blockedBy: task.blockedByTaskId
         ? (blockers.get(task.blockedByTaskId) ?? null)
         : null,
+      tags: tags.get(task.id) ?? [],
     };
   }
 
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
-    const [assignees, blockers] = await Promise.all([
+    const [assignees, blockers, tags] = await Promise.all([
       this.loadAssignees(tasks),
       this.loadBlockers(tasks),
+      this.loadTags(tasks),
     ]);
-    return tasks.map((task) => this.toTaskView(task, assignees, blockers));
+    return tasks.map((task) =>
+      this.toTaskView(task, assignees, blockers, tags),
+    );
   }
 
   /**
@@ -728,7 +838,104 @@ export class KanbanService implements OnModuleInit {
           (task) => task.columnId === column.id && !task.parentTaskId,
         ),
       })),
+      tags: await this.listTags(projectId, boardId, userId),
     };
+  }
+
+  /**
+   * The board's tag vocabulary, in name order. Ordered by name rather than by
+   * creation so the Manage Tags list and the picker on a card read the same
+   * way, and so a tag does not move when it is renamed back.
+   */
+  async listTags(
+    projectId: string,
+    boardId: string,
+    userId: string,
+  ): Promise<KanbanTag[]> {
+    await this.findBoard(projectId, boardId, userId);
+    return this.tagRepo.find({ where: { boardId }, order: { name: 'ASC' } });
+  }
+
+  async createTag(
+    projectId: string,
+    boardId: string,
+    dto: CreateTagDto,
+    userId: string,
+  ): Promise<KanbanTag> {
+    await this.findBoard(projectId, boardId, userId);
+    await this.assertTagNameFree(boardId, dto.name, null);
+    return this.tagRepo.save(
+      this.tagRepo.create({
+        boardId,
+        name: dto.name.trim(),
+        color: dto.color,
+      }),
+    );
+  }
+
+  async updateTag(
+    projectId: string,
+    boardId: string,
+    tagId: string,
+    dto: UpdateTagDto,
+    userId: string,
+  ): Promise<KanbanTag> {
+    await this.findBoard(projectId, boardId, userId);
+    const tag = await this.findTag(boardId, tagId);
+    if (dto.name !== undefined) {
+      await this.assertTagNameFree(boardId, dto.name, tagId);
+      tag.name = dto.name.trim();
+    }
+    if (dto.color !== undefined) tag.color = dto.color;
+    return this.tagRepo.save(tag);
+  }
+
+  /**
+   * Deleting a tag takes it off every card that wore it — the join rows cascade
+   * on the foreign key. That is the intent rather than a side effect: a tag the
+   * board has retired should not linger as an unremovable chip.
+   */
+  async removeTag(
+    projectId: string,
+    boardId: string,
+    tagId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.findBoard(projectId, boardId, userId);
+    const tag = await this.findTag(boardId, tagId);
+    await this.tagRepo.remove(tag);
+  }
+
+  private async findTag(boardId: string, tagId: string): Promise<KanbanTag> {
+    const tag = await this.tagRepo.findOne({ where: { id: tagId, boardId } });
+    if (!tag) throw new NotFoundException('Tag not found');
+    return tag;
+  }
+
+  /**
+   * Checked here as well as by the unique constraint: the constraint would
+   * surface as a 500, and "Bug already exists on this board" is the answer the
+   * dialog needs. Compared case-insensitively — "bug" and "Bug" are the same
+   * tag to a reader, whatever the index thinks.
+   */
+  private async assertTagNameFree(
+    boardId: string,
+    name: string,
+    exceptTagId: string | null,
+  ): Promise<void> {
+    const clash = await this.tagRepo
+      .createQueryBuilder('tag')
+      .where('tag.boardId = :boardId', { boardId })
+      .andWhere('LOWER(tag.name) = LOWER(:name)', { name: name.trim() })
+      .andWhere(exceptTagId ? 'tag.id != :exceptTagId' : '1 = 1', {
+        exceptTagId,
+      })
+      .getOne();
+    if (clash) {
+      throw new BadRequestException(
+        `A tag called "${clash.name}" already exists on this board`,
+      );
+    }
   }
 
   /**
@@ -862,6 +1069,7 @@ export class KanbanService implements OnModuleInit {
       this.assertCanHaveSubtasks(parent);
     }
     await this.assertAssignable(projectId, dto.assigneeUserIds);
+    await this.assertTagsAllowed(boardId, dto.tagIds);
     // No id yet, so nothing to self-block or cycle through — only the "same
     // project" half of the check can apply here.
     await this.assertBlockerAllowed(projectId, '', dto.blockedByTaskId);
@@ -893,6 +1101,9 @@ export class KanbanService implements OnModuleInit {
       await this.raiseOpenQuestions(task.id, dto.openQuestions);
     }
     // After the task row, because the join rows need its id.
+    if (dto.tagIds?.length) {
+      await this.setTags(task.id, dto.tagIds);
+    }
     if (dto.assigneeUserIds?.length) {
       await this.setAssignees(task.id, dto.assigneeUserIds);
       await this.announceAssignment(
@@ -916,12 +1127,13 @@ export class KanbanService implements OnModuleInit {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     await this.assertAssignable(projectId, dto.assigneeUserIds);
+    await this.assertTagsAllowed(boardId, dto.tagIds);
     await this.assertBlockerAllowed(projectId, taskId, dto.blockedByTaskId);
-    // Assignees are rows in another table, not a column, so they come out
-    // before the spread below. Left in, `assigneeUserIds` would be assigned
-    // onto the entity as a stray property that TypeORM ignores on save but
+    // Assignees and tags are rows in other tables, not columns, so they come
+    // out before the spread below. Left in, they would be assigned onto the
+    // entity as stray properties that TypeORM ignores on save but
     // toTaskView's rest spread would still copy into the response.
-    const { assigneeUserIds, ...fields } = dto;
+    const { assigneeUserIds, tagIds, ...fields } = dto;
     // ValidationPipe hands back a DTO instance carrying every declared field as
     // an own key, so a PATCH of one field would otherwise assign `undefined`
     // over the rest and blank them out in the response.
@@ -942,6 +1154,11 @@ export class KanbanService implements OnModuleInit {
       }
     }
     const saved = await this.taskRepo.save(task);
+    // Omitted leaves the tags alone; an empty array clears them — which is why
+    // this tests `undefined` rather than truthiness, same as assignees below.
+    if (tagIds !== undefined) {
+      await this.setTags(taskId, tagIds);
+    }
     // Omitted leaves the assignees alone; an empty array clears them. That
     // distinction is why this tests `undefined` rather than truthiness.
     if (assigneeUserIds !== undefined) {

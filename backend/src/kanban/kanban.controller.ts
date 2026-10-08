@@ -23,6 +23,8 @@ import {
   UpdateBoardDto,
   CreateColumnDto,
   UpdateColumnDto,
+  CreateTagDto,
+  UpdateTagDto,
   CreateTaskDto,
   UpdateTaskDto,
   MoveTaskDto,
@@ -158,6 +160,58 @@ export class KanbanController {
       columnId,
       req.user.id,
     );
+  }
+
+  /**
+   * The board's tags. Also returned inside `getBoard`, which is what the board
+   * page reads — this is for the Manage Tags dialog refreshing its own list
+   * after an edit, without pulling every column and card down again.
+   */
+  @Get('boards/:boardId/tags')
+  listTags(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listTags(projectId, boardId, req.user.id);
+  }
+
+  @Post('boards/:boardId/tags')
+  createTag(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: CreateTagDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.createTag(projectId, boardId, dto, req.user.id);
+  }
+
+  @Patch('boards/:boardId/tags/:tagId')
+  updateTag(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('tagId') tagId: string,
+    @Body() dto: UpdateTagDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.updateTag(
+      projectId,
+      boardId,
+      tagId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  @Delete('boards/:boardId/tags/:tagId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeTag(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('tagId') tagId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.removeTag(projectId, boardId, tagId, req.user.id);
   }
 
   @Post('boards/:boardId/tasks')

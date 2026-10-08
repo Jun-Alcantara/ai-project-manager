@@ -61,6 +61,39 @@ export class UpdateBoardDto {
   description?: string;
 }
 
+/**
+ * `#rrggbb`, lower or upper case. Three-digit shorthand is rejected rather
+ * than expanded: the service stores exactly what it is given, and one spelling
+ * is what lets two tags of the same colour compare equal.
+ */
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export class CreateTagDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(50)
+  name: string;
+
+  @Matches(HEX_COLOR, {
+    message: 'color must be a hex colour in #rrggbb format',
+  })
+  color: string;
+}
+
+export class UpdateTagDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(50)
+  name?: string;
+
+  @IsOptional()
+  @Matches(HEX_COLOR, {
+    message: 'color must be a hex colour in #rrggbb format',
+  })
+  color?: string;
+}
+
 export class CreateColumnDto {
   @IsString()
   @MinLength(1)
@@ -151,6 +184,14 @@ export class CreateTaskDto {
   @IsUUID()
   blockedByTaskId?: string | null;
 
+  // Tags defined on this board. Omitting leaves the card untagged; the rules
+  // match assigneeUserIds — a whole list, with the empty one meaning "none".
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  tagIds?: string[];
+
   @IsOptional()
   @IsNumber()
   position?: number;
@@ -225,6 +266,13 @@ export class UpdateTaskDto {
   @ValidateIf((_, value) => value !== null)
   @IsUUID()
   blockedByTaskId?: string | null;
+
+  // Omitting the field leaves the tags alone; an empty array clears them.
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  tagIds?: string[];
 }
 
 export class MoveTaskDto {

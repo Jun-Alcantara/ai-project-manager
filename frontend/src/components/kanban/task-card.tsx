@@ -6,6 +6,7 @@ import {
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
 import { UserAvatarGroup, type UserLike } from "@/components/user-avatar";
+import { TagChip } from "@/components/kanban/tag-chip";
 
 export function KanbanTaskCard({
   title,
@@ -13,6 +14,7 @@ export function KanbanTaskCard({
   hasDescription = false,
   subtaskCount = 0,
   commentCount = 0,
+  tags = [],
   assignees = [],
   isDragging = false,
   isRecentlyClosed = false,
@@ -25,6 +27,8 @@ export function KanbanTaskCard({
   subtaskCount?: number;
   /** Shown only when there is a conversation — zero renders nothing. */
   commentCount?: number;
+  /** The card's tags, with their colours. Empty renders nothing. */
+  tags?: { id: string; name: string; color: string }[];
   /** Everyone on the task. Empty renders nothing, same as the counters. */
   assignees?: UserLike[];
   isDragging?: boolean;
@@ -47,6 +51,15 @@ export function KanbanTaskCard({
             : "border-border shadow-sm hover:border-accent/40"
       } ${onClick ? "cursor-pointer" : ""}`}
     >
+      {/* Above the title: the tags say what kind of card this is, and a column
+          is scanned for that before any one title is read. */}
+      {tags.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1">
+          {tags.map((tag) => (
+            <TagChip key={tag.id} name={tag.name} color={tag.color} size="xs" />
+          ))}
+        </div>
+      )}
       <p className="text-sm font-medium leading-snug text-foreground">
         {title}
       </p>
