@@ -454,6 +454,13 @@ export interface KanbanTask {
   subtaskCount?: number;
   /** Number of comments. Present on board and subtask listings. */
   commentCount?: number;
+  /**
+   * Questions raised on the ticket that nobody has settled — comments of kind
+   * `open_question` with no `resolvedAt`. Counted from the thread only; a
+   * question mark in the description is not one. Present on board and subtask
+   * listings.
+   */
+  openQuestionCount?: number;
 }
 
 /** One option in the "Blocked By" picker: every task in the project, flat. */

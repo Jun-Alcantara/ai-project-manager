@@ -1845,9 +1845,9 @@ export default function KanbanBoardClient() {
                                         <KanbanTaskCard
                                           title={task.title}
                                           reference={task.reference}
-                                          hasDescription={!!task.description}
-                                          subtaskCount={task.subtaskCount ?? 0}
-                                          commentCount={task.commentCount ?? 0}
+                                          openQuestionCount={
+                                            task.openQuestionCount ?? 0
+                                          }
                                           tags={task.tags}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}

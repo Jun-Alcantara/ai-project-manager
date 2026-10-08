@@ -1,19 +1,12 @@
 "use client";
 
-import {
-  Bars3BottomLeftIcon,
-  ChatBubbleLeftIcon,
-  Squares2X2Icon,
-} from "@heroicons/react/24/outline";
 import { UserAvatarGroup, type UserLike } from "@/components/user-avatar";
 import { TagChip } from "@/components/kanban/tag-chip";
 
 export function KanbanTaskCard({
   title,
   reference = null,
-  hasDescription = false,
-  subtaskCount = 0,
-  commentCount = 0,
+  openQuestionCount = 0,
   tags = [],
   assignees = [],
   isDragging = false,
@@ -23,13 +16,15 @@ export function KanbanTaskCard({
   title: string;
   /** Human-readable task id (APRAS-001); null on tasks predating references. */
   reference?: string | null;
-  hasDescription?: boolean;
-  subtaskCount?: number;
-  /** Shown only when there is a conversation — zero renders nothing. */
-  commentCount?: number;
+  /**
+   * Questions on the ticket nobody has settled yet. Zero renders nothing —
+   * the marker is there to say the ticket is waiting on an answer, so a card
+   * with none should look no different from a card that never had any.
+   */
+  openQuestionCount?: number;
   /** The card's tags, with their colours. Empty renders nothing. */
   tags?: { id: string; name: string; color: string }[];
-  /** Everyone on the task. Empty renders nothing, same as the counters. */
+  /** Everyone on the task. Empty renders nothing, same as the reference. */
   assignees?: UserLike[];
   isDragging?: boolean;
   /**
@@ -63,37 +58,33 @@ export function KanbanTaskCard({
       <p className="text-sm font-medium leading-snug text-foreground">
         {title}
       </p>
-      {(reference ||
-        hasDescription ||
-        subtaskCount > 0 ||
-        commentCount > 0 ||
-        assignees.length > 0) && (
+      {(reference || openQuestionCount > 0 || assignees.length > 0) && (
         <div className="mt-2 flex items-center gap-2 text-muted">
           {reference && (
             <span className="font-mono text-[10px] tracking-tight">
               {reference}
             </span>
           )}
-          {hasDescription && (
-            <Bars3BottomLeftIcon aria-hidden="true" className="size-3.5" />
-          )}
-          {subtaskCount > 0 && (
-            <span className="flex items-center gap-1 text-[11px]">
-              <Squares2X2Icon aria-hidden="true" className="size-3.5" />
-              {subtaskCount}
-            </span>
-          )}
-          {commentCount > 0 && (
+          {/* The one thing on the card that is a call to act rather than a
+              fact about the ticket, so it is the one thing that carries
+              colour down here — warning, because the ticket is waiting on
+              somebody rather than failing. */}
+          {openQuestionCount > 0 && (
             <span
-              className="flex items-center gap-1 text-[11px]"
-              title={`${commentCount} comment${commentCount === 1 ? "" : "s"}`}
+              className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+              title={
+                openQuestionCount === 1
+                  ? "1 question is waiting for an answer"
+                  : `${openQuestionCount} questions are waiting for answers`
+              }
             >
-              <ChatBubbleLeftIcon aria-hidden="true" className="size-3.5" />
-              {commentCount}
+              {openQuestionCount === 1
+                ? "Open question"
+                : `${openQuestionCount} open questions`}
             </span>
           )}
-          {/* Pushed to the trailing edge: the counters read left-to-right as
-              facts about the ticket, the people are a separate thing. */}
+          {/* Pushed to the trailing edge: the reference identifies the ticket,
+              the people are a separate thing. */}
           <UserAvatarGroup users={assignees} className="ml-auto" />
         </div>
       )}

@@ -12,11 +12,8 @@ export function KanbanSection() {
       <Block title="Task card">
         <div className="grid max-w-72 gap-3">
           <KanbanTaskCard title="Set up CI pipeline" />
-          <KanbanTaskCard
-            title="Write onboarding docs"
-            hasDescription
-          />
-          <KanbanTaskCard title="Dragging state" hasDescription isDragging />
+          <KanbanTaskCard title="Write onboarding docs" reference="APRAS-012" />
+          <KanbanTaskCard title="Dragging state" isDragging />
         </div>
       </Block>
       <Block title="Board columns">
@@ -36,7 +33,7 @@ export function KanbanSection() {
               </Button>
             }
           >
-            <KanbanTaskCard title="Design login screen" hasDescription />
+            <KanbanTaskCard title="Design login screen" />
             <KanbanTaskCard title="Fix flaky test" />
           </KanbanColumnShell>
           <KanbanColumnShell name="In Progress" count={1} isDraggingOver>

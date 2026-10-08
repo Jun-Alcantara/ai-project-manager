@@ -164,6 +164,13 @@ export type TaskWithSubtaskCount = TaskView & {
   subtaskCount: number;
   /** How many comments the card carries, so the board can show it unopened. */
   commentCount: number;
+  /**
+   * Questions raised on this ticket that nobody has settled yet — comments of
+   * kind `open_question` with no `resolvedAt`. Counted from the thread and
+   * only from the thread: a sentence in the description ending in a question
+   * mark is somebody writing, not somebody blocked.
+   */
+  openQuestionCount: number;
 };
 
 export interface BoardWithContent extends KanbanBoard {
@@ -1023,15 +1030,48 @@ export class KanbanService implements OnModuleInit {
       if (!task.parentTaskId) continue;
       counts.set(task.parentTaskId, (counts.get(task.parentTaskId) ?? 0) + 1);
     }
-    const [views, commentCounts] = await Promise.all([
+    const [views, commentCounts, openQuestionCounts] = await Promise.all([
       this.toTaskViews(tasks),
       this.countCommentsByTask(tasks.map((t) => t.id)),
+      this.countOpenQuestionsByTask(tasks.map((t) => t.id)),
     ]);
     return views.map((task) => ({
       ...task,
       subtaskCount: counts.get(task.id) ?? 0,
       commentCount: commentCounts.get(task.id) ?? 0,
+      openQuestionCount: openQuestionCounts.get(task.id) ?? 0,
     }));
+  }
+
+  /**
+   * Unsettled questions per task, in one grouped count for the whole board —
+   * same shape and same reason as `countCommentsByTask`.
+   *
+   * The `WHERE` here is exactly the partial index
+   * `IDX_kanban_task_comments_open_questions` covers, so this stays a cheap
+   * index-only scan however long the comment table gets.
+   */
+  private async countOpenQuestionsByTask(
+    taskIds: string[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (taskIds.length === 0) return counts;
+
+    const rows = await this.commentRepo
+      .createQueryBuilder('comment')
+      .select('comment.taskId', 'taskId')
+      .addSelect('COUNT(*)', 'count')
+      .where('comment.taskId IN (:...taskIds)', { taskIds })
+      .andWhere('comment.kind = :kind', { kind: 'open_question' })
+      // Resolved questions are history, not something to flag on the board.
+      .andWhere('comment.resolvedAt IS NULL')
+      .groupBy('comment.taskId')
+      .getRawMany<{ taskId: string; count: string }>();
+
+    for (const row of rows) {
+      counts.set(row.taskId, Number(row.count));
+    }
+    return counts;
   }
 
   /**
