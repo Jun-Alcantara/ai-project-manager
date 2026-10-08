@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 import { Highlight, themes } from "prism-react-renderer";
 import { ClipboardIcon } from "@heroicons/react/24/outline";
 import { ImageLightbox, type LightboxImage } from "@/components/image-lightbox";
-import { userIdFromMentionHref } from "@/lib/mentions";
+import { taskIdFromMentionHref, userIdFromMentionHref } from "@/lib/mentions";
 
 function extractCodeText(children: React.ReactNode): string {
   if (typeof children === "string") return children;
@@ -109,6 +109,24 @@ export function MarkdownContent({
             <span className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent">
               {children}
             </span>
+          );
+        }
+        // A ticket mention is the same chip, but it goes somewhere — the whole
+        // point of writing one is to be able to open the card. Same tab, since
+        // the card it points at is a page of this app rather than somewhere
+        // else, and `<Link>` would need a client boundary this renderer has no
+        // other use for.
+        if (href && taskIdFromMentionHref(href)) {
+          return (
+            <a
+              href={href}
+              // `!no-underline`: the prose styles that decorate ordinary links
+              // sit in a layer above plain utilities, and a chip reads as a
+              // chip only without the rule under it.
+              className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent !no-underline hover:bg-accent/25"
+            >
+              {children}
+            </a>
           );
         }
         return (

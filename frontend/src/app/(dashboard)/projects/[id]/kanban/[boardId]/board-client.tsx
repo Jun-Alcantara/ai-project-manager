@@ -87,6 +87,7 @@ import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
 import { ManageTagsModal } from "@/components/kanban/manage-tags-modal";
 import { useAuth } from "@/contexts/auth-context";
+import { MentionSourcesProvider } from "@/contexts/mention-sources-context";
 import { mentionsAi } from "@/lib/mentions";
 import {
   DEFAULT_BOARD_VIEW,
@@ -495,6 +496,22 @@ export default function KanbanBoardClient() {
         (member) => member.userId === user?.id && member.role === "owner",
       ),
     [members, user?.id],
+  );
+
+  /**
+   * What the `@` and `#` menus offer in a task body. Both lists are already
+   * loaded for the attribute rows — the assignee picker needs the members, the
+   * blocker picker needs every task in the project — so the menus cost nothing
+   * beyond handing them along.
+   */
+  const mentionSources = useMemo(
+    () => ({
+      projectId,
+      members,
+      tasks: projectTasks,
+      currentUserId: user?.id,
+    }),
+    [projectId, members, projectTasks, user?.id],
   );
 
   const loadBoard = useCallback(async () => {
@@ -1622,6 +1639,10 @@ export default function KanbanBoardClient() {
             };
 
   return (
+    // Wraps the whole board so every editor under it — the three task bodies,
+    // the comment composer, a reply in a thread, a comment being edited —
+    // raises the same `@` and `#` menus without being handed the lists.
+    <MentionSourcesProvider value={mentionSources}>
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex shrink-0 items-start justify-between gap-4">
         <div className="min-w-0">
@@ -2592,5 +2613,6 @@ export default function KanbanBoardClient() {
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </div>
+    </MentionSourcesProvider>
   );
 }

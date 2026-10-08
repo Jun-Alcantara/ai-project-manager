@@ -54,3 +54,52 @@ export function mentionedUserIds(content: string): string[] {
   }
   return [...ids];
 }
+
+/**
+ * A ticket mentioned with `#`, stored as a link to the card itself:
+ * `[#UNITY-002](/projects/<id>/kanban/<id>?taskId=<id>)`.
+ *
+ * A real path rather than the `#mention-<uuid>` fragment a person gets, and
+ * the difference is deliberate. A person mention is an address — there is
+ * nowhere to go, so it renders as an inert chip. A ticket mention is a
+ * reference to something that has a page, and the point of writing one is to
+ * be able to open it. Storing the route means the link works untouched
+ * wherever the markdown ends up: the editor, a rendered comment, the AI
+ * reading the body, a document exported as plain markdown.
+ *
+ * It also passes BlockNote's href check for free — a leading `/` is a
+ * non-letter, which is what that validator lets through.
+ */
+const TASK_MENTION_HREF_PATTERN =
+  /^\/projects\/[0-9a-f-]{36}\/kanban\/[0-9a-f-]{36}\?taskId=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** Where a ticket mention points. */
+export function taskMentionHref(
+  projectId: string,
+  boardId: string,
+  taskId: string,
+): string {
+  return `/projects/${projectId}/kanban/${boardId}?taskId=${taskId}`;
+}
+
+/** The task id inside a ticket-mention href, or null for an ordinary link. */
+export function taskIdFromMentionHref(href: string): string | null {
+  const match = TASK_MENTION_HREF_PATTERN.exec(href);
+  return match ? match[1] : null;
+}
+
+/**
+ * How a mentioned ticket reads inline: its reference when it has one, its
+ * title when it does not.
+ *
+ * The reference is the handle people already quote in branches and standups,
+ * and it keeps the sentence around it readable — a full title inlined mid-
+ * paragraph reads as a quotation rather than a reference. A task old enough to
+ * predate references has nothing else to go by, so it falls back to the title.
+ */
+export function taskMentionLabel(task: {
+  reference: string | null;
+  title: string;
+}): string {
+  return `#${task.reference ?? task.title}`;
+}
