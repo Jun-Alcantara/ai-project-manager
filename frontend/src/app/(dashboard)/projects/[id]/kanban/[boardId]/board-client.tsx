@@ -363,15 +363,26 @@ export default function KanbanBoardClient() {
   const [taskDetail, setTaskDetail] = useState<KanbanTaskDetail | null>(null);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
   /**
-   * The last card closed, marked on the board so it can be found again — the
-   * reader has usually closed it only to reopen it a moment later.
+   * The last card closed, named in a corner of the screen so it can be opened
+   * again in one click — the reader has usually closed it only to come back to
+   * it a moment later.
    *
-   * Held until another card is opened rather than timed out: a highlight that
-   * expires on its own is gone exactly when someone looks back up at the
-   * board. It lives in state, not the URL, so it does not survive a reload or
-   * follow a shared link — it describes this reader's last move, nothing more.
+   * The title rides along rather than being looked up from the board: a
+   * subtask is not a card on any column, so there would be nothing to look it
+   * up in. Held until another card is opened rather than timed out, and kept
+   * in state rather than the URL — it describes this reader's last move, so it
+   * should not survive a reload or follow a shared link.
    */
-  const [lastClosedTaskId, setLastClosedTaskId] = useState<string | null>(null);
+  const [lastViewedTask, setLastViewedTask] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  /**
+   * The open card's title, so closing can name it without the close effect
+   * having to watch the whole task detail. Tracks edits — a card renamed while
+   * it is open should be remembered under its new name.
+   */
+  const openTaskTitleRef = useRef("");
   const openTask = taskDetail?.task ?? null;
   const comments = useMemo(
     () => taskDetail?.comments ?? [],
@@ -856,15 +867,22 @@ export default function KanbanBoardClient() {
   useEffect(() => {
     if (urlTaskId === openTaskId) return;
     if (urlTaskId) {
-      // Opening a card takes the mark off whatever was closed before it —
-      // only ever one highlight on the board.
+      // Opening a card clears the shortcut back to the previous one — it is
+      // about to be replaced by this card anyway, and leaving it up while its
+      // own card is on screen reads as a second, stale thing to click.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setLastClosedTaskId(null);
+      setLastViewedTask(null);
       void loadTask(urlTaskId);
     } else {
       taskRequestRef.current += 1;
-      // openTaskId is the card on screen a moment ago — the one to mark.
-      setLastClosedTaskId(openTaskId);
+      // openTaskId is the card on screen a moment ago — the one to remember.
+      // A card closed before its detail arrived has no title yet, and a
+      // shortcut with no name on it is not worth showing.
+      setLastViewedTask(
+        openTaskId && openTaskTitleRef.current
+          ? { id: openTaskId, title: openTaskTitleRef.current }
+          : null,
+      );
       setOpenTaskId(null);
       setTaskDetail(null);
       setIsTaskLoading(false);
@@ -875,6 +893,11 @@ export default function KanbanBoardClient() {
       setBodyTask(null);
     }
   }, [urlTaskId, openTaskId, loadTask]);
+
+  // Mirrors the open card's title into the ref the close path reads.
+  useEffect(() => {
+    openTaskTitleRef.current = taskDetail?.task.title ?? "";
+  }, [taskDetail?.task.title]);
 
   const refreshTaskDetail = useCallback(
     async (taskId: string) => {
@@ -1718,13 +1741,37 @@ export default function KanbanBoardClient() {
         </Alert>
       )}
 
+      {/* The way back to the card just closed. Parked in the corner beside the
+          chat button rather than marked on the board itself: the mark was one
+          more thing to find among the cards, and this is in the same place
+          every time whatever the board is doing — including when the card is
+          not on screen at all, because its column scrolled or a filter hid it.
+
+          Only while no card is open: with one on screen there is nothing to
+          go back to. Sits left of the chat button, which is `right-6` and 14
+          units wide, and under its z-index so the chat panel covers it. */}
+      {!openTaskId && lastViewedTask && (
+        <button
+          type="button"
+          onClick={() => openTaskById(lastViewedTask.id)}
+          title={`Reopen ${lastViewedTask.title}`}
+          className="fixed bottom-6 right-24 z-50 flex max-w-[16rem] flex-col items-start gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-left shadow-lg transition-colors hover:border-accent/50 hover:bg-surface-secondary"
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+            Recently viewed
+          </span>
+          <span className="w-full truncate text-xs font-medium text-foreground">
+            {lastViewedTask.title}
+          </span>
+        </button>
+      )}
+
       <DragDropContext onDragEnd={handleDragEnd}>
         {view === "list" ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <KanbanTaskListView
               board={visibleBoard}
               groupBy={groupBy}
-              lastClosedTaskId={lastClosedTaskId}
               onOpenTask={openTaskById}
               onAddTask={openAddTask}
             />
@@ -1851,9 +1898,6 @@ export default function KanbanBoardClient() {
                                           tags={task.tags}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
-                                          isRecentlyClosed={
-                                            task.id === lastClosedTaskId
-                                          }
                                           onClick={() => openTaskById(task.id)}
                                         />
                                       </div>
