@@ -26,6 +26,7 @@ import {
   AlertDialog,
   Button,
   Chip,
+  Dropdown,
   FieldError,
   Input,
   Label,
@@ -38,16 +39,19 @@ import {
   Bars3BottomLeftIcon,
   ChatBubbleLeftRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   CircleStackIcon,
   ClipboardDocumentCheckIcon,
   CodeBracketIcon,
+  Cog6ToothIcon,
   PencilIcon,
   PencilSquareIcon,
   PlusIcon,
   ShareIcon,
   SparklesIcon,
   Squares2X2Icon,
+  TagIcon,
   TrashIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
@@ -81,7 +85,9 @@ import { TaskAttributes } from "@/components/kanban/task-attributes";
 import { KanbanTaskListView } from "@/components/kanban/task-list-view";
 import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
+import { ManageTagsModal } from "@/components/kanban/manage-tags-modal";
 import { useAuth } from "@/contexts/auth-context";
+import { MentionSourcesProvider } from "@/contexts/mention-sources-context";
 import { mentionsAi } from "@/lib/mentions";
 import {
   DEFAULT_BOARD_VIEW,
@@ -347,6 +353,8 @@ export default function KanbanBoardClient() {
   );
   const [columnName, setColumnName] = useState("");
 
+  const [isManageTagsOpen, setIsManageTagsOpen] = useState(false);
+
   const [taskColumn, setTaskColumn] = useState<ColumnWithTasks | null>(null);
 
   // Detail modal: openTaskId drives it open, taskDetail carries the loaded
@@ -354,6 +362,27 @@ export default function KanbanBoardClient() {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [taskDetail, setTaskDetail] = useState<KanbanTaskDetail | null>(null);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
+  /**
+   * The last card closed, named in a corner of the screen so it can be opened
+   * again in one click — the reader has usually closed it only to come back to
+   * it a moment later.
+   *
+   * The title rides along rather than being looked up from the board: a
+   * subtask is not a card on any column, so there would be nothing to look it
+   * up in. Held until another card is opened rather than timed out, and kept
+   * in state rather than the URL — it describes this reader's last move, so it
+   * should not survive a reload or follow a shared link.
+   */
+  const [lastViewedTask, setLastViewedTask] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  /**
+   * The open card's title, so closing can name it without the close effect
+   * having to watch the whole task detail. Tracks edits — a card renamed while
+   * it is open should be remembered under its new name.
+   */
+  const openTaskTitleRef = useRef("");
   const openTask = taskDetail?.task ?? null;
   const comments = useMemo(
     () => taskDetail?.comments ?? [],
@@ -480,6 +509,22 @@ export default function KanbanBoardClient() {
     [members, user?.id],
   );
 
+  /**
+   * What the `@` and `#` menus offer in a task body. Both lists are already
+   * loaded for the attribute rows — the assignee picker needs the members, the
+   * blocker picker needs every task in the project — so the menus cost nothing
+   * beyond handing them along.
+   */
+  const mentionSources = useMemo(
+    () => ({
+      projectId,
+      members,
+      tasks: projectTasks,
+      currentUserId: user?.id,
+    }),
+    [projectId, members, projectTasks, user?.id],
+  );
+
   const loadBoard = useCallback(async () => {
     const data = await api.projects.getKanbanBoard(projectId, boardId);
     setBoard(data);
@@ -580,6 +625,7 @@ export default function KanbanBoardClient() {
       dueDate?: string | null;
       branch?: string | null;
       blockedByTaskId?: string | null;
+      tagIds?: string[];
     }): Promise<boolean> => {
       const task = taskDetail?.task;
       if (!task) return false;
@@ -821,10 +867,22 @@ export default function KanbanBoardClient() {
   useEffect(() => {
     if (urlTaskId === openTaskId) return;
     if (urlTaskId) {
+      // Opening a card clears the shortcut back to the previous one — it is
+      // about to be replaced by this card anyway, and leaving it up while its
+      // own card is on screen reads as a second, stale thing to click.
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLastViewedTask(null);
       void loadTask(urlTaskId);
     } else {
       taskRequestRef.current += 1;
+      // openTaskId is the card on screen a moment ago — the one to remember.
+      // A card closed before its detail arrived has no title yet, and a
+      // shortcut with no name on it is not worth showing.
+      setLastViewedTask(
+        openTaskId && openTaskTitleRef.current
+          ? { id: openTaskId, title: openTaskTitleRef.current }
+          : null,
+      );
       setOpenTaskId(null);
       setTaskDetail(null);
       setIsTaskLoading(false);
@@ -835,6 +893,11 @@ export default function KanbanBoardClient() {
       setBodyTask(null);
     }
   }, [urlTaskId, openTaskId, loadTask]);
+
+  // Mirrors the open card's title into the ref the close path reads.
+  useEffect(() => {
+    openTaskTitleRef.current = taskDetail?.task.title ?? "";
+  }, [taskDetail?.task.title]);
 
   const refreshTaskDetail = useCallback(
     async (taskId: string) => {
@@ -1255,6 +1318,24 @@ export default function KanbanBoardClient() {
               ? { ...prev, task: { ...prev.task, ...event.task } }
               : prev,
           );
+          // And the card on the board behind it, which is where a background
+          // draft finishing is actually visible — the title and the drafting
+          // mark both change, and nobody necessarily has the card open.
+          setBoard((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  columns: prev.columns.map((column) => ({
+                    ...column,
+                    tasks: column.tasks.map((task) =>
+                      task.id === event.taskId
+                        ? { ...task, ...event.task }
+                        : task,
+                    ),
+                  })),
+                }
+              : prev,
+          );
           break;
         case "ai.started":
           setAwaitingAi({
@@ -1599,6 +1680,10 @@ export default function KanbanBoardClient() {
             };
 
   return (
+    // Wraps the whole board so every editor under it — the three task bodies,
+    // the comment composer, a reply in a thread, a comment being edited —
+    // raises the same `@` and `#` menus without being handed the lists.
+    <MentionSourcesProvider value={mentionSources}>
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <header className="flex shrink-0 items-start justify-between gap-4">
         <div className="min-w-0">
@@ -1628,18 +1713,40 @@ export default function KanbanBoardClient() {
             selectedUserIds={assigneeFilter}
             onChange={(next) => setViewParams({ assignees: next })}
           />
-          <Button
-            variant="secondary"
-            className="gap-1.5"
-            onPress={() => {
-              setColumnName("");
-              setFormError(null);
-              setIsAddColumnOpen(true);
-            }}
-          >
-            <PlusIcon aria-hidden="true" className="size-4" />
-            Add Column
-          </Button>
+          {/* One menu for everything that changes the board itself rather than
+              what is being looked at. Add Column lived out here as its own
+              button; it moved in when Manage Tags joined it, so the header does
+              not grow a button per board-level setting. */}
+          <Dropdown>
+            <Button variant="secondary" className="gap-1.5">
+              <Cog6ToothIcon aria-hidden="true" className="size-4" />
+              Board Settings
+              <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+            </Button>
+            <Dropdown.Popover>
+              <Dropdown.Menu
+                aria-label="Board settings"
+                onAction={(key) => {
+                  if (key === "add-column") {
+                    setColumnName("");
+                    setFormError(null);
+                    setIsAddColumnOpen(true);
+                  } else if (key === "manage-tags") {
+                    setIsManageTagsOpen(true);
+                  }
+                }}
+              >
+                <Dropdown.Item id="add-column" textValue="Add Column">
+                  <PlusIcon aria-hidden="true" className="size-4" />
+                  Add Column
+                </Dropdown.Item>
+                <Dropdown.Item id="manage-tags" textValue="Manage Tags">
+                  <TagIcon aria-hidden="true" className="size-4" />
+                  Manage Tags
+                </Dropdown.Item>
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown>
         </div>
       </header>
 
@@ -1650,6 +1757,31 @@ export default function KanbanBoardClient() {
             <Alert.Description>{globalError}</Alert.Description>
           </Alert.Content>
         </Alert>
+      )}
+
+      {/* The way back to the card just closed. Parked in the corner beside the
+          chat button rather than marked on the board itself: the mark was one
+          more thing to find among the cards, and this is in the same place
+          every time whatever the board is doing — including when the card is
+          not on screen at all, because its column scrolled or a filter hid it.
+
+          Only while no card is open: with one on screen there is nothing to
+          go back to. Sits left of the chat button, which is `right-6` and 14
+          units wide, and under its z-index so the chat panel covers it. */}
+      {!openTaskId && lastViewedTask && (
+        <button
+          type="button"
+          onClick={() => openTaskById(lastViewedTask.id)}
+          title={`Reopen ${lastViewedTask.title}`}
+          className="fixed bottom-6 right-24 z-50 flex max-w-[16rem] flex-col items-start gap-0.5 rounded-xl border border-border bg-surface px-3 py-2 text-left shadow-lg transition-colors hover:border-accent/50 hover:bg-surface-secondary"
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+            Recently viewed
+          </span>
+          <span className="w-full truncate text-xs font-medium text-foreground">
+            {lastViewedTask.title}
+          </span>
+        </button>
       )}
 
       <DragDropContext onDragEnd={handleDragEnd}>
@@ -1778,9 +1910,12 @@ export default function KanbanBoardClient() {
                                         <KanbanTaskCard
                                           title={task.title}
                                           reference={task.reference}
-                                          hasDescription={!!task.description}
-                                          subtaskCount={task.subtaskCount ?? 0}
-                                          commentCount={task.commentCount ?? 0}
+                                          openQuestionCount={
+                                            task.openQuestionCount ?? 0
+                                          }
+                                          draftStatus={task.draftStatus}
+                                          draftError={task.draftError}
+                                          tags={task.tags}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
                                           onClick={() => openTaskById(task.id)}
@@ -1898,6 +2033,20 @@ export default function KanbanBoardClient() {
         </Modal.Container>
       </Modal.Backdrop>
 
+      <ManageTagsModal
+        isOpen={isManageTagsOpen}
+        onClose={() => setIsManageTagsOpen(false)}
+        projectId={projectId}
+        boardId={boardId}
+        tags={board?.tags ?? []}
+        // The board carries the tags and the cards wear them, so a rename or a
+        // delete has to reach both — reloading is what repaints the chips.
+        onChanged={() => {
+          void loadBoard();
+          if (openTaskId) void refreshTaskDetail(openTaskId);
+        }}
+      />
+
       <CreateTaskModal
         column={taskColumn}
         projectId={projectId}
@@ -1909,6 +2058,12 @@ export default function KanbanBoardClient() {
           setTaskColumn(null);
           await loadBoard();
           openTaskById(taskId);
+        }}
+        // No card to open — it is on the board saying it is being written, and
+        // the stream brings the finished version when the agent is done.
+        onDrafting={async () => {
+          setTaskColumn(null);
+          await loadBoard();
         }}
       />
 
@@ -2102,6 +2257,8 @@ export default function KanbanBoardClient() {
                         projectId={projectId}
                         taskId={taskDetail.task.id}
                         members={members}
+                        createdBy={taskDetail.task.createdBy}
+                        createdByAgentName={taskDetail.task.createdByAgentName}
                         assigneeUserIds={taskDetail.task.assignees.map(
                           (person) => person.id,
                         )}
@@ -2118,6 +2275,11 @@ export default function KanbanBoardClient() {
                         projectTasks={projectTasks}
                         onBlockedByChange={(blockedByTaskId) =>
                           saveTaskFields({ blockedByTaskId })
+                        }
+                        tags={taskDetail.task.tags}
+                        boardTags={board?.tags ?? []}
+                        onTagsChange={(nextTagIds) =>
+                          saveTaskFields({ tagIds: nextTagIds })
                         }
                         isDisabled={isSavingAttribute}
                       />
@@ -2521,5 +2683,6 @@ export default function KanbanBoardClient() {
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </div>
+    </MentionSourcesProvider>
   );
 }

@@ -2,7 +2,6 @@
 
 import "@blocknote/mantine/style.css";
 import type { BlockNoteEditor, PartialBlock } from "@blocknote/core";
-import { filterSuggestionItems } from "@blocknote/core/extensions";
 import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
@@ -11,10 +10,14 @@ import {
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { Button } from "@heroui/react";
-import { PaperAirplaneIcon, SparklesIcon } from "@heroicons/react/24/outline";
+import { PaperAirplaneIcon } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type ProjectMember } from "@/lib/api";
-import { mentionHref } from "@/lib/mentions";
+import {
+  personMentionItems,
+  taskMentionItems,
+} from "@/components/mention-menu-items";
+import { useMentionSources } from "@/contexts/mention-sources-context";
 
 /**
  * Blocks where Enter has a job of its own — continuing a list, adding a line
@@ -84,6 +87,9 @@ export function KanbanCommentComposer({
    */
   onDraftChange?: (json: unknown[] | null) => void;
 }) {
+  // Tickets for the `#` menu. From the page rather than a prop: this composer
+  // is mounted four layers below the board in a thread or an edited row.
+  const mentions = useMentionSources();
   const theme = useSyncExternalStore(
     themeSubscribe,
     themeGetSnapshot,
@@ -104,7 +110,7 @@ export function KanbanCommentComposer({
       ...en,
       placeholders: {
         ...en.placeholders,
-        default: "Write a comment… @ to mention",
+        default: "Write a comment… @ for people, # for tickets",
       },
     },
   });
@@ -204,51 +210,24 @@ export function KanbanCommentComposer({
   };
 
   const getMentionItems = useCallback(
-    async (query: string): Promise<DefaultReactSuggestionItem[]> => {
-      if (!editor) return [];
-
-      const aiItem: DefaultReactSuggestionItem = {
-        title: "AI",
-        subtext: "Answers from the codebase",
-        aliases: ["ai", "claude", "assistant"],
-        group: "Ask",
-        icon: <SparklesIcon aria-hidden="true" className="size-4 text-accent" />,
-        onItemClick: () => {
-          // Plain text, not a link: `@ai` is the grammar an agent posting over
-          // MCP can also type, and the server matches on exactly that.
-          editor.insertInlineContent(["@ai "]);
-        },
-      };
-
-      const memberItems: DefaultReactSuggestionItem[] = members
-        // Mentioning yourself files a notice you would never be sent anyway.
-        .filter((member) => member.userId !== currentUserId)
-        .map((member) => {
-          const name = `${member.firstName} ${member.lastName}`.trim();
-          return {
-            title: name || member.email,
-            subtext: member.email,
-            aliases: [member.email],
-            group: "People",
-            onItemClick: () => {
-              // A markdown link rather than bare text: it survives the
-              // markdown round-trip and carries the user id, so the server
-              // never has to match a display name back to a person.
-              editor.insertInlineContent([
-                {
-                  type: "link",
-                  href: mentionHref(member.userId),
-                  content: `@${name || member.email}`,
-                },
-                " ",
-              ]);
-            },
-          };
-        });
-
-      return filterSuggestionItems([aiItem, ...memberItems], query);
-    },
+    async (query: string): Promise<DefaultReactSuggestionItem[]> =>
+      !editor
+        ? []
+        : // The AI is on the menu here and nowhere else: a thread is the one
+          // place a mention actually starts a run.
+          personMentionItems(editor, members, query, {
+            currentUserId,
+            includeAi: true,
+          }),
     [editor, members, currentUserId],
+  );
+
+  const getTaskItems = useCallback(
+    async (query: string): Promise<DefaultReactSuggestionItem[]> =>
+      !editor || !mentions
+        ? []
+        : taskMentionItems(editor, mentions.tasks, mentions.projectId, query),
+    [editor, mentions],
   );
 
   return (
@@ -297,6 +276,10 @@ export function KanbanCommentComposer({
             triggerCharacter="@"
             getItems={getMentionItems}
           />
+          <SuggestionMenuController
+            triggerCharacter="#"
+            getItems={getTaskItems}
+          />
         </BlockNoteView>
       </div>
 
@@ -304,7 +287,7 @@ export function KanbanCommentComposer({
         <p className="text-[11px] text-muted">
           {onCancel
             ? "Enter to save · Escape to cancel"
-            : "Enter to send · Shift+Enter for a new line · @ to mention"}
+            : "Enter to send · Shift+Enter for a new line · @ people · # tickets"}
         </p>
         <div className="flex items-center gap-1">
           {onCancel && (

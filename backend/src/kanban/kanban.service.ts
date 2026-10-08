@@ -18,6 +18,8 @@ import {
   type KanbanTaskCommentKind,
 } from '../entities/kanban-task-comment.entity';
 import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
+import { KanbanTag } from '../entities/kanban-tag.entity';
+import { KanbanTaskTag } from '../entities/kanban-task-tag.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
   applyBodyEdits,
@@ -34,6 +36,8 @@ import {
   UpdateBoardDto,
   CreateColumnDto,
   UpdateColumnDto,
+  CreateTagDto,
+  UpdateTagDto,
   CreateTaskDto,
   UpdateTaskDto,
   MoveTaskDto,
@@ -105,10 +109,29 @@ export interface TaskBlocker {
   title: string;
 }
 
-export type TaskView = Omit<KanbanTask, 'blockedBy'> & {
+/**
+ * A tag as a card wears it. The colour travels with the name because the chip
+ * is drawn wherever the task is — a board that sent only ids would have every
+ * client holding the board's tag list to render a card.
+ */
+export interface TaskTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export type TaskView = Omit<KanbanTask, 'blockedBy' | 'createdByUser'> & {
   /** Sorted by name. Empty when nobody is on the task. */
   assignees: TaskAssignee[];
   blockedBy: TaskBlocker | null;
+  /** Sorted by name. Empty when the card is untagged. */
+  tags: TaskTag[];
+  /**
+   * Who filed the ticket, resolved from `createdByUserId`. Null for a task
+   * filed before the column existed, or by an account since deleted — the
+   * card survives either, and says it does not know rather than guessing.
+   */
+  createdBy: TaskAssignee | null;
 };
 
 /**
@@ -141,10 +164,23 @@ export type TaskWithSubtaskCount = TaskView & {
   subtaskCount: number;
   /** How many comments the card carries, so the board can show it unopened. */
   commentCount: number;
+  /**
+   * Questions raised on this ticket that nobody has settled yet — comments of
+   * kind `open_question` with no `resolvedAt`. Counted from the thread and
+   * only from the thread: a sentence in the description ending in a question
+   * mark is somebody writing, not somebody blocked.
+   */
+  openQuestionCount: number;
 };
 
 export interface BoardWithContent extends KanbanBoard {
   columns: (KanbanColumn & { tasks: TaskWithSubtaskCount[] })[];
+  /**
+   * Every tag this board defines, in name order — the vocabulary, not just the
+   * tags currently in use. It is what the tag picker on a card offers and what
+   * the Manage Tags dialog edits, and both want the unused ones too.
+   */
+  tags: KanbanTag[];
 }
 
 export interface TaskAncestor {
@@ -246,6 +282,10 @@ export class KanbanService implements OnModuleInit {
     private readonly commentRepo: Repository<KanbanTaskComment>,
     @InjectRepository(KanbanTaskAssignee)
     private readonly taskAssigneeRepo: Repository<KanbanTaskAssignee>,
+    @InjectRepository(KanbanTag)
+    private readonly tagRepo: Repository<KanbanTag>,
+    @InjectRepository(KanbanTaskTag)
+    private readonly taskTagRepo: Repository<KanbanTaskTag>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly realtime: RealtimeService,
@@ -258,6 +298,38 @@ export class KanbanService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.backfillReferences();
+    await this.clearAbandonedDrafts();
+  }
+
+  /**
+   * A draft run lives in this process and nowhere else, so any card still
+   * marked `drafting` at boot belongs to a process that is gone. Clearing the
+   * mark turns it back into the ordinary card it already is — titled with the
+   * note that was typed, which is the honest fallback.
+   *
+   * Deliberately not `failed`: nobody chose to stop these, and a banner
+   * blaming a run for a deploy helps no one.
+   */
+  private async clearAbandonedDrafts(): Promise<void> {
+    try {
+      const { affected } = await this.taskRepo.update(
+        { draftStatus: 'drafting' },
+        { draftStatus: null },
+      );
+      if (affected) {
+        this.logger.warn(
+          `Cleared ${affected} task draft(s) left mid-run by a previous process`,
+        );
+      }
+    } catch (err) {
+      // Never stop the app booting over this: the cards are perfectly usable
+      // with a stale mark, they just show a run that is not happening.
+      this.logger.error(
+        `Could not clear abandoned task drafts: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**
@@ -490,6 +562,126 @@ export class KanbanService implements OnModuleInit {
     );
   }
 
+  /**
+   * Every task's tags in two queries, keyed by task id. Batched for the same
+   * reason `loadAssignees` is: a board renders a few hundred cards, and a
+   * lookup per card is what turns one board load into a few hundred of them.
+   */
+  private async loadTags(tasks: KanbanTask[]): Promise<Map<string, TaskTag[]>> {
+    const taskIds = tasks.map((task) => task.id);
+    if (taskIds.length === 0) return new Map();
+
+    const rows = await this.taskTagRepo.find({
+      where: { taskId: In(taskIds) },
+    });
+    if (rows.length === 0) return new Map();
+
+    const tags = await this.tagRepo.find({
+      where: { id: In([...new Set(rows.map((row) => row.tagId))]) },
+    });
+    const byId = new Map(
+      tags.map((tag) => [
+        tag.id,
+        { id: tag.id, name: tag.name, color: tag.color },
+      ]),
+    );
+
+    const byTask = new Map<string, TaskTag[]>();
+    for (const row of rows) {
+      const tag = byId.get(row.tagId);
+      // The FK cascades, so a join row outliving its tag should not happen —
+      // but dropping it beats rendering a chip with no name on it.
+      if (!tag) continue;
+      const list = byTask.get(row.taskId);
+      if (list) list.push(tag);
+      else byTask.set(row.taskId, [tag]);
+    }
+
+    // By name, not by when the row was written: `setTags` inserts a whole list
+    // in one statement, so every row of one save shares a single `now()`. Name
+    // ordering is what stops the chips on a card from shuffling between loads.
+    for (const list of byTask.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return byTask;
+  }
+
+  /**
+   * The person who filed each task, in one query, keyed by task id.
+   *
+   * Batched like the assignees for the same reason, and trimmed to the same
+   * shape — a creator and an assignee are rendered identically, so sending two
+   * different views of a person would only invite them to drift.
+   */
+  private async loadCreators(
+    tasks: KanbanTask[],
+  ): Promise<Map<string, TaskAssignee>> {
+    const userIds = [
+      ...new Set(
+        tasks
+          .map((task) => task.createdByUserId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    if (userIds.length === 0) return new Map();
+
+    const users = await this.userRepo.find({ where: { id: In(userIds) } });
+    const byId = new Map(
+      users.map((user) => [
+        user.id,
+        {
+          id: user.id,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          email: user.email,
+          avatarColor: user.avatarColor,
+        },
+      ]),
+    );
+
+    const byTask = new Map<string, TaskAssignee>();
+    for (const task of tasks) {
+      const user = task.createdByUserId
+        ? byId.get(task.createdByUserId)
+        : undefined;
+      if (user) byTask.set(task.id, user);
+    }
+    return byTask;
+  }
+
+  /**
+   * Replaces a task's tags wholesale. Delete-then-insert, like `setAssignees`
+   * and for the same reason: the lists are tiny and a diff buys nothing but a
+   * chance to get it wrong.
+   */
+  private async setTags(taskId: string, tagIds: string[]): Promise<void> {
+    await this.taskTagRepo.delete({ taskId });
+    const unique = [...new Set(tagIds)];
+    if (unique.length === 0) return;
+    await this.taskTagRepo.insert(unique.map((tagId) => ({ taskId, tagId })));
+  }
+
+  /**
+   * A card may only wear tags its own board defines. Tags are board-scoped, so
+   * one borrowed from another board would render on a card whose Manage Tags
+   * dialog cannot see it — unremovable without opening the other board.
+   */
+  private async assertTagsAllowed(
+    boardId: string,
+    tagIds: string[] | undefined,
+  ): Promise<void> {
+    if (!tagIds?.length) return;
+    const unique = [...new Set(tagIds)];
+    const found = await this.tagRepo.count({
+      where: { boardId, id: In(unique) },
+    });
+    if (found !== unique.length) {
+      throw new BadRequestException(
+        'A task can only carry tags defined on its own board',
+      );
+    }
+  }
+
   /** Summarises the blocker of each task in one round trip, keyed by task id. */
   private async loadBlockers(
     tasks: KanbanTask[],
@@ -529,26 +721,43 @@ export class KanbanService implements OnModuleInit {
     task: KanbanTask,
     assignees: Map<string, TaskAssignee[]>,
     blockers: Map<string, TaskBlocker>,
+    tags: Map<string, TaskTag[]>,
+    creators: Map<string, TaskAssignee>,
   ): TaskView {
-    // Drop the relation property so a whole blocking task cannot ride along in
-    // the response. Assignees need no such guard — the entity deliberately has
-    // no relation property for them, and the map holds trimmed views already.
-    const { blockedBy: _blockedBy, ...rest } = task;
+    // Drop the relation properties so neither a whole blocking task nor a whole
+    // User row can ride along in the response. Assignees and tags need no such
+    // guard — the entity deliberately has no relation property for either, and
+    // the maps hold trimmed views already.
+    // Both names exist only to be left behind by the rest spread, which is
+    // what the rule below would otherwise flag.
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      blockedBy: _blockedBy,
+      createdByUser: _createdByUser,
+      ...rest
+    } = task;
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     return {
       ...rest,
       assignees: assignees.get(task.id) ?? [],
       blockedBy: task.blockedByTaskId
         ? (blockers.get(task.blockedByTaskId) ?? null)
         : null,
+      tags: tags.get(task.id) ?? [],
+      createdBy: creators.get(task.id) ?? null,
     };
   }
 
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
-    const [assignees, blockers] = await Promise.all([
+    const [assignees, blockers, tags, creators] = await Promise.all([
       this.loadAssignees(tasks),
       this.loadBlockers(tasks),
+      this.loadTags(tasks),
+      this.loadCreators(tasks),
     ]);
-    return tasks.map((task) => this.toTaskView(task, assignees, blockers));
+    return tasks.map((task) =>
+      this.toTaskView(task, assignees, blockers, tags, creators),
+    );
   }
 
   /**
@@ -728,7 +937,104 @@ export class KanbanService implements OnModuleInit {
           (task) => task.columnId === column.id && !task.parentTaskId,
         ),
       })),
+      tags: await this.listTags(projectId, boardId, userId),
     };
+  }
+
+  /**
+   * The board's tag vocabulary, in name order. Ordered by name rather than by
+   * creation so the Manage Tags list and the picker on a card read the same
+   * way, and so a tag does not move when it is renamed back.
+   */
+  async listTags(
+    projectId: string,
+    boardId: string,
+    userId: string,
+  ): Promise<KanbanTag[]> {
+    await this.findBoard(projectId, boardId, userId);
+    return this.tagRepo.find({ where: { boardId }, order: { name: 'ASC' } });
+  }
+
+  async createTag(
+    projectId: string,
+    boardId: string,
+    dto: CreateTagDto,
+    userId: string,
+  ): Promise<KanbanTag> {
+    await this.findBoard(projectId, boardId, userId);
+    await this.assertTagNameFree(boardId, dto.name, null);
+    return this.tagRepo.save(
+      this.tagRepo.create({
+        boardId,
+        name: dto.name.trim(),
+        color: dto.color,
+      }),
+    );
+  }
+
+  async updateTag(
+    projectId: string,
+    boardId: string,
+    tagId: string,
+    dto: UpdateTagDto,
+    userId: string,
+  ): Promise<KanbanTag> {
+    await this.findBoard(projectId, boardId, userId);
+    const tag = await this.findTag(boardId, tagId);
+    if (dto.name !== undefined) {
+      await this.assertTagNameFree(boardId, dto.name, tagId);
+      tag.name = dto.name.trim();
+    }
+    if (dto.color !== undefined) tag.color = dto.color;
+    return this.tagRepo.save(tag);
+  }
+
+  /**
+   * Deleting a tag takes it off every card that wore it — the join rows cascade
+   * on the foreign key. That is the intent rather than a side effect: a tag the
+   * board has retired should not linger as an unremovable chip.
+   */
+  async removeTag(
+    projectId: string,
+    boardId: string,
+    tagId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.findBoard(projectId, boardId, userId);
+    const tag = await this.findTag(boardId, tagId);
+    await this.tagRepo.remove(tag);
+  }
+
+  private async findTag(boardId: string, tagId: string): Promise<KanbanTag> {
+    const tag = await this.tagRepo.findOne({ where: { id: tagId, boardId } });
+    if (!tag) throw new NotFoundException('Tag not found');
+    return tag;
+  }
+
+  /**
+   * Checked here as well as by the unique constraint: the constraint would
+   * surface as a 500, and "Bug already exists on this board" is the answer the
+   * dialog needs. Compared case-insensitively — "bug" and "Bug" are the same
+   * tag to a reader, whatever the index thinks.
+   */
+  private async assertTagNameFree(
+    boardId: string,
+    name: string,
+    exceptTagId: string | null,
+  ): Promise<void> {
+    const clash = await this.tagRepo
+      .createQueryBuilder('tag')
+      .where('tag.boardId = :boardId', { boardId })
+      .andWhere('LOWER(tag.name) = LOWER(:name)', { name: name.trim() })
+      .andWhere(exceptTagId ? 'tag.id != :exceptTagId' : '1 = 1', {
+        exceptTagId,
+      })
+      .getOne();
+    if (clash) {
+      throw new BadRequestException(
+        `A tag called "${clash.name}" already exists on this board`,
+      );
+    }
   }
 
   /**
@@ -756,15 +1062,48 @@ export class KanbanService implements OnModuleInit {
       if (!task.parentTaskId) continue;
       counts.set(task.parentTaskId, (counts.get(task.parentTaskId) ?? 0) + 1);
     }
-    const [views, commentCounts] = await Promise.all([
+    const [views, commentCounts, openQuestionCounts] = await Promise.all([
       this.toTaskViews(tasks),
       this.countCommentsByTask(tasks.map((t) => t.id)),
+      this.countOpenQuestionsByTask(tasks.map((t) => t.id)),
     ]);
     return views.map((task) => ({
       ...task,
       subtaskCount: counts.get(task.id) ?? 0,
       commentCount: commentCounts.get(task.id) ?? 0,
+      openQuestionCount: openQuestionCounts.get(task.id) ?? 0,
     }));
+  }
+
+  /**
+   * Unsettled questions per task, in one grouped count for the whole board —
+   * same shape and same reason as `countCommentsByTask`.
+   *
+   * The `WHERE` here is exactly the partial index
+   * `IDX_kanban_task_comments_open_questions` covers, so this stays a cheap
+   * index-only scan however long the comment table gets.
+   */
+  private async countOpenQuestionsByTask(
+    taskIds: string[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (taskIds.length === 0) return counts;
+
+    const rows = await this.commentRepo
+      .createQueryBuilder('comment')
+      .select('comment.taskId', 'taskId')
+      .addSelect('COUNT(*)', 'count')
+      .where('comment.taskId IN (:...taskIds)', { taskIds })
+      .andWhere('comment.kind = :kind', { kind: 'open_question' })
+      // Resolved questions are history, not something to flag on the board.
+      .andWhere('comment.resolvedAt IS NULL')
+      .groupBy('comment.taskId')
+      .getRawMany<{ taskId: string; count: string }>();
+
+    for (const row of rows) {
+      counts.set(row.taskId, Number(row.count));
+    }
+    return counts;
   }
 
   /**
@@ -862,6 +1201,7 @@ export class KanbanService implements OnModuleInit {
       this.assertCanHaveSubtasks(parent);
     }
     await this.assertAssignable(projectId, dto.assigneeUserIds);
+    await this.assertTagsAllowed(boardId, dto.tagIds);
     // No id yet, so nothing to self-block or cycle through — only the "same
     // project" half of the check can apply here.
     await this.assertBlockerAllowed(projectId, '', dto.blockedByTaskId);
@@ -886,6 +1226,9 @@ export class KanbanService implements OnModuleInit {
         acceptanceCriteriaJson: dto.acceptanceCriteriaJson ?? null,
         dueDate: dto.dueDate ?? null,
         blockedByTaskId: dto.blockedByTaskId ?? null,
+        // Whoever is holding the session. Written here and nowhere else —
+        // there is no DTO field for it, so no update can reach it afterwards.
+        createdByUserId: userId,
         position,
       }),
     );
@@ -893,6 +1236,9 @@ export class KanbanService implements OnModuleInit {
       await this.raiseOpenQuestions(task.id, dto.openQuestions);
     }
     // After the task row, because the join rows need its id.
+    if (dto.tagIds?.length) {
+      await this.setTags(task.id, dto.tagIds);
+    }
     if (dto.assigneeUserIds?.length) {
       await this.setAssignees(task.id, dto.assigneeUserIds);
       await this.announceAssignment(
@@ -916,12 +1262,13 @@ export class KanbanService implements OnModuleInit {
     await this.findBoard(projectId, boardId, userId);
     const task = await this.findTask(boardId, taskId);
     await this.assertAssignable(projectId, dto.assigneeUserIds);
+    await this.assertTagsAllowed(boardId, dto.tagIds);
     await this.assertBlockerAllowed(projectId, taskId, dto.blockedByTaskId);
-    // Assignees are rows in another table, not a column, so they come out
-    // before the spread below. Left in, `assigneeUserIds` would be assigned
-    // onto the entity as a stray property that TypeORM ignores on save but
+    // Assignees and tags are rows in other tables, not columns, so they come
+    // out before the spread below. Left in, they would be assigned onto the
+    // entity as stray properties that TypeORM ignores on save but
     // toTaskView's rest spread would still copy into the response.
-    const { assigneeUserIds, ...fields } = dto;
+    const { assigneeUserIds, tagIds, ...fields } = dto;
     // ValidationPipe hands back a DTO instance carrying every declared field as
     // an own key, so a PATCH of one field would otherwise assign `undefined`
     // over the rest and blank them out in the response.
@@ -942,6 +1289,11 @@ export class KanbanService implements OnModuleInit {
       }
     }
     const saved = await this.taskRepo.save(task);
+    // Omitted leaves the tags alone; an empty array clears them — which is why
+    // this tests `undefined` rather than truthiness, same as assignees below.
+    if (tagIds !== undefined) {
+      await this.setTags(taskId, tagIds);
+    }
     // Omitted leaves the assignees alone; an empty array clears them. That
     // distinction is why this tests `undefined` rather than truthiness.
     if (assigneeUserIds !== undefined) {
@@ -959,6 +1311,160 @@ export class KanbanService implements OnModuleInit {
       );
     }
     return (await this.toTaskViews([saved]))[0];
+  }
+
+  /**
+   * Announces a task's new state to everyone on its board.
+   *
+   * Always the board's shape of a task — counts included — because the board's
+   * own cards are repainted from this, not only the open modal. Sending the
+   * bare view instead leaves a card showing the counts it last loaded, which
+   * is how a ticket could gain three open questions and say nothing about it
+   * until the page was reloaded.
+   */
+  private async publishTaskUpdate(
+    boardId: string,
+    task: KanbanTask,
+  ): Promise<TaskWithSubtaskCount> {
+    // Counted against the whole board: `withSubtaskCounts` derives how many
+    // children a task has from the list it is given, so a list of one would
+    // always say zero.
+    const boardTasks = await this.taskRepo.find({ where: { boardId } });
+    const counted = await this.withSubtaskCounts(boardTasks);
+    const view =
+      counted.find((t) => t.id === task.id) ??
+      // The task is not on this board any more — deleted, or moved — so there
+      // is nothing to count it against. The bare view still names it.
+      ({
+        ...(await this.toTaskViews([task]))[0],
+        subtaskCount: 0,
+        commentCount: 0,
+        openQuestionCount: 0,
+      } satisfies TaskWithSubtaskCount);
+
+    this.realtime.publishToBoard(boardId, {
+      type: 'task.updated',
+      taskId: task.id,
+      task: view,
+    });
+    return view;
+  }
+
+  /**
+   * Files the card an AI draft is about to be written into, and marks it as
+   * being written.
+   *
+   * The card exists from this moment: it is on the board, it has a reference,
+   * it can be dragged and deleted, and a reload does not lose it. What it does
+   * not have yet is anything the agent is going to say. `title` is the note
+   * that was typed, which is both something to fall back on if the run never
+   * finishes and the thing nobody should have to read on the board while it is
+   * still running — the card shows the run instead.
+   */
+  async createDraftingTask(
+    projectId: string,
+    boardId: string,
+    columnId: string,
+    title: string,
+    userId: string,
+  ): Promise<TaskView> {
+    const task = await this.createTask(
+      projectId,
+      boardId,
+      { columnId, title },
+      userId,
+    );
+    await this.taskRepo.update(task.id, { draftStatus: 'drafting' });
+    return this.publishTaskUpdate(
+      boardId,
+      await this.taskRepo.findOneByOrFail({ id: task.id }),
+    );
+  }
+
+  /**
+   * Writes a finished draft onto the card and takes the mark off.
+   *
+   * Markdown only, with the block documents left null: the editor parses the
+   * markdown when the card is opened, and a block document written here would
+   * win over the text the agent actually produced. The questions it could not
+   * settle are raised as threads in the same breath — a card whose spec landed
+   * without its questions is the half-applied state this avoids.
+   */
+  async applyDraft(
+    boardId: string,
+    taskId: string,
+    draft: {
+      title: string;
+      description: string;
+      technicalNotes: string;
+      acceptanceCriteria: string;
+      openQuestions?: OpenQuestionDto[];
+    },
+  ): Promise<void> {
+    const task = await this.taskRepo.findOne({ where: { id: taskId } });
+    // Deleted while the agent was writing. Nothing to apply, and nothing wrong
+    // with that — somebody changed their mind, which they are allowed to do.
+    if (!task) return;
+
+    task.title = draft.title.trim() || task.title;
+    task.description = draft.description || null;
+    task.descriptionJson = null;
+    task.technicalNotes = draft.technicalNotes || null;
+    task.technicalNotesJson = null;
+    task.acceptanceCriteria = draft.acceptanceCriteria || null;
+    task.acceptanceCriteriaJson = null;
+    task.draftStatus = null;
+    task.draftError = null;
+    const saved = await this.taskRepo.save(task);
+
+    // Raised before the announcement, not after: the questions are part of
+    // what the card now says, and a board told about the new title a moment
+    // before the questions exist would count zero of them.
+    if (draft.openQuestions?.length) {
+      await this.raiseOpenQuestions(taskId, draft.openQuestions);
+    }
+
+    await this.publishTaskUpdate(boardId, saved);
+  }
+
+  /**
+   * Records that a draft run did not finish.
+   *
+   * The card stays exactly as it was filed — the note is still its title — so
+   * the only thing lost is the agent's writing. `draftError` is what the board
+   * shows in place of the run, so whoever filed it knows to try again rather
+   * than waiting on something that stopped.
+   */
+  async failDraft(
+    boardId: string,
+    taskId: string,
+    message: string,
+  ): Promise<void> {
+    const task = await this.taskRepo.findOne({ where: { id: taskId } });
+    if (!task) return;
+    task.draftStatus = 'failed';
+    task.draftError = message;
+    await this.publishTaskUpdate(boardId, await this.taskRepo.save(task));
+  }
+
+  /**
+   * Takes a failed draft's banner off the card, leaving an ordinary task.
+   *
+   * Dismissing rather than retrying: the note is still the title, so the card
+   * is usable as it stands, and whoever filed it can rewrite it by hand or
+   * delete it. There is nothing here that needs the agent to be asked again.
+   */
+  async dismissDraftError(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    userId: string,
+  ): Promise<TaskView> {
+    await this.findBoard(projectId, boardId, userId);
+    const task = await this.findTask(boardId, taskId);
+    task.draftStatus = null;
+    task.draftError = null;
+    return this.publishTaskUpdate(boardId, await this.taskRepo.save(task));
   }
 
   async moveTask(
@@ -1534,16 +2040,14 @@ export class KanbanService implements OnModuleInit {
       return saved;
     });
 
-    const [task] = await this.toTaskViews([edited]);
+    // Counted, not bare: settling a question is exactly the write that should
+    // take one off the card's marker, and a payload without the count would
+    // leave the board claiming the question is still open.
+    const task = await this.publishTaskUpdate(boardId, edited);
     const comment = await this.loadCommentView(commentId);
 
     // Everyone with the card open is looking at both the body and the thread,
     // and only one of the two arriving is worse than neither.
-    this.realtime.publishToBoard(boardId, {
-      type: 'task.updated',
-      taskId,
-      task,
-    });
     this.realtime.publishToBoard(boardId, {
       type: 'comment.updated',
       taskId,
@@ -1979,6 +2483,11 @@ export class KanbanService implements OnModuleInit {
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
             acceptanceCriteria: (params.acceptanceCriteria as string) ?? null,
+            // Both halves of the attribution: the token's owner, and the agent
+            // that spent it. The in-app chat passes neither — it has no user in
+            // its tool context — so a card filed there reads as unknown.
+            createdByUserId: userId ?? null,
+            createdByAgentName: agentName ?? null,
             position,
           }),
         );

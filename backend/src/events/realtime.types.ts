@@ -1,5 +1,8 @@
 import type { NotificationType } from '../entities/notification.entity';
-import type { CommentWithUser, TaskView } from '../kanban/kanban.service';
+import type {
+  CommentWithUser,
+  TaskWithSubtaskCount,
+} from '../kanban/kanban.service';
 
 /** Everything pushed down a board's stream. Discriminated on `type`. */
 export type BoardEvent =
@@ -11,8 +14,14 @@ export type BoardEvent =
    * write nobody in the room made lands on the card — resolving an open
    * question rewrites the description, and the reader who pressed the button is
    * not necessarily the only one looking at it.
+   *
+   * Carries the board's shape of a task, counts and all, rather than the bare
+   * one. The card behind the modal is repainted from this too, and a payload
+   * without the counts leaves it showing whatever it last loaded — a ticket
+   * that gained its open questions in the same write would not say so until
+   * the page was reloaded.
    */
-  | { type: 'task.updated'; taskId: string; task: TaskView }
+  | { type: 'task.updated'; taskId: string; task: TaskWithSubtaskCount }
   /**
    * An AI run starting and stopping. Broadcast rather than kept on the client
    * that asked, so a second reader sees "a reply is coming" too, and so the

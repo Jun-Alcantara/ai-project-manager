@@ -61,6 +61,8 @@ function serviceWith(task: Partial<KanbanTask>) {
     null as never,
     null as never,
     null as never,
+    null as never,
+    null as never,
     dataSource as never,
   );
   return { service, stored, saved };

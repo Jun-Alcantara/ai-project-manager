@@ -5,6 +5,7 @@ import {
   IsArray,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
   ValidateNested,
@@ -44,6 +45,12 @@ class DraftTaskDto {
   attachments?: DraftAttachmentDto[];
 }
 
+/** The same note, plus where the card it files should land. */
+class CreateDraftedTaskDto extends DraftTaskDto {
+  @IsUUID()
+  columnId: string;
+}
+
 /**
  * Sits under the kanban path and behind the kanban module: the only thing it
  * produces is the body of a card, and whoever cannot see the board has no use
@@ -66,6 +73,32 @@ export class TaskDraftController {
   @Post('task-draft')
   draft(@Param('projectId') projectId: string, @Body() dto: DraftTaskDto) {
     return this.taskDraft.draft(projectId, dto.brief, dto.attachments ?? []);
+  }
+
+  /**
+   * Files the card from a note and returns it straight away; the agent writes
+   * it in the background.
+   *
+   * The opposite trade to `task-draft` above, which hands the draft back and
+   * creates nothing. Research takes minutes, so this returns in one round trip
+   * and the board is what reports the run — the card is on screen the whole
+   * time rather than a dialog nobody can navigate away from.
+   */
+  @Post('boards/:boardId/task-draft')
+  createDrafted(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: CreateDraftedTaskDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.taskDraft.createAndDraft(
+      projectId,
+      boardId,
+      dto.columnId,
+      dto.brief,
+      dto.attachments ?? [],
+      req.user.id,
+    );
   }
 
   /**

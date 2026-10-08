@@ -21,6 +21,7 @@ import {
 import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { syncWorkspaceToDefault } from './workspace-git';
 import { GitService } from '../git/git.service';
+import { KanbanService, type TaskView } from '../kanban/kanban.service';
 
 /** A card is read in a modal. Past this it stops being a brief. */
 const MAX_DESCRIPTION_CHARS = 8000;
@@ -214,13 +215,89 @@ export class TaskDraftService {
     private readonly projectRepo: Repository<Project>,
     private readonly configService: ConfigService,
     private readonly gitService: GitService,
+    private readonly kanban: KanbanService,
   ) {}
 
-  async draft(
+  /**
+   * Files the card now and writes it afterwards.
+   *
+   * The research run takes minutes, and holding a modal open for it meant
+   * either watching a spinner or losing the work by navigating away. Filing
+   * first makes the card the thing you wait on rather than the dialog: it is
+   * on the board, it can be dragged, and the board says the agent is still
+   * writing it.
+   *
+   * Returns as soon as the card exists. The run is deliberately not awaited —
+   * see `runDraft` for what happens to it.
+   */
+  async createAndDraft(
     projectId: string,
+    boardId: string,
+    columnId: string,
     brief: string,
-    attachments: DraftAttachment[] = [],
-  ): Promise<TaskDraft> {
+    attachments: DraftAttachment[],
+    userId: string,
+  ): Promise<TaskView> {
+    // Validated before the card is filed: a brief over the limit should be a
+    // message in the dialog the person is still looking at, not a card that
+    // appears on the board and immediately fails.
+    const note = this.assertDraftable(brief, attachments);
+
+    const task = await this.kanban.createDraftingTask(
+      projectId,
+      boardId,
+      columnId,
+      // The note's first line, which is what "create as is" would have used.
+      // Only ever seen if the run fails — until then the board shows the run.
+      note.split('\n')[0].trim().slice(0, MAX_TITLE_CHARS) || 'Untitled',
+      userId,
+    );
+
+    void this.runDraft(projectId, boardId, task.id, note, attachments);
+    return task;
+  }
+
+  /**
+   * The background half of `createAndDraft`.
+   *
+   * Nothing awaits this, so nothing can be thrown out of it — every ending has
+   * to be written onto the card, because the card is the only place anyone is
+   * still looking. A process that dies mid-run leaves the mark behind, which
+   * `KanbanService.onModuleInit` clears on the way back up.
+   */
+  private async runDraft(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    brief: string,
+    attachments: DraftAttachment[],
+  ): Promise<void> {
+    try {
+      const draft = await this.draft(projectId, brief, attachments);
+      await this.kanban.applyDraft(boardId, taskId, draft);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'The draft run did not finish';
+      this.logger.error(`Draft run failed for task ${taskId}: ${message}`);
+      try {
+        await this.kanban.failDraft(boardId, taskId, message);
+      } catch (markErr) {
+        // The card is left marked `drafting` and will be cleared at the next
+        // boot. Worth a line in the log, but there is nowhere else to go.
+        this.logger.error(
+          `Could not mark task ${taskId} as a failed draft: ${
+            markErr instanceof Error ? markErr.message : String(markErr)
+          }`,
+        );
+      }
+    }
+  }
+
+  /** The limits both draft paths share. Returns the trimmed note. */
+  private assertDraftable(
+    brief: string,
+    attachments: DraftAttachment[],
+  ): string {
     const note = brief.trim();
     if (!note) {
       throw new BadRequestException('Describe the issue or idea first.');
@@ -235,6 +312,15 @@ export class TaskDraftService {
         `Up to ${MAX_ATTACHMENTS} attachments per task.`,
       );
     }
+    return note;
+  }
+
+  async draft(
+    projectId: string,
+    brief: string,
+    attachments: DraftAttachment[] = [],
+  ): Promise<TaskDraft> {
+    const note = this.assertDraftable(brief, attachments);
 
     const project = await this.projectRepo.findOne({
       where: { id: projectId },

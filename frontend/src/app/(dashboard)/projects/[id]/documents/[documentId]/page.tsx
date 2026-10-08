@@ -12,7 +12,15 @@ import {
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import type { PartialBlock } from "@blocknote/core";
-import { api, ApiError, type DocumentDetail } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type DocumentDetail,
+  type ProjectMember,
+  type ProjectTaskOption,
+} from "@/lib/api";
+import { useAuth } from "@/contexts/auth-context";
+import { MentionSourcesProvider } from "@/contexts/mention-sources-context";
 import { diffBlocks } from "@/lib/document-blocks";
 import {
   BlockNoteEditor,
@@ -81,6 +89,7 @@ function changedKeys(props: Props, rewrite: PropsRewrite): Props {
 export default function DocumentEditorPage() {
   const params = useParams<{ id: string; documentId: string }>();
   const router = useRouter();
+  const { user } = useAuth();
   const projectId = params.id;
   const documentId = params.documentId;
 
@@ -88,6 +97,12 @@ export default function DocumentEditorPage() {
   const [title, setTitle] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [globalError, setGlobalError] = useState<string | null>(null);
+
+  // What the document's `@` and `#` menus offer. Fetched here because this
+  // page has no other use for either list — the board already holds both for
+  // its pickers, but a document is reached on its own.
+  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [projectTasks, setProjectTasks] = useState<ProjectTaskOption[]>([]);
 
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -152,6 +167,28 @@ export default function DocumentEditorPage() {
       cancelled = true;
     };
   }, [projectId, documentId]);
+
+  // Separate from the document load, and deliberately quiet: the menus are a
+  // convenience, so a reader who cannot list the project's tasks still gets
+  // their document rather than an error over it.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadMentionSources() {
+      const [people, tasks] = await Promise.all([
+        api.projects.members.list(projectId).catch(() => []),
+        api.projects.listProjectTasks(projectId).catch(() => []),
+      ]);
+      if (cancelled) return;
+      setMembers(people);
+      setProjectTasks(tasks);
+    }
+
+    void loadMentionSources();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   const saveBlocks = useCallback(
     async (docId: string, staged: unknown[]) => {
@@ -450,14 +487,20 @@ export default function DocumentEditorPage() {
         </Alert>
       )}
 
-      <BlockNoteEditor
-        key={`${doc.id}:${editorKey}`}
-        initialMarkdown={doc.content}
-        initialJson={doc.contentJson}
-        onChange={stageContent}
-        editable={canEdit}
-        onEditorReady={onEditorReady}
-      />
+      {/* Only around the editor: the history dialog mounts read-only previews
+          of its own, which have nothing to type a mention into. */}
+      <MentionSourcesProvider
+        value={{ projectId, members, tasks: projectTasks, currentUserId: user?.id }}
+      >
+        <BlockNoteEditor
+          key={`${doc.id}:${editorKey}`}
+          initialMarkdown={doc.content}
+          initialJson={doc.contentJson}
+          onChange={stageContent}
+          editable={canEdit}
+          onEditorReady={onEditorReady}
+        />
+      </MentionSourcesProvider>
 
       <Modal.Backdrop
         isOpen={isDeleteOpen}

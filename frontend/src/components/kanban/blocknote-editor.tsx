@@ -6,9 +6,17 @@ import type {
   PartialBlock,
 } from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/mantine";
-import { useCreateBlockNote } from "@blocknote/react";
+import {
+  SuggestionMenuController,
+  useCreateBlockNote,
+} from "@blocknote/react";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
+import {
+  personMentionItems,
+  taskMentionItems,
+} from "@/components/mention-menu-items";
+import { useMentionSources } from "@/contexts/mention-sources-context";
 
 interface BlockNoteEditorProps {
   /** Markdown fallback, used only when there is no stored block document. */
@@ -61,6 +69,8 @@ export function BlockNoteEditor({
   editable = true,
   onEditorReady,
 }: BlockNoteEditorProps) {
+  // `@` and `#` come from whatever page this editor is on — see the context.
+  const mentions = useMentionSources();
   const theme = useSyncExternalStore(
     themeSubscribe,
     themeGetSnapshot,
@@ -106,6 +116,28 @@ export function BlockNoteEditor({
     onChange(editor.blocksToMarkdownLossy(), editor.document);
   }, [editor, onChange]);
 
+  const getPersonItems = useCallback(
+    (query: string) =>
+      Promise.resolve(
+        !editor || !mentions
+          ? []
+          : personMentionItems(editor, mentions.members, query, {
+              currentUserId: mentions.currentUserId,
+            }),
+      ),
+    [editor, mentions],
+  );
+
+  const getTaskItems = useCallback(
+    (query: string) =>
+      Promise.resolve(
+        !editor || !mentions
+          ? []
+          : taskMentionItems(editor, mentions.tasks, mentions.projectId, query),
+      ),
+    [editor, mentions],
+  );
+
   return (
     // An empty document collapses to a single line, leaving nothing to aim at
     // on a brand-new task. The wrapper guarantees a visible editing surface and
@@ -137,7 +169,23 @@ export function BlockNoteEditor({
         slashMenu
         sideMenu
         filePanel
-      />
+      >
+        {/* Only while editing: a preview has nothing to type into, and a
+            mounted controller there would listen for a trigger that can
+            never arrive. */}
+        {mentions && editable && (
+          <>
+            <SuggestionMenuController
+              triggerCharacter="@"
+              getItems={getPersonItems}
+            />
+            <SuggestionMenuController
+              triggerCharacter="#"
+              getItems={getTaskItems}
+            />
+          </>
+        )}
+      </BlockNoteView>
     </div>
   );
 }

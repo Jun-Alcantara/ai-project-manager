@@ -42,8 +42,14 @@ interface CreateTaskModalProps {
   projectName: string;
   boardName: string;
   onClose: () => void;
-  /** Called once the task exists, with its id. */
+  /** Called once the task exists, with its id. Opens the finished card. */
   onCreated: (taskId: string) => void | Promise<void>;
+  /**
+   * Called once a drafted card has been filed and the agent has been set
+   * going. Separate from `onCreated` because there is nothing to open yet —
+   * the card is on the board saying it is being written.
+   */
+  onDrafting: () => void | Promise<void>;
 }
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
@@ -85,6 +91,7 @@ export function CreateTaskModal({
   boardName,
   onClose,
   onCreated,
+  onDrafting,
 }: CreateTaskModalProps) {
   const [note, setNote] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -158,24 +165,18 @@ export function CreateTaskModal({
     setPending("generate");
     setError(null);
     try {
-      const draft = await api.projects.draftKanbanTask(projectId, { brief, attachments });
-      // The bodies go up as markdown with no block document beside them: the
-      // editor parses the markdown on open, and a stale block document would
-      // win over the text the AI actually wrote.
-      const created = await api.projects.createKanbanTask(projectId, boardId, {
+      // Returns as soon as the card exists; the agent keeps writing after this
+      // resolves. Only the note's limits can still fail here, which is why the
+      // dialog is worth keeping open for the one round trip.
+      await api.projects.createDraftedKanbanTask(projectId, boardId, {
         columnId: column.id,
-        title: draft.title,
-        description: draft.description || undefined,
-        technicalNotes: draft.technicalNotes || undefined,
-        acceptanceCriteria: draft.acceptanceCriteria || undefined,
-        // Sent with the task rather than posted after it: a second call could
-        // fail on its own and leave a spec whose open questions went missing.
-        openQuestions: draft.openQuestions?.length
-          ? draft.openQuestions
-          : undefined,
+        brief,
+        attachments,
       });
       reset();
-      await onCreated(created.id);
+      // Closed rather than left on the finished card: there is no finished
+      // card yet. The board picks the run up from here.
+      await onDrafting();
     } catch (err) {
       // The note is left in the field on purpose — it is the one thing here
       // that was typed by hand, and a failed draft should not cost it.
@@ -310,13 +311,12 @@ export function CreateTaskModal({
                 )}
               </div>
 
-              {/* The assistant reads the project before it writes, so this is
-                  not instant. Saying so beats a silent spinner. */}
+              {/* Only the one round trip that files the card, which is quick.
+                  The writing happens afterwards, on the board. */}
               {pending === "generate" && (
                 <p className="flex items-center gap-2 text-xs text-muted">
                   <Spinner size="sm" />
-                  Reading the project and writing the task — this takes a
-                  moment.
+                  Filing the card — the assistant writes it on the board.
                 </p>
               )}
 

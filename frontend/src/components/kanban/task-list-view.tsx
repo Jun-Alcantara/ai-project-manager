@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Draggable, Droppable } from "@hello-pangea/dnd";
 import { Button, Chip } from "@heroui/react";
 import { UserAvatarGroup, fullName } from "@/components/user-avatar";
+import { TagChip } from "@/components/kanban/tag-chip";
 import {
   Bars3BottomLeftIcon,
   ChatBubbleLeftIcon,
@@ -75,6 +76,25 @@ function TaskRow({
       <span className="min-w-0 flex-1 truncate text-sm text-foreground">
         {task.title}
       </span>
+
+      {/* A row is one line, so the chips sit beside the title rather than under
+          it as they do on a card. Capped at two with a count for the rest: past
+          that they crowd out the title, which is what the row is for. */}
+      {task.tags.length > 0 && (
+        <span className="hidden shrink-0 items-center gap-1 sm:flex">
+          {task.tags.slice(0, 2).map((tag) => (
+            <TagChip key={tag.id} name={tag.name} color={tag.color} size="xs" />
+          ))}
+          {task.tags.length > 2 && (
+            <span
+              className="text-[10px] text-muted"
+              title={task.tags.map((tag) => tag.name).join(", ")}
+            >
+              +{task.tags.length - 2}
+            </span>
+          )}
+        </span>
+      )}
 
       <div className="flex shrink-0 items-center gap-2 text-muted">
         {blocker && (

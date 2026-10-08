@@ -349,6 +349,20 @@ export interface KanbanColumn {
   updatedAt: string;
 }
 
+/**
+ * A label a board defines for itself. Board-scoped, not project-scoped: two
+ * boards each get their own vocabulary.
+ */
+export interface KanbanTag {
+  id: string;
+  boardId: string;
+  name: string;
+  /** Chip background as `#rrggbb`. The text on top is computed from it. */
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface KanbanTask {
   id: string;
   boardId: string;
@@ -384,6 +398,15 @@ export interface KanbanTask {
   acceptanceCriteria: string | null;
   /** Block document for `acceptanceCriteria`, same precedence as the others. */
   acceptanceCriteriaJson: unknown[] | null;
+  /**
+   * Where an AI draft of this card has got to. `"drafting"` means the agent is
+   * still writing it and the board should say so rather than show the raw note
+   * as a title; `"failed"` means it stopped and the card is the ordinary one it
+   * was filed as. Null for every card not waiting on a draft.
+   */
+  draftStatus: "drafting" | "failed" | null;
+  /** Why the draft stopped. Null unless `draftStatus` is `"failed"`. */
+  draftError: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
   /** The task that has to land first. Any task in the project, any board. */
@@ -411,6 +434,28 @@ export interface KanbanTask {
     /** Hex background for the initials avatar; null until one is drawn. */
     avatarColor: string | null;
   }[];
+  /**
+   * The tags on this card, name and colour resolved by the server and sorted
+   * by name. Empty when untagged — no null case, so a reader never has to tell
+   * "untagged" from "not loaded".
+   */
+  tags: { id: string; name: string; color: string }[];
+  /**
+   * Who filed the ticket. Null for a card filed before this was recorded, or
+   * by an account since deleted — the card survives either.
+   */
+  createdBy: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    avatarColor: string | null;
+  } | null;
+  /**
+   * The MCP token an agent filed it through, when one did. Set alongside
+   * `createdBy` rather than instead of it — the token belongs to somebody.
+   */
+  createdByAgentName: string | null;
   position: number;
   createdAt: string;
   updatedAt: string;
@@ -418,6 +463,13 @@ export interface KanbanTask {
   subtaskCount?: number;
   /** Number of comments. Present on board and subtask listings. */
   commentCount?: number;
+  /**
+   * Questions raised on the ticket that nobody has settled — comments of kind
+   * `open_question` with no `resolvedAt`. Counted from the thread only; a
+   * question mark in the description is not one. Present on board and subtask
+   * listings.
+   */
+  openQuestionCount?: number;
 }
 
 /** One option in the "Blocked By" picker: every task in the project, flat. */
@@ -434,6 +486,8 @@ export interface ProjectTaskOption {
 
 export interface KanbanBoardDetail extends KanbanBoard {
   columns: (KanbanColumn & { tasks: KanbanTask[] })[];
+  /** Every tag the board defines, in name order — including unused ones. */
+  tags: KanbanTag[];
 }
 
 /** `error` marks a note the AI left about why it could not answer. */
@@ -1202,6 +1256,48 @@ export const api = {
     },
 
     /**
+     * The board's tags on their own. `getKanbanBoard` already carries them, so
+     * this is for the Manage Tags dialog refreshing its list after an edit
+     * without pulling every column and card down with it.
+     */
+    listKanbanTags(projectId: string, boardId: string) {
+      return request<KanbanTag[]>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tags`,
+      );
+    },
+
+    createKanbanTag(
+      projectId: string,
+      boardId: string,
+      data: { name: string; color: string },
+    ) {
+      return request<KanbanTag>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tags`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    updateKanbanTag(
+      projectId: string,
+      boardId: string,
+      tagId: string,
+      data: { name?: string; color?: string },
+    ) {
+      return request<KanbanTag>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tags/${tagId}`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    /** Also takes the tag off every card that wore it — see the service. */
+    removeKanbanTag(projectId: string, boardId: string, tagId: string) {
+      return request<void>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tags/${tagId}`,
+        { method: "DELETE" },
+      );
+    },
+
+    /**
      * Writes a task title, description and acceptance criteria from a rough
      * note. Creates nothing — the caller decides whether to keep the draft.
      */
@@ -1222,6 +1318,38 @@ export const api = {
         method: "POST",
         body: JSON.stringify(data),
       });
+    },
+
+    /**
+     * Files a card from a note and returns it immediately; the agent writes it
+     * in the background. The card comes back with `draftStatus: "drafting"`,
+     * and the board's event stream carries the finished version.
+     */
+    createDraftedKanbanTask(
+      projectId: string,
+      boardId: string,
+      data: {
+        columnId: string;
+        brief: string;
+        attachments?: { url: string; name: string }[];
+      },
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/task-draft`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    /** Clears a failed draft's banner, leaving an ordinary card. */
+    dismissKanbanDraftError(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/draft-error`,
+        { method: "PATCH" },
+      );
     },
 
     /**
@@ -1258,6 +1386,8 @@ export const api = {
         branch?: string | null;
         /** Task that must land first; null clears the dependency. */
         blockedByTaskId?: string | null;
+        /** Tags defined on this board. Omit to create the card untagged. */
+        tagIds?: string[];
         position?: number;
         /**
          * Raised as comment threads in the same call, so the card never exists
@@ -1292,6 +1422,8 @@ export const api = {
         dueDate?: string | null;
         /** Task that must land first; null clears the dependency. */
         blockedByTaskId?: string | null;
+        /** Omit to leave the tags alone; an empty array clears them. */
+        tagIds?: string[];
       },
     ) {
       return request<KanbanTask>(
