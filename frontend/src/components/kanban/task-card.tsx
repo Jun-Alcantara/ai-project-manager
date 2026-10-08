@@ -15,6 +15,7 @@ export function KanbanTaskCard({
   commentCount = 0,
   assignees = [],
   isDragging = false,
+  isRecentlyClosed = false,
   onClick,
 }: {
   title: string;
@@ -27,6 +28,12 @@ export function KanbanTaskCard({
   /** Everyone on the task. Empty renders nothing, same as the counters. */
   assignees?: UserLike[];
   isDragging?: boolean;
+  /**
+   * The card the reader just closed. Marked so it can be found again in a
+   * column that scrolled, or among cards that all look alike. Only ever one
+   * on the board at a time — opening another card moves the mark.
+   */
+  isRecentlyClosed?: boolean;
   onClick?: () => void;
 }) {
   return (
@@ -35,7 +42,9 @@ export function KanbanTaskCard({
       className={`group rounded-lg border bg-surface p-3 transition-shadow ${
         isDragging
           ? "rotate-1 border-accent shadow-lg"
-          : "border-border shadow-sm hover:border-accent/40"
+          : isRecentlyClosed
+            ? "border-accent/70 shadow-sm ring-2 ring-accent/30"
+            : "border-border shadow-sm hover:border-accent/40"
       } ${onClick ? "cursor-pointer" : ""}`}
     >
       <p className="text-sm font-medium leading-snug text-foreground">

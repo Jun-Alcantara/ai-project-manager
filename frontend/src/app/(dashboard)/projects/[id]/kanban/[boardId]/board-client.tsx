@@ -354,6 +354,16 @@ export default function KanbanBoardClient() {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [taskDetail, setTaskDetail] = useState<KanbanTaskDetail | null>(null);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
+  /**
+   * The last card closed, marked on the board so it can be found again — the
+   * reader has usually closed it only to reopen it a moment later.
+   *
+   * Held until another card is opened rather than timed out: a highlight that
+   * expires on its own is gone exactly when someone looks back up at the
+   * board. It lives in state, not the URL, so it does not survive a reload or
+   * follow a shared link — it describes this reader's last move, nothing more.
+   */
+  const [lastClosedTaskId, setLastClosedTaskId] = useState<string | null>(null);
   const openTask = taskDetail?.task ?? null;
   const comments = useMemo(
     () => taskDetail?.comments ?? [],
@@ -821,10 +831,15 @@ export default function KanbanBoardClient() {
   useEffect(() => {
     if (urlTaskId === openTaskId) return;
     if (urlTaskId) {
+      // Opening a card takes the mark off whatever was closed before it —
+      // only ever one highlight on the board.
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLastClosedTaskId(null);
       void loadTask(urlTaskId);
     } else {
       taskRequestRef.current += 1;
+      // openTaskId is the card on screen a moment ago — the one to mark.
+      setLastClosedTaskId(openTaskId);
       setOpenTaskId(null);
       setTaskDetail(null);
       setIsTaskLoading(false);
@@ -1658,6 +1673,7 @@ export default function KanbanBoardClient() {
             <KanbanTaskListView
               board={visibleBoard}
               groupBy={groupBy}
+              lastClosedTaskId={lastClosedTaskId}
               onOpenTask={openTaskById}
               onAddTask={openAddTask}
             />
@@ -1783,6 +1799,9 @@ export default function KanbanBoardClient() {
                                           commentCount={task.commentCount ?? 0}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
+                                          isRecentlyClosed={
+                                            task.id === lastClosedTaskId
+                                          }
                                           onClick={() => openTaskById(task.id)}
                                         />
                                       </div>

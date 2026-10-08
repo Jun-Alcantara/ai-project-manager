@@ -49,11 +49,14 @@ function TaskRow({
   task,
   today,
   isDragging,
+  isRecentlyClosed,
   onOpen,
 }: {
   task: KanbanTask;
   today: string;
   isDragging: boolean;
+  /** The row the reader just closed — see `KanbanTaskCard`. */
+  isRecentlyClosed: boolean;
   onOpen: () => void;
 }) {
   const isOverdue = !!task.dueDate && task.dueDate < today;
@@ -65,7 +68,9 @@ function TaskRow({
       className={`flex cursor-pointer items-center gap-3 border-t border-border/60 px-3 py-2 transition-colors ${
         isDragging
           ? "rounded-lg border border-accent bg-surface shadow-lg"
-          : "bg-surface hover:bg-surface-secondary/50"
+          : isRecentlyClosed
+            ? "bg-accent/10 hover:bg-accent/15"
+            : "bg-surface hover:bg-surface-secondary/50"
       }`}
     >
       <span className={`${REFERENCE_CELL} font-mono text-[11px] text-muted`}>
@@ -141,10 +146,12 @@ function TaskRow({
 function GroupBody({
   group,
   today,
+  lastClosedTaskId,
   onOpenTask,
 }: {
   group: TaskGroup;
   today: string;
+  lastClosedTaskId: string | null;
   onOpenTask: (taskId: string) => void;
 }) {
   const rows = group.tasks.map((task, index) =>
@@ -160,6 +167,7 @@ function GroupBody({
               task={task}
               today={today}
               isDragging={snapshot.isDragging}
+              isRecentlyClosed={task.id === lastClosedTaskId}
               onOpen={() => onOpenTask(task.id)}
             />
           </div>
@@ -171,6 +179,7 @@ function GroupBody({
         task={task}
         today={today}
         isDragging={false}
+        isRecentlyClosed={task.id === lastClosedTaskId}
         onOpen={() => onOpenTask(task.id)}
       />
     ),
@@ -215,11 +224,14 @@ function GroupBody({
 export function KanbanTaskListView({
   board,
   groupBy,
+  lastClosedTaskId = null,
   onOpenTask,
   onAddTask,
 }: {
   board: KanbanBoardDetail;
   groupBy: TaskGroupBy;
+  /** The task the reader just closed, marked so it is easy to reopen. */
+  lastClosedTaskId?: string | null;
   onOpenTask: (taskId: string) => void;
   /** Opens the new-task form for a group that maps onto a column. */
   onAddTask: (columnId: string) => void;
@@ -292,7 +304,12 @@ export function KanbanTaskListView({
             </header>
 
             {!isCollapsed && (
-              <GroupBody group={group} today={today} onOpenTask={onOpenTask} />
+              <GroupBody
+                group={group}
+                today={today}
+                lastClosedTaskId={lastClosedTaskId}
+                onOpenTask={onOpenTask}
+              />
             )}
           </section>
         );
