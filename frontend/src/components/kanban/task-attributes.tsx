@@ -20,6 +20,7 @@ import {
   ChevronRightIcon,
   CodeBracketSquareIcon,
   NoSymbolIcon,
+  PencilSquareIcon,
   TagIcon,
   UserCircleIcon,
   XMarkIcon,
@@ -41,6 +42,10 @@ interface TaskAttributesProps {
   /** The open task — excluded from its own blocker options. */
   taskId: string;
   members: ProjectMember[];
+  /** Who filed the ticket. Null when it predates the record, or the account is gone. */
+  createdBy: KanbanTask["createdBy"];
+  /** The MCP token an agent filed it through, when one did. */
+  createdByAgentName: string | null;
   /** Everyone currently on the task. Empty means unassigned. */
   assigneeUserIds: string[];
   /** Called with the full new list, not a delta — an empty array unassigns. */
@@ -173,6 +178,8 @@ export function TaskAttributes({
   projectId,
   taskId,
   members,
+  createdBy,
+  createdByAgentName,
   assigneeUserIds,
   onAssigneesChange,
   dueDate,
@@ -228,6 +235,32 @@ export function TaskAttributes({
     // Sits above the description, so the rule that separates it from the rest
     // of the task belongs underneath rather than on top.
     <section className="mb-6 shrink-0 border-b border-border pb-4">
+      {/* A fact about the ticket, not a setting on it: who filed it cannot be
+          changed, so this row takes the static treatment — no hover fill, no
+          chevron, nothing that reads as clickable. */}
+      <AttributeRow
+        icon={<PencilSquareIcon aria-hidden="true" className="size-3.5" />}
+        label="Created By"
+      >
+        {createdBy ? (
+          <span className={`${VALUE_STATIC} flex min-w-0 items-center gap-2`}>
+            <UserAvatar user={createdBy} />
+            <span className="truncate">{fullName(createdBy)}</span>
+            {/* An agent spends somebody's token, so both are named: the card
+                was filed by Claude, on this person's behalf. */}
+            {createdByAgentName && (
+              <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
+                via {createdByAgentName}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className={`${VALUE_STATIC} text-muted`}>
+            {createdByAgentName ? `via ${createdByAgentName}` : "Unknown"}
+          </span>
+        )}
+      </AttributeRow>
+
       <AttributeRow
         icon={<UserCircleIcon aria-hidden="true" className="size-3.5" />}
         label="Assignee"

@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { KanbanBoard } from './kanban-board.entity';
 import { KanbanColumn } from './kanban-column.entity';
+import { User } from './user.entity';
 
 @Entity('kanban_tasks')
 export class KanbanTask {
@@ -124,6 +125,41 @@ export class KanbanTask {
 
   @Column({ type: 'jsonb', nullable: true })
   acceptanceCriteriaJson: unknown[] | null;
+
+  /**
+   * Who filed the ticket. Set once, at creation, and never written again —
+   * there is no DTO field for it, so no update path can reach it.
+   *
+   * Nullable for two reasons: every task predating this column has no answer
+   * and inventing one would be a lie, and the foreign key releases rather than
+   * cascades, so a card outlives the account that filed it.
+   *
+   * `createForeignKeyConstraints: false` matches `kanban_task_comments.userId`
+   * — the relation is for loading, and the constraint is declared in the
+   * migration where its ON DELETE behaviour is written out.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  createdByUserId: string | null;
+
+  @ManyToOne(() => User, {
+    onDelete: 'SET NULL',
+    nullable: true,
+    createForeignKeyConstraints: false,
+  })
+  @JoinColumn({ name: 'createdByUserId' })
+  createdByUser: User | null;
+
+  /**
+   * The name of the MCP token the task was filed through, when an agent filed
+   * it rather than a person in the web app. Denormalized for the same reason
+   * as the one on a comment: the attribution has to survive the token being
+   * revoked and deleted.
+   *
+   * Set alongside `createdByUserId`, not instead of it — the token belongs to
+   * somebody, and both halves of "Claude, on Jun's behalf" are worth keeping.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  createdByAgentName: string | null;
 
   @Column({ type: 'double precision' })
   position: number;

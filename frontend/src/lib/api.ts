@@ -431,6 +431,22 @@ export interface KanbanTask {
    * "untagged" from "not loaded".
    */
   tags: { id: string; name: string; color: string }[];
+  /**
+   * Who filed the ticket. Null for a card filed before this was recorded, or
+   * by an account since deleted — the card survives either.
+   */
+  createdBy: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    avatarColor: string | null;
+  } | null;
+  /**
+   * The MCP token an agent filed it through, when one did. Set alongside
+   * `createdBy` rather than instead of it — the token belongs to somebody.
+   */
+  createdByAgentName: string | null;
   position: number;
   createdAt: string;
   updatedAt: string;

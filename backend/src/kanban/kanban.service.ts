@@ -120,12 +120,18 @@ export interface TaskTag {
   color: string;
 }
 
-export type TaskView = Omit<KanbanTask, 'blockedBy'> & {
+export type TaskView = Omit<KanbanTask, 'blockedBy' | 'createdByUser'> & {
   /** Sorted by name. Empty when nobody is on the task. */
   assignees: TaskAssignee[];
   blockedBy: TaskBlocker | null;
   /** Sorted by name. Empty when the card is untagged. */
   tags: TaskTag[];
+  /**
+   * Who filed the ticket, resolved from `createdByUserId`. Null for a task
+   * filed before the column existed, or by an account since deleted — the
+   * card survives either, and says it does not know rather than guessing.
+   */
+  createdBy: TaskAssignee | null;
 };
 
 /**
@@ -562,6 +568,49 @@ export class KanbanService implements OnModuleInit {
   }
 
   /**
+   * The person who filed each task, in one query, keyed by task id.
+   *
+   * Batched like the assignees for the same reason, and trimmed to the same
+   * shape — a creator and an assignee are rendered identically, so sending two
+   * different views of a person would only invite them to drift.
+   */
+  private async loadCreators(
+    tasks: KanbanTask[],
+  ): Promise<Map<string, TaskAssignee>> {
+    const userIds = [
+      ...new Set(
+        tasks
+          .map((task) => task.createdByUserId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    if (userIds.length === 0) return new Map();
+
+    const users = await this.userRepo.find({ where: { id: In(userIds) } });
+    const byId = new Map(
+      users.map((user) => [
+        user.id,
+        {
+          id: user.id,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          email: user.email,
+          avatarColor: user.avatarColor,
+        },
+      ]),
+    );
+
+    const byTask = new Map<string, TaskAssignee>();
+    for (const task of tasks) {
+      const user = task.createdByUserId
+        ? byId.get(task.createdByUserId)
+        : undefined;
+      if (user) byTask.set(task.id, user);
+    }
+    return byTask;
+  }
+
+  /**
    * Replaces a task's tags wholesale. Delete-then-insert, like `setAssignees`
    * and for the same reason: the lists are tiny and a diff buys nothing but a
    * chance to get it wrong.
@@ -634,12 +683,21 @@ export class KanbanService implements OnModuleInit {
     assignees: Map<string, TaskAssignee[]>,
     blockers: Map<string, TaskBlocker>,
     tags: Map<string, TaskTag[]>,
+    creators: Map<string, TaskAssignee>,
   ): TaskView {
-    // Drop the relation property so a whole blocking task cannot ride along in
-    // the response. Assignees and tags need no such guard — the entity
-    // deliberately has no relation property for either, and the maps hold
-    // trimmed views already.
-    const { blockedBy: _blockedBy, ...rest } = task;
+    // Drop the relation properties so neither a whole blocking task nor a whole
+    // User row can ride along in the response. Assignees and tags need no such
+    // guard — the entity deliberately has no relation property for either, and
+    // the maps hold trimmed views already.
+    // Both names exist only to be left behind by the rest spread, which is
+    // what the rule below would otherwise flag.
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      blockedBy: _blockedBy,
+      createdByUser: _createdByUser,
+      ...rest
+    } = task;
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     return {
       ...rest,
       assignees: assignees.get(task.id) ?? [],
@@ -647,17 +705,19 @@ export class KanbanService implements OnModuleInit {
         ? (blockers.get(task.blockedByTaskId) ?? null)
         : null,
       tags: tags.get(task.id) ?? [],
+      createdBy: creators.get(task.id) ?? null,
     };
   }
 
   private async toTaskViews(tasks: KanbanTask[]): Promise<TaskView[]> {
-    const [assignees, blockers, tags] = await Promise.all([
+    const [assignees, blockers, tags, creators] = await Promise.all([
       this.loadAssignees(tasks),
       this.loadBlockers(tasks),
       this.loadTags(tasks),
+      this.loadCreators(tasks),
     ]);
     return tasks.map((task) =>
-      this.toTaskView(task, assignees, blockers, tags),
+      this.toTaskView(task, assignees, blockers, tags, creators),
     );
   }
 
@@ -1094,6 +1154,9 @@ export class KanbanService implements OnModuleInit {
         acceptanceCriteriaJson: dto.acceptanceCriteriaJson ?? null,
         dueDate: dto.dueDate ?? null,
         blockedByTaskId: dto.blockedByTaskId ?? null,
+        // Whoever is holding the session. Written here and nowhere else —
+        // there is no DTO field for it, so no update can reach it afterwards.
+        createdByUserId: userId,
         position,
       }),
     );
@@ -2196,6 +2259,11 @@ export class KanbanService implements OnModuleInit {
             description: (params.description as string) ?? null,
             technicalNotes: (params.technicalNotes as string) ?? null,
             acceptanceCriteria: (params.acceptanceCriteria as string) ?? null,
+            // Both halves of the attribution: the token's owner, and the agent
+            // that spent it. The in-app chat passes neither — it has no user in
+            // its tool context — so a card filed there reads as unknown.
+            createdByUserId: userId ?? null,
+            createdByAgentName: agentName ?? null,
             position,
           }),
         );

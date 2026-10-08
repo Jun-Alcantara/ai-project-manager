@@ -2166,6 +2166,8 @@ export default function KanbanBoardClient() {
                         projectId={projectId}
                         taskId={taskDetail.task.id}
                         members={members}
+                        createdBy={taskDetail.task.createdBy}
+                        createdByAgentName={taskDetail.task.createdByAgentName}
                         assigneeUserIds={taskDetail.task.assignees.map(
                           (person) => person.id,
                         )}
