@@ -398,6 +398,15 @@ export interface KanbanTask {
   acceptanceCriteria: string | null;
   /** Block document for `acceptanceCriteria`, same precedence as the others. */
   acceptanceCriteriaJson: unknown[] | null;
+  /**
+   * Where an AI draft of this card has got to. `"drafting"` means the agent is
+   * still writing it and the board should say so rather than show the raw note
+   * as a title; `"failed"` means it stopped and the card is the ordinary one it
+   * was filed as. Null for every card not waiting on a draft.
+   */
+  draftStatus: "drafting" | "failed" | null;
+  /** Why the draft stopped. Null unless `draftStatus` is `"failed"`. */
+  draftError: string | null;
   /** Deadline as a calendar day (YYYY-MM-DD), or null when there is none. */
   dueDate: string | null;
   /** The task that has to land first. Any task in the project, any board. */
@@ -1309,6 +1318,38 @@ export const api = {
         method: "POST",
         body: JSON.stringify(data),
       });
+    },
+
+    /**
+     * Files a card from a note and returns it immediately; the agent writes it
+     * in the background. The card comes back with `draftStatus: "drafting"`,
+     * and the board's event stream carries the finished version.
+     */
+    createDraftedKanbanTask(
+      projectId: string,
+      boardId: string,
+      data: {
+        columnId: string;
+        brief: string;
+        attachments?: { url: string; name: string }[];
+      },
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/task-draft`,
+        { method: "POST", body: JSON.stringify(data) },
+      );
+    },
+
+    /** Clears a failed draft's banner, leaving an ordinary card. */
+    dismissKanbanDraftError(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+    ) {
+      return request<KanbanTask>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/draft-error`,
+        { method: "PATCH" },
+      );
     },
 
     /**

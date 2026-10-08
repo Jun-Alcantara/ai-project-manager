@@ -258,6 +258,26 @@ export class KanbanController {
     );
   }
 
+  /**
+   * Clears a failed draft's banner, leaving an ordinary card. Nothing is
+   * retried — the note is still the title, so the card already works.
+   */
+  @Patch('boards/:boardId/tasks/:taskId/draft-error')
+  @HttpCode(HttpStatus.OK)
+  dismissDraftError(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.dismissDraftError(
+      projectId,
+      boardId,
+      taskId,
+      req.user.id,
+    );
+  }
+
   @Delete('boards/:boardId/tasks/:taskId')
   @HttpCode(HttpStatus.NO_CONTENT)
   removeTask(

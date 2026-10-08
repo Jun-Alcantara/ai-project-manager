@@ -1318,6 +1318,24 @@ export default function KanbanBoardClient() {
               ? { ...prev, task: { ...prev.task, ...event.task } }
               : prev,
           );
+          // And the card on the board behind it, which is where a background
+          // draft finishing is actually visible — the title and the drafting
+          // mark both change, and nobody necessarily has the card open.
+          setBoard((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  columns: prev.columns.map((column) => ({
+                    ...column,
+                    tasks: column.tasks.map((task) =>
+                      task.id === event.taskId
+                        ? { ...task, ...event.task }
+                        : task,
+                    ),
+                  })),
+                }
+              : prev,
+          );
           break;
         case "ai.started":
           setAwaitingAi({
@@ -1895,6 +1913,8 @@ export default function KanbanBoardClient() {
                                           openQuestionCount={
                                             task.openQuestionCount ?? 0
                                           }
+                                          draftStatus={task.draftStatus}
+                                          draftError={task.draftError}
                                           tags={task.tags}
                                           assignees={task.assignees}
                                           isDragging={dragSnapshot.isDragging}
@@ -2038,6 +2058,12 @@ export default function KanbanBoardClient() {
           setTaskColumn(null);
           await loadBoard();
           openTaskById(taskId);
+        }}
+        // No card to open — it is on the board saying it is being written, and
+        // the stream brings the finished version when the agent is done.
+        onDrafting={async () => {
+          setTaskColumn(null);
+          await loadBoard();
         }}
       />
 

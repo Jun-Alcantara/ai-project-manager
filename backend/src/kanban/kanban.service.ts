@@ -298,6 +298,38 @@ export class KanbanService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.backfillReferences();
+    await this.clearAbandonedDrafts();
+  }
+
+  /**
+   * A draft run lives in this process and nowhere else, so any card still
+   * marked `drafting` at boot belongs to a process that is gone. Clearing the
+   * mark turns it back into the ordinary card it already is — titled with the
+   * note that was typed, which is the honest fallback.
+   *
+   * Deliberately not `failed`: nobody chose to stop these, and a banner
+   * blaming a run for a deploy helps no one.
+   */
+  private async clearAbandonedDrafts(): Promise<void> {
+    try {
+      const { affected } = await this.taskRepo.update(
+        { draftStatus: 'drafting' },
+        { draftStatus: null },
+      );
+      if (affected) {
+        this.logger.warn(
+          `Cleared ${affected} task draft(s) left mid-run by a previous process`,
+        );
+      }
+    } catch (err) {
+      // Never stop the app booting over this: the cards are perfectly usable
+      // with a stale mark, they just show a run that is not happening.
+      this.logger.error(
+        `Could not clear abandoned task drafts: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**
@@ -1281,6 +1313,160 @@ export class KanbanService implements OnModuleInit {
     return (await this.toTaskViews([saved]))[0];
   }
 
+  /**
+   * Announces a task's new state to everyone on its board.
+   *
+   * Always the board's shape of a task — counts included — because the board's
+   * own cards are repainted from this, not only the open modal. Sending the
+   * bare view instead leaves a card showing the counts it last loaded, which
+   * is how a ticket could gain three open questions and say nothing about it
+   * until the page was reloaded.
+   */
+  private async publishTaskUpdate(
+    boardId: string,
+    task: KanbanTask,
+  ): Promise<TaskWithSubtaskCount> {
+    // Counted against the whole board: `withSubtaskCounts` derives how many
+    // children a task has from the list it is given, so a list of one would
+    // always say zero.
+    const boardTasks = await this.taskRepo.find({ where: { boardId } });
+    const counted = await this.withSubtaskCounts(boardTasks);
+    const view =
+      counted.find((t) => t.id === task.id) ??
+      // The task is not on this board any more — deleted, or moved — so there
+      // is nothing to count it against. The bare view still names it.
+      ({
+        ...(await this.toTaskViews([task]))[0],
+        subtaskCount: 0,
+        commentCount: 0,
+        openQuestionCount: 0,
+      } satisfies TaskWithSubtaskCount);
+
+    this.realtime.publishToBoard(boardId, {
+      type: 'task.updated',
+      taskId: task.id,
+      task: view,
+    });
+    return view;
+  }
+
+  /**
+   * Files the card an AI draft is about to be written into, and marks it as
+   * being written.
+   *
+   * The card exists from this moment: it is on the board, it has a reference,
+   * it can be dragged and deleted, and a reload does not lose it. What it does
+   * not have yet is anything the agent is going to say. `title` is the note
+   * that was typed, which is both something to fall back on if the run never
+   * finishes and the thing nobody should have to read on the board while it is
+   * still running — the card shows the run instead.
+   */
+  async createDraftingTask(
+    projectId: string,
+    boardId: string,
+    columnId: string,
+    title: string,
+    userId: string,
+  ): Promise<TaskView> {
+    const task = await this.createTask(
+      projectId,
+      boardId,
+      { columnId, title },
+      userId,
+    );
+    await this.taskRepo.update(task.id, { draftStatus: 'drafting' });
+    return this.publishTaskUpdate(
+      boardId,
+      await this.taskRepo.findOneByOrFail({ id: task.id }),
+    );
+  }
+
+  /**
+   * Writes a finished draft onto the card and takes the mark off.
+   *
+   * Markdown only, with the block documents left null: the editor parses the
+   * markdown when the card is opened, and a block document written here would
+   * win over the text the agent actually produced. The questions it could not
+   * settle are raised as threads in the same breath — a card whose spec landed
+   * without its questions is the half-applied state this avoids.
+   */
+  async applyDraft(
+    boardId: string,
+    taskId: string,
+    draft: {
+      title: string;
+      description: string;
+      technicalNotes: string;
+      acceptanceCriteria: string;
+      openQuestions?: OpenQuestionDto[];
+    },
+  ): Promise<void> {
+    const task = await this.taskRepo.findOne({ where: { id: taskId } });
+    // Deleted while the agent was writing. Nothing to apply, and nothing wrong
+    // with that — somebody changed their mind, which they are allowed to do.
+    if (!task) return;
+
+    task.title = draft.title.trim() || task.title;
+    task.description = draft.description || null;
+    task.descriptionJson = null;
+    task.technicalNotes = draft.technicalNotes || null;
+    task.technicalNotesJson = null;
+    task.acceptanceCriteria = draft.acceptanceCriteria || null;
+    task.acceptanceCriteriaJson = null;
+    task.draftStatus = null;
+    task.draftError = null;
+    const saved = await this.taskRepo.save(task);
+
+    // Raised before the announcement, not after: the questions are part of
+    // what the card now says, and a board told about the new title a moment
+    // before the questions exist would count zero of them.
+    if (draft.openQuestions?.length) {
+      await this.raiseOpenQuestions(taskId, draft.openQuestions);
+    }
+
+    await this.publishTaskUpdate(boardId, saved);
+  }
+
+  /**
+   * Records that a draft run did not finish.
+   *
+   * The card stays exactly as it was filed — the note is still its title — so
+   * the only thing lost is the agent's writing. `draftError` is what the board
+   * shows in place of the run, so whoever filed it knows to try again rather
+   * than waiting on something that stopped.
+   */
+  async failDraft(
+    boardId: string,
+    taskId: string,
+    message: string,
+  ): Promise<void> {
+    const task = await this.taskRepo.findOne({ where: { id: taskId } });
+    if (!task) return;
+    task.draftStatus = 'failed';
+    task.draftError = message;
+    await this.publishTaskUpdate(boardId, await this.taskRepo.save(task));
+  }
+
+  /**
+   * Takes a failed draft's banner off the card, leaving an ordinary task.
+   *
+   * Dismissing rather than retrying: the note is still the title, so the card
+   * is usable as it stands, and whoever filed it can rewrite it by hand or
+   * delete it. There is nothing here that needs the agent to be asked again.
+   */
+  async dismissDraftError(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    userId: string,
+  ): Promise<TaskView> {
+    await this.findBoard(projectId, boardId, userId);
+    const task = await this.findTask(boardId, taskId);
+    task.draftStatus = null;
+    task.draftError = null;
+    return this.publishTaskUpdate(boardId, await this.taskRepo.save(task));
+  }
+
   async moveTask(
     projectId: string,
     boardId: string,
@@ -1854,16 +2040,14 @@ export class KanbanService implements OnModuleInit {
       return saved;
     });
 
-    const [task] = await this.toTaskViews([edited]);
+    // Counted, not bare: settling a question is exactly the write that should
+    // take one off the card's marker, and a payload without the count would
+    // leave the board claiming the question is still open.
+    const task = await this.publishTaskUpdate(boardId, edited);
     const comment = await this.loadCommentView(commentId);
 
     // Everyone with the card open is looking at both the body and the thread,
     // and only one of the two arriving is worse than neither.
-    this.realtime.publishToBoard(boardId, {
-      type: 'task.updated',
-      taskId,
-      task,
-    });
     this.realtime.publishToBoard(boardId, {
       type: 'comment.updated',
       taskId,

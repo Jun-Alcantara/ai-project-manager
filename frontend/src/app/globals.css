@@ -372,3 +372,48 @@ body {
   color: var(--accent);
   text-decoration: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * A line of text with a highlight travelling along it, for work that is
+ * happening right now and has no progress to report.
+ *
+ * A spinner says "busy"; this says "being written", which is what a card
+ * waiting on its draft is doing. The sweep runs through the text itself
+ * rather than beside it, so it reads at the size a card title does — where a
+ * spinner would be a dot nobody notices.
+ *
+ * `background-clip: text` needs a background wider than the box to have
+ * anything to travel, hence the 200% size and the -200% end position.
+ * ------------------------------------------------------------------------- */
+@keyframes text-shimmer-sweep {
+  to {
+    background-position: -200% center;
+  }
+}
+
+.text-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-muted, #8b8b90) 0%,
+    var(--color-muted, #8b8b90) 40%,
+    var(--color-accent, #7c3aed) 50%,
+    var(--color-muted, #8b8b90) 60%,
+    var(--color-muted, #8b8b90) 100%
+  );
+  background-size: 200% auto;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: text-shimmer-sweep 2.2s linear infinite;
+}
+
+/* Honours a reader who has asked the system for less movement: the text stays
+   put and simply reads in the accent colour. */
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer {
+    animation: none;
+    background: none;
+    color: var(--color-accent, #7c3aed);
+    -webkit-text-fill-color: currentColor;
+  }
+}

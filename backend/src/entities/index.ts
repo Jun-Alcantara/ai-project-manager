@@ -1,9 +1,5 @@
 export { User } from './user.entity';
-export {
-  Role,
-  SUPER_ADMIN_ROLE_KEY,
-  DEVELOPER_ROLE_KEY,
-} from './role.entity';
+export { Role, SUPER_ADMIN_ROLE_KEY, DEVELOPER_ROLE_KEY } from './role.entity';
 export { GitAccount, type GitProviderKey } from './git-account.entity';
 export { Repository } from './repository.entity';
 export { Project } from './project.entity';
@@ -19,7 +15,7 @@ export { Agent } from './agent.entity';
 export { ToolCall } from './tool-call.entity';
 export { KanbanBoard } from './kanban-board.entity';
 export { KanbanColumn } from './kanban-column.entity';
-export { KanbanTask } from './kanban-task.entity';
+export { KanbanTask, type KanbanTaskDraftStatus } from './kanban-task.entity';
 export {
   KanbanTaskComment,
   type KanbanTaskCommentKind,

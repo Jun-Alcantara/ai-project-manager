@@ -12,6 +12,9 @@ import { KanbanBoard } from './kanban-board.entity';
 import { KanbanColumn } from './kanban-column.entity';
 import { User } from './user.entity';
 
+/** See `KanbanTask.draftStatus`. */
+export type KanbanTaskDraftStatus = 'drafting' | 'failed';
+
 @Entity('kanban_tasks')
 export class KanbanTask {
   @PrimaryGeneratedColumn('uuid')
@@ -160,6 +163,26 @@ export class KanbanTask {
    */
   @Column({ type: 'varchar', nullable: true })
   createdByAgentName: string | null;
+
+  /**
+   * Where an AI draft of this card has got to.
+   *
+   * `drafting` means the card exists but the agent is still writing it — the
+   * board shows the run in place of the title rather than a card titled with
+   * the raw note. `failed` means the run did not finish, and the card is left
+   * as the ordinary one it already was: the note is still its title, so
+   * nothing the person typed is lost. Null is every card that is not waiting
+   * on a draft, which is almost all of them.
+   *
+   * A run lives in this process, so nothing can still be drafting after a
+   * restart — `KanbanService.onModuleInit` clears any row left behind by one.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  draftStatus: KanbanTaskDraftStatus | null;
+
+  /** Why the run failed, shown on the card. Null unless `draftStatus` is `failed`. */
+  @Column({ type: 'text', nullable: true })
+  draftError: string | null;
 
   @Column({ type: 'double precision' })
   position: number;
