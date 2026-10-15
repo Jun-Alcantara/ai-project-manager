@@ -490,6 +490,59 @@ export interface KanbanBoardDetail extends KanbanBoard {
   tags: KanbanTag[];
 }
 
+/**
+ * One card on the project-wide list.
+ *
+ * The three bodies and their three block documents are left off: a row renders
+ * none of them and only ever asks whether a description exists, which is what
+ * `hasDescription` answers. Across every card on every board that is most of
+ * the payload.
+ */
+export type KanbanTaskSummary = Omit<
+  KanbanTask,
+  | "description"
+  | "descriptionJson"
+  | "technicalNotes"
+  | "technicalNotesJson"
+  | "acceptanceCriteria"
+  | "acceptanceCriteriaJson"
+> & {
+  hasDescription: boolean;
+};
+
+/**
+ * Either shape a task row is given. The board sends whole tasks; the project
+ * list sends summaries. The row reads nothing that is not on both.
+ */
+export type TaskRowTask = KanbanTask | KanbanTaskSummary;
+
+export interface KanbanOverviewBoard extends KanbanBoard {
+  /** In `position` order — the board's own workflow, left to right. */
+  columns: KanbanColumn[];
+  /** Every tag the board defines, in name order. */
+  tags: KanbanTag[];
+}
+
+/**
+ * A whole project's kanban in one payload. Tasks are flat rather than nested
+ * inside their column: this screen groups them five other ways too.
+ */
+export interface KanbanOverview {
+  boards: KanbanOverviewBoard[];
+  /** Top-level cards only. Subtasks are counted on their parent, not sent. */
+  tasks: KanbanTaskSummary[];
+}
+
+/** What a transfer actually did, as opposed to what the dialog forecast. */
+export interface KanbanTransferResult {
+  task: KanbanTask;
+  /** Tag names re-applied from the destination board's own vocabulary. */
+  tagsMatched: string[];
+  /** Tag names the destination board does not define, so they were dropped. */
+  tagsDropped: string[];
+  subtasksMoved: number;
+}
+
 /** `error` marks a note the AI left about why it could not answer. */
 export type KanbanCommentKind = "message" | "error" | "open_question";
 
@@ -1207,6 +1260,17 @@ export const api = {
       );
     },
 
+    /**
+     * The whole project's kanban in one request — every board with its columns
+     * and tags, and every top-level card across all of them. What the kanban
+     * home reads instead of one board request per board.
+     */
+    getKanbanOverview(projectId: string) {
+      return request<KanbanOverview>(
+        `/api/projects/${projectId}/kanban/overview`,
+      );
+    },
+
     updateKanbanBoard(
       projectId: string,
       boardId: string,
@@ -1440,6 +1504,28 @@ export const api = {
     ) {
       return request<KanbanTask>(
         `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/move`,
+        { method: "PATCH", body: JSON.stringify(data) },
+      );
+    },
+
+    /**
+     * Moves a card to a different board in the same project. `boardId` is the
+     * board it is on now — a separate call from `moveKanbanTask`, which only
+     * ever reorders a card within the board it already lives on.
+     */
+    transferKanbanTask(
+      projectId: string,
+      boardId: string,
+      taskId: string,
+      data: {
+        toBoardId: string;
+        toColumnId: string;
+        /** What happens to tags the destination board does not define. */
+        tagMode?: "match" | "drop";
+      },
+    ) {
+      return request<KanbanTransferResult>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/tasks/${taskId}/transfer`,
         { method: "PATCH", body: JSON.stringify(data) },
       );
     },
