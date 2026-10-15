@@ -20,6 +20,8 @@ import {
 import { KanbanTaskAssignee } from '../entities/kanban-task-assignee.entity';
 import { KanbanTag } from '../entities/kanban-tag.entity';
 import { KanbanTaskTag } from '../entities/kanban-task-tag.entity';
+import { Notification } from '../entities/notification.entity';
+import { TaskEmbeddingChunk } from '../entities/task-embedding-chunk.entity';
 import { ProjectsService } from '../projects/projects.service';
 import {
   applyBodyEdits,
@@ -41,6 +43,7 @@ import {
   CreateTaskDto,
   UpdateTaskDto,
   MoveTaskDto,
+  TransferTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
   OpenQuestionDto,
@@ -181,6 +184,63 @@ export interface BoardWithContent extends KanbanBoard {
    * the Manage Tags dialog edits, and both want the unused ones too.
    */
   tags: KanbanTag[];
+}
+
+/**
+ * The six body fields a list never renders.
+ *
+ * `TaskView` carries all of them on every row because it is `Omit<KanbanTask,
+ * …>` over the whole entity. One card's three bodies and their three block
+ * documents dwarf everything else on it, and a project-wide read multiplies
+ * that by every card in every board — so the overview sends the one thing the
+ * list actually asks of them, which is whether a description exists at all.
+ */
+const OVERVIEW_OMITTED_BODIES = [
+  'description',
+  'descriptionJson',
+  'technicalNotes',
+  'technicalNotesJson',
+  'acceptanceCriteria',
+  'acceptanceCriteriaJson',
+] as const;
+
+/** One card on the project-wide list: everything but the bodies. */
+export type ProjectTaskSummary = Omit<
+  TaskWithSubtaskCount,
+  (typeof OVERVIEW_OMITTED_BODIES)[number]
+> & {
+  /** Whether the card has a description, which is all the row shows of it. */
+  hasDescription: boolean;
+};
+
+export interface ProjectOverviewBoard extends KanbanBoard {
+  /** In `position` order — the board's own workflow, left to right. */
+  columns: KanbanColumn[];
+  /** Every tag the board defines, in name order. */
+  tags: KanbanTag[];
+}
+
+/**
+ * A whole project's kanban in one payload.
+ *
+ * Tasks are flat rather than nested inside their column: the screen that reads
+ * this groups them by board, status, assignee, tag or due date, and only one of
+ * those five is the nesting a board uses.
+ */
+export interface ProjectOverview {
+  boards: ProjectOverviewBoard[];
+  /** Top-level cards only, across every board. Subtasks are counted, not sent. */
+  tasks: ProjectTaskSummary[];
+}
+
+/** What a transfer actually did, as opposed to what the dialog forecast. */
+export interface TransferResult {
+  task: TaskView;
+  /** Tag names re-applied from the destination board's own vocabulary. */
+  tagsMatched: string[];
+  /** Tag names the destination board does not define, so they were dropped. */
+  tagsDropped: string[];
+  subtasksMoved: number;
 }
 
 export interface TaskAncestor {
@@ -937,8 +997,82 @@ export class KanbanService implements OnModuleInit {
           (task) => task.columnId === column.id && !task.parentTaskId,
         ),
       })),
-      tags: await this.listTags(projectId, boardId, userId),
+      // Read straight from the repository rather than through `listTags`, which
+      // would call `findBoard` a second time — the project, the membership and
+      // the board, all looked up again on the most-visited route in the module.
+      tags: await this.tagRepo.find({
+        where: { boardId },
+        order: { name: 'ASC' },
+      }),
     };
+  }
+
+  /**
+   * Every board, column, tag and top-level card in one project, in one request.
+   *
+   * The alternative is one `getBoard` per board, and each of those pays the
+   * project + membership + board lookup on top of its own four reads — so the
+   * cost of a project kanban home would climb with the number of boards on a
+   * screen that exists precisely to show all of them at once. This is a fixed
+   * five reads however many boards there are.
+   */
+  async getProjectOverview(
+    projectId: string,
+    userId: string,
+  ): Promise<ProjectOverview> {
+    // The one membership check the whole payload rests on, same as
+    // `listProjectTasks`: every board below is filtered to this project.
+    await this.projectsService.findOne(projectId, userId);
+
+    const boards = await this.boardRepo.find({
+      where: { projectId },
+      order: { createdAt: 'ASC' },
+    });
+    if (boards.length === 0) return { boards: [], tasks: [] };
+
+    const boardIds = boards.map((board) => board.id);
+    const [columns, tags, tasks] = await Promise.all([
+      this.columnRepo.find({
+        where: { boardId: In(boardIds) },
+        order: { position: 'ASC' },
+      }),
+      this.tagRepo.find({
+        where: { boardId: In(boardIds) },
+        order: { name: 'ASC' },
+      }),
+      this.taskRepo.find({
+        where: { boardId: In(boardIds) },
+        order: { position: 'ASC' },
+      }),
+    ]);
+
+    // Counted against the whole set, subtasks included: `withSubtaskCounts`
+    // derives how many children a card has from the array it is handed, so
+    // filtering the subtasks out first would report every count as zero. Filter
+    // after, exactly as `getBoard` does — and for the same reason there is no
+    // `take()` anywhere in here, since a cut that lands between a parent and a
+    // child would undercount it silently.
+    const counted = await this.withSubtaskCounts(tasks);
+
+    return {
+      boards: boards.map((board) => ({
+        ...board,
+        columns: columns.filter((column) => column.boardId === board.id),
+        tags: tags.filter((tag) => tag.boardId === board.id),
+      })),
+      tasks: counted
+        .filter((task) => !task.parentTaskId)
+        .map((task) => this.toProjectTaskSummary(task)),
+    };
+  }
+
+  /** Drops the bodies and keeps the one bit of them a row renders. */
+  private toProjectTaskSummary(task: TaskWithSubtaskCount): ProjectTaskSummary {
+    const summary = { ...task, hasDescription: !!task.description };
+    for (const field of OVERVIEW_OMITTED_BODIES) {
+      delete (summary as Partial<TaskWithSubtaskCount>)[field];
+    }
+    return summary;
   }
 
   /**
@@ -1494,6 +1628,213 @@ export class KanbanService implements OnModuleInit {
       );
     }
     return saved;
+  }
+
+  /**
+   * Moves a card to a different board in the same project.
+   *
+   * Its own verb rather than a wider `moveTask`, because almost nothing about
+   * a card is board-scoped and the few things that are all have to change
+   * together: the card's own `boardId` and `columnId`, every subtask's, the
+   * denormalised `boardId` on its notifications and on its embedding chunks,
+   * and its tags, which are defined per board and so cannot travel as-is.
+   * Getting any one of those wrong leaves a card that renders on neither
+   * board, which is why the whole thing is one transaction.
+   */
+  async transferTask(
+    projectId: string,
+    boardId: string,
+    taskId: string,
+    dto: TransferTaskDto,
+    userId: string,
+  ): Promise<TransferResult> {
+    await this.findBoard(projectId, boardId, userId);
+    // Doubles as the concurrency check: once a transfer has committed the card
+    // is not on the source board any more, so a second one racing it 404s here
+    // rather than moving it twice.
+    const task = await this.findTask(boardId, taskId);
+
+    if (task.parentTaskId) {
+      throw new BadRequestException(
+        'Move the parent task — subtasks travel with it.',
+      );
+    }
+    if (dto.toBoardId === boardId) {
+      throw new BadRequestException(
+        'That task is already on this board. Drag it to reorder it.',
+      );
+    }
+
+    // Same project only. The reference is minted from the project's own
+    // sequence and assignees are validated against project membership, so a
+    // cross-project move would have to renumber the card and strip its people.
+    await this.findBoardByProject(dto.toBoardId, projectId);
+    await this.findColumnByBoard(dto.toColumnId, dto.toBoardId);
+
+    const fromColumnId = task.columnId;
+    const position = await this.nextTaskPosition(dto.toColumnId);
+    const tagsMatched: string[] = [];
+    const tagsDropped: string[] = [];
+    let subtasksMoved = 0;
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      // Same reason `patch_task_body` locks: two transfers reading the same row
+      // would each compute a valid move and the second would silently win.
+      const locked = await manager.findOne(KanbanTask, {
+        where: { id: taskId, boardId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException('Task not found');
+      }
+
+      locked.boardId = dto.toBoardId;
+      locked.columnId = dto.toColumnId;
+      locked.position = position;
+      const moved = await manager.save(locked);
+
+      const descendants = await manager.find(KanbanTask, {
+        where: { parentTaskId: taskId },
+      });
+      subtasksMoved = descendants.length;
+      if (descendants.length > 0) {
+        // `columnId` has to be repointed even though a subtask never renders in
+        // a column: it is a live foreign key cascading from the *source*
+        // board's column, so leaving it would delete the subtask along with a
+        // column on a board the card no longer lives on.
+        //
+        // `position` is deliberately left alone. A subtask's rank orders it
+        // inside its parent and never takes part in column ordering —
+        // `nextSubtaskPosition` reads by `parentTaskId` while
+        // `nextTaskPosition` filters `parentTaskId: IsNull()` — so re-appending
+        // one would scramble the parent's subtask list for nothing.
+        await manager.update(
+          KanbanTask,
+          { parentTaskId: taskId },
+          { boardId: dto.toBoardId, columnId: dto.toColumnId },
+        );
+      }
+
+      const allIds = [taskId, ...descendants.map((child) => child.id)];
+
+      // Tags are board-scoped, so none of the card's own survive the move. The
+      // destination's identically-named tags are applied in their place and
+      // anything it does not define is dropped — nothing is created over there,
+      // which would quietly add to another board's vocabulary.
+      const wornRows = await manager.find(KanbanTaskTag, {
+        where: { taskId: In(allIds) },
+      });
+      const wornTagIds = [...new Set(wornRows.map((row) => row.tagId))];
+      const wornTags =
+        wornTagIds.length > 0
+          ? await manager.find(KanbanTag, { where: { id: In(wornTagIds) } })
+          : [];
+      const destinationTags =
+        dto.tagMode === 'drop'
+          ? []
+          : await manager.find(KanbanTag, {
+              where: { boardId: dto.toBoardId },
+            });
+      const destinationByName = new Map(
+        destinationTags.map((tag) => [tag.name.trim().toLowerCase(), tag]),
+      );
+      const replacementByTagId = new Map<string, KanbanTag>();
+      for (const tag of wornTags) {
+        const match = destinationByName.get(tag.name.trim().toLowerCase());
+        if (match) {
+          replacementByTagId.set(tag.id, match);
+          if (!tagsMatched.includes(tag.name)) tagsMatched.push(tag.name);
+        } else if (!tagsDropped.includes(tag.name)) {
+          tagsDropped.push(tag.name);
+        }
+      }
+
+      if (wornRows.length > 0) {
+        // Delete-then-insert, like `setTags`: the lists are tiny and a diff
+        // buys nothing but a chance to get it wrong.
+        await manager.delete(KanbanTaskTag, { taskId: In(allIds) });
+        const replacements = wornRows
+          .map((row) => ({
+            taskId: row.taskId,
+            tagId: replacementByTagId.get(row.tagId)?.id,
+          }))
+          .filter(
+            (row): row is { taskId: string; tagId: string } => !!row.tagId,
+          );
+        const unique = new Map(
+          replacements.map((row) => [`${row.taskId}:${row.tagId}`, row]),
+        );
+        if (unique.size > 0) {
+          await manager.insert(KanbanTaskTag, [...unique.values()]);
+        }
+      }
+
+      // Both of these denormalise `boardId`. An inbox notice left pointing at
+      // the old board links to a card the server will not find there, and a
+      // board-filtered semantic search would keep turning the card up under
+      // the board it has left.
+      await manager.update(
+        Notification,
+        { taskId: In(allIds) },
+        { boardId: dto.toBoardId },
+      );
+      await manager.update(
+        TaskEmbeddingChunk,
+        { taskId: In(allIds) },
+        { boardId: dto.toBoardId },
+      );
+
+      return moved;
+    });
+
+    // Belt and braces: every tag inserted above came from the destination
+    // board's own rows, so this can only fail if something else wrote in
+    // between — and a card wearing another board's tag is unremovable from the
+    // dialog that would have to remove it.
+    const appliedTagIds = await this.taskTagRepo.find({ where: { taskId } });
+    await this.assertTagsAllowed(
+      dto.toBoardId,
+      appliedTagIds.map((row) => row.tagId),
+    );
+
+    // Each notice under its own catch: the write has already landed, and a
+    // failure to announce it must not read to the caller as a failure to move.
+    await this.announceStatusChange(
+      projectId,
+      dto.toBoardId,
+      saved,
+      fromColumnId,
+      dto.toColumnId,
+      userId,
+    );
+    let view: TaskView;
+    try {
+      view = await this.publishTaskUpdate(dto.toBoardId, saved);
+    } catch (err) {
+      this.logger.warn(
+        `Could not announce the transfer of task ${taskId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      view = (await this.toTaskViews([saved]))[0];
+    }
+    try {
+      // Without this the source board keeps showing a card that 404s on every
+      // interaction, since `findTask` matches on `{ id, boardId }`.
+      this.realtime.publishToBoard(boardId, {
+        type: 'task.removed',
+        taskId,
+        toBoardId: dto.toBoardId,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not announce the removal of task ${taskId} from board ${boardId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+
+    return { task: view, tagsMatched, tagsDropped, subtasksMoved };
   }
 
   async removeTask(

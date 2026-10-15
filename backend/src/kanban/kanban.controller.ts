@@ -28,6 +28,7 @@ import {
   CreateTaskDto,
   UpdateTaskDto,
   MoveTaskDto,
+  TransferTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
 } from './dto/kanban.dto';
@@ -66,6 +67,22 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.listProjectTasks(projectId, req.user.id);
+  }
+
+  /**
+   * The whole project's kanban in one payload — every board with its columns
+   * and tags, and every top-level card across all of them. What the project
+   * kanban home reads instead of one board request per board.
+   *
+   * `overview` is a literal segment and cannot shadow `boards` or `tasks`, so
+   * it sits here with the other non-board routes.
+   */
+  @Get('overview')
+  getProjectOverview(
+    @Param('projectId') projectId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.getProjectOverview(projectId, req.user.id);
   }
 
   @Get('boards')
@@ -250,6 +267,29 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.moveTask(
+      projectId,
+      boardId,
+      taskId,
+      dto,
+      req.user.id,
+    );
+  }
+
+  /**
+   * Moves a card to a different board in the same project. Beside `/move` so
+   * the difference between reordering a card and rehoming it is visible to the
+   * next reader: a move stays on one board, a transfer rewrites everything on
+   * the card that names one.
+   */
+  @Patch('boards/:boardId/tasks/:taskId/transfer')
+  transferTask(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Param('taskId') taskId: string,
+    @Body() dto: TransferTaskDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.transferTask(
       projectId,
       boardId,
       taskId,

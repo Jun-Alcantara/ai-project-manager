@@ -23,6 +23,21 @@ export type BoardEvent =
    */
   | { type: 'task.updated'; taskId: string; task: TaskWithSubtaskCount }
   /**
+   * This card is no longer on this board — transferred away, or deleted.
+   *
+   * `task.updated` cannot say this: its payload is the board's shape of a card,
+   * and a card that has left has nothing on this board to count against, so it
+   * would arrive with every count zeroed. A row left behind is worse still —
+   * the server looks a task up by `{ id, boardId }`, so every interaction with
+   * it would 404.
+   *
+   * `toBoardId` is where it went, or null when it went nowhere.
+   *
+   * Note the frontend hand-mirrors this union in the board client rather than
+   * importing it; a member added here has to be added there too.
+   */
+  | { type: 'task.removed'; taskId: string; toBoardId: string | null }
+  /**
    * An AI run starting and stopping. Broadcast rather than kept on the client
    * that asked, so a second reader sees "a reply is coming" too, and so the
    * person who asked still sees it after a reload.
