@@ -16,6 +16,7 @@ The component showcase lives at `frontend/src/app/component-showcase/` and cover
 | `feedback` | Feedback | Alerts, progress and loading indicators |
 | `navigation` | Navigation | Tabs and accordions for organizing content |
 | `tables` | Tables | Structured data with sorting and selection |
+| `kanban` | Kanban | Board columns, task cards, flow bars, stat tiles, board summary cards, filter popovers and search fields |
 
 ## Workflow
 
@@ -34,4 +35,7 @@ The component showcase lives at `frontend/src/app/component-showcase/` and cover
 1. Create a new section component in `frontend/src/components/component-showcase/`.
 2. Add an entry to `sections` in `frontend/src/components/component-showcase/sections-data.ts`.
 3. Register the section component in `frontend/src/app/component-showcase/page.tsx`.
-4. The component is then available for use across the app.
+4. Add the section to the table above — it is the index agents read before they open the showcase, and a section missing from it is a section nobody finds.
+5. The component is then available for use across the app.
+
+If the component belongs to a section that already exists, add a `<Block>` to that section instead of creating a new one.
