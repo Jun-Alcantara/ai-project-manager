@@ -237,32 +237,6 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
     );
   }
 
-  const statusIcon = (status: CloneJobStatus) => {
-    switch (status) {
-      case "pending":
-        return <ClockIcon className="size-4 text-muted" />;
-      case "cloning":
-        return <Spinner size="sm" />;
-      case "cloned":
-        return <CheckCircleIcon className="size-4 text-success" />;
-      case "failed":
-        return <ExclamationCircleIcon className="size-4 text-danger" />;
-    }
-  };
-
-  const statusColor = (status: CloneJobStatus) => {
-    switch (status) {
-      case "cloned":
-        return "bg-success/10 text-success border-success/20";
-      case "failed":
-        return "bg-danger/10 text-danger border-danger/20";
-      case "cloning":
-        return "bg-accent/10 text-accent border-accent/20";
-      default:
-        return "bg-surface-secondary text-muted border-border";
-    }
-  };
-
   const isRunning = sessionStatus === "running";
   const hasLogs = jobs.some(
     (j) => j.log.length > 0 || j.status === "cloning",
@@ -340,15 +314,11 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
               className="overflow-hidden rounded-lg border border-border"
             >
               <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 bg-surface-secondary/50">
-                {statusIcon(job.status)}
+                <CloneStatusIcon status={job.status} />
                 <span className="text-sm font-medium text-foreground">
                   {roleLabel[job.role] ?? job.role}: {job.repoName}
                 </span>
-                <span
-                  className={`ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs ${statusColor(job.status)}`}
-                >
-                  {job.status}
-                </span>
+                <CloneStatusBadge status={job.status} />
               </div>
               <div
                 ref={(el) => {
@@ -356,23 +326,90 @@ export function CloneProgress({ projectId, links }: CloneProgressProps) {
                 }}
                 className="max-h-48 overflow-auto bg-surface-secondary/30 p-4"
               >
-                {job.log.length > 0 ? (
-                  <pre className="font-mono text-xs text-muted leading-relaxed whitespace-pre-wrap break-all">
-                    {job.log.join("\n")}
-                  </pre>
-                ) : job.status === "cloning" ? (
-                  <p className="text-xs text-muted">Waiting for output...</p>
-                ) : null}
-                {job.status === "failed" && job.error && (
-                  <p className="mt-2 font-mono text-xs text-danger">
-                    {job.error}
-                  </p>
-                )}
+                <CloneLogBody
+                  status={job.status}
+                  log={job.log}
+                  error={job.error}
+                />
               </div>
             </div>
           ))}
         </Card.Content>
       )}
     </Card>
+  );
+}
+
+/*
+ * The per-repository pieces, shared with the board clone in the board
+ * repositories modal so both clones read the same.
+ */
+
+export function CloneStatusIcon({ status }: { status: CloneJobStatus }) {
+  switch (status) {
+    case "pending":
+      return <ClockIcon aria-hidden="true" className="size-4 text-muted" />;
+    case "cloning":
+      return <Spinner size="sm" />;
+    case "cloned":
+      return (
+        <CheckCircleIcon aria-hidden="true" className="size-4 text-success" />
+      );
+    case "failed":
+      return (
+        <ExclamationCircleIcon
+          aria-hidden="true"
+          className="size-4 text-danger"
+        />
+      );
+  }
+}
+
+function cloneStatusColor(status: CloneJobStatus): string {
+  switch (status) {
+    case "cloned":
+      return "bg-success/10 text-success border-success/20";
+    case "failed":
+      return "bg-danger/10 text-danger border-danger/20";
+    case "cloning":
+      return "bg-accent/10 text-accent border-accent/20";
+    default:
+      return "bg-surface-secondary text-muted border-border";
+  }
+}
+
+export function CloneStatusBadge({ status }: { status: CloneJobStatus }) {
+  return (
+    <span
+      className={`ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs ${cloneStatusColor(status)}`}
+    >
+      {status}
+    </span>
+  );
+}
+
+/** The log lines of one repository's clone, and its error once it failed. */
+export function CloneLogBody({
+  status,
+  log,
+  error,
+}: {
+  status: CloneJobStatus;
+  log: string[];
+  error: string | null;
+}) {
+  return (
+    <>
+      {log.length > 0 ? (
+        <pre className="font-mono text-xs text-muted leading-relaxed whitespace-pre-wrap break-all">
+          {log.join("\n")}
+        </pre>
+      ) : status === "cloning" ? (
+        <p className="text-xs text-muted">Waiting for output...</p>
+      ) : null}
+      {status === "failed" && error && (
+        <p className="mt-2 font-mono text-xs text-danger">{error}</p>
+      )}
+    </>
   );
 }

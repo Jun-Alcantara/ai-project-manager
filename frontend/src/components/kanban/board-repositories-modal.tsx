@@ -28,6 +28,8 @@ import {
   type GitProviderKey,
   type Repository,
 } from "@/lib/api";
+import type { BoardCloneHandle } from "@/hooks/use-board-clone";
+import { BoardCloneSection } from "@/components/kanban/board-clone-section";
 
 const PROVIDER_LABELS: Record<GitProviderKey, string> = {
   github: "GitHub",
@@ -50,6 +52,11 @@ interface BoardRepositoriesModalProps {
    * Admin. The backend is the real gate; this only decides what to offer.
    */
   canEdit: boolean;
+  /**
+   * The board's clone, owned by the board page so its header can show the
+   * same status. Its stream should be live while this modal is open.
+   */
+  clone: BoardCloneHandle;
 }
 
 function errorMessage(err: unknown, fallback: string): string {
@@ -78,6 +85,7 @@ export function BoardRepositoriesModal({
   projectId,
   boardId,
   canEdit,
+  clone,
 }: BoardRepositoriesModalProps) {
   // What the board links right now, and the edited copy. Repositories are kept
   // whole rather than as ids: a link copied from another owner's account is
@@ -102,6 +110,8 @@ export function BoardRepositoriesModal({
   const [submitting, setSubmitting] = useState(false);
 
   const editable = canEdit && !forbidden && !loadFailed;
+  // Stable (a useCallback in the hook), so it can sit in the open effect's deps.
+  const refreshClone = clone.refresh;
 
   // Accounts whose repositories were already asked for, so reopening the modal
   // or switching back to an account does not fetch the list again.
@@ -156,6 +166,9 @@ export function BoardRepositoriesModal({
     setDraft([]);
     setSearch("");
     setIsLoading(true);
+    // A clone another owner started since the page loaded sends nothing to a
+    // closed modal, so the status is read again too.
+    void refreshClone();
 
     api.projects
       .getBoardRepositories(projectId, boardId)
@@ -198,7 +211,7 @@ export function BoardRepositoriesModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, projectId, boardId, canEdit, selectAccount]);
+  }, [isOpen, projectId, boardId, canEdit, selectAccount, refreshClone]);
 
   const draftIds = useMemo(() => new Set(draft.map((r) => r.id)), [draft]);
   const repoState = accountId ? reposByAccount[accountId] : undefined;
@@ -235,9 +248,20 @@ export function BoardRepositoriesModal({
         draft.map((repo) => repo.id),
       );
       const repos = links.map((link) => link.repository);
+      // The backend re-clones only when the set of repositories changed, not
+      // when they were only reordered. Then the modal stays open to show the
+      // clone it just started (or the folder it removed).
+      const before = new Set(saved.map((repo) => repo.id));
+      const setChanged =
+        repos.length !== before.size ||
+        repos.some((repo) => !before.has(repo.id));
       setSaved(repos);
       setDraft(repos);
-      onClose();
+      if (setChanged) {
+        clone.expectChange(repos.length > 0);
+      } else {
+        onClose();
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) setForbidden(true);
       setError(errorMessage(err, "Failed to save repositories"));
@@ -346,6 +370,15 @@ export function BoardRepositoriesModal({
                   </div>
                 ))}
               </div>
+            )}
+
+            {!isLoading && !loadFailed && (
+              <BoardCloneSection
+                clone={clone}
+                canControl={canEdit && !forbidden}
+                hasRepositories={saved.length > 0}
+                isDirty={isDirty}
+              />
             )}
 
             {editable && !isLoading && (
@@ -463,7 +496,9 @@ export function BoardRepositoriesModal({
                   variant="secondary"
                   isDisabled={submitting}
                 >
-                  Cancel
+                  {/* Nothing to discard once saved; the modal may stay open
+                      after a save to show the clone it started. */}
+                  {isDirty ? "Cancel" : "Close"}
                 </Button>
                 <Button
                   variant="primary"

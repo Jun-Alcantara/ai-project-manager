@@ -542,6 +542,48 @@ export interface BoardRepository {
   repository: Repository;
 }
 
+/** `none` when the board has never been cloned, or its clone was deleted. */
+export type BoardCloneStatus = CloneSessionStatus | "none";
+
+/** One linked repository inside a board clone. */
+export interface BoardCloneRepo {
+  repositoryId: string;
+  fullName: string;
+  /** The folder under the board workspace this repository is cloned into. */
+  folder: string;
+  status: CloneJobStatus;
+  error: string | null;
+  /** The branch checked out after a successful clone. */
+  branch: string | null;
+}
+
+/**
+ * A board's clone, as `GET .../clone/status` returns it. Log lines are not
+ * here; they only arrive over the stream.
+ */
+export interface BoardCloneState {
+  boardId: string;
+  status: BoardCloneStatus;
+  /** True when at least one repository folder is on disk. */
+  existsOnDisk: boolean;
+  startTime: string | null;
+  endTime: string | null;
+  repos: BoardCloneRepo[];
+}
+
+/** The frames `GET .../clone/stream` sends; `type` is also the SSE event name. */
+export type BoardCloneEvent =
+  | { type: "log"; folder: string; line: string }
+  | {
+      type: "repo-status";
+      folder: string;
+      repositoryId: string;
+      status: CloneJobStatus;
+      error: string | null;
+    }
+  | { type: "session-status"; status: CloneSessionStatus }
+  | { type: "done"; status: CloneSessionStatus };
+
 /**
  * A whole project's kanban in one payload. Tasks are flat rather than nested
  * inside their column: this screen groups them five other ways too.
@@ -1328,6 +1370,43 @@ export const api = {
         `/api/projects/${projectId}/kanban/boards/${boardId}/repositories`,
         { method: "PUT", body: JSON.stringify({ repositoryIds }) },
       );
+    },
+
+    /**
+     * Starts a fresh clone of every repository the board links, replacing
+     * any clone already on disk. Owner-only; 400 when it links none. Returns
+     * once the clone has started — progress comes over the stream.
+     */
+    startBoardClone(projectId: string, boardId: string) {
+      return request<BoardCloneState>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/clone`,
+        { method: "POST" },
+      );
+    },
+
+    /** Any project member may read a board's clone status. */
+    getBoardCloneStatus(projectId: string, boardId: string) {
+      return request<BoardCloneState>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/clone/status`,
+      );
+    },
+
+    /** Owner-only. `cancelled` is false when nothing was running. */
+    cancelBoardClone(projectId: string, boardId: string) {
+      return request<{ cancelled: boolean }>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/clone/cancel`,
+        { method: "POST" },
+      );
+    },
+
+    /**
+     * The board clone's SSE stream. The token rides in the query string
+     * because the stream is read without an Authorization header. It replays
+     * the current state on connect, then stays open across later clones.
+     */
+    getBoardCloneStreamUrl(projectId: string, boardId: string): string {
+      const token = getToken();
+      return `${API_BASE}/api/projects/${projectId}/kanban/boards/${boardId}/clone/stream?token=${encodeURIComponent(token ?? "")}`;
     },
 
     createKanbanColumn(

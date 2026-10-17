@@ -19,6 +19,7 @@ import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { SetProjectRepositoriesDto } from './dto/set-project-repositories.dto';
 import { RolesService } from '../roles/roles.service';
+import { BoardWorkspaces } from './board-workspaces';
 
 @Injectable()
 export class ProjectsService implements OnModuleInit {
@@ -34,6 +35,7 @@ export class ProjectsService implements OnModuleInit {
     @InjectRepository(ProjectMember)
     private readonly memberRepo: Repository<ProjectMember>,
     private readonly rolesService: RolesService,
+    private readonly boardClone: BoardWorkspaces,
   ) {}
 
   /**
@@ -157,7 +159,20 @@ export class ProjectsService implements OnModuleInit {
 
   async remove(id: string, userId: string): Promise<void> {
     const project = await this.findOneAsOwner(id, userId);
+    // Read before the delete — the boards cascade away with the project.
+    let boardIds: string[] = [];
+    try {
+      boardIds = await this.boardClone.boardIdsForProject(id);
+    } catch (error) {
+      this.logger.warn(
+        `Could not list boards of project ${id} for workspace cleanup: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
     await this.projectRepo.remove(project);
+    // Logs its own failures; never throws.
+    await this.boardClone.removeBoardWorkspaces(boardIds);
   }
 
   async getRepositories(

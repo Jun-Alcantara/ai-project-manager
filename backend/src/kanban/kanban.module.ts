@@ -21,6 +21,9 @@ import { TaskPreviewController } from './task-preview.controller';
 import { ShortLinkController } from './short-link.controller';
 import { ShortLinksService } from './short-links.service';
 import { KanbanService } from './kanban.service';
+import { BoardCloneController } from './board-clone.controller';
+import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 
 @Module({
   imports: [
@@ -46,8 +49,21 @@ import { KanbanService } from './kanban.service';
     EmbeddingsModule,
     EventsModule,
     NotificationsModule,
+    // Verifies the `?token=` on the board clone SSE stream.
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        secret: config.get<string>('JWT_SECRET'),
+        signOptions: { expiresIn: '7d' },
+      }),
+    }),
   ],
-  controllers: [KanbanController, TaskPreviewController, ShortLinkController],
+  controllers: [
+    KanbanController,
+    TaskPreviewController,
+    ShortLinkController,
+    BoardCloneController,
+  ],
   providers: [KanbanService, ShortLinksService],
   exports: [KanbanService],
 })

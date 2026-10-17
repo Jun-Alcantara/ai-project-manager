@@ -60,6 +60,8 @@ import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
 import { ManageTagsModal } from "@/components/kanban/manage-tags-modal";
 import { BoardRepositoriesModal } from "@/components/kanban/board-repositories-modal";
+import { BoardCloneIndicator } from "@/components/kanban/board-clone-indicator";
+import { useBoardClone } from "@/hooks/use-board-clone";
 import { useAuth } from "@/contexts/auth-context";
 import { MentionSourcesProvider } from "@/contexts/mention-sources-context";
 import {
@@ -135,6 +137,12 @@ export default function KanbanBoardClient() {
 
   const [isManageTagsOpen, setIsManageTagsOpen] = useState(false);
   const [isRepositoriesOpen, setIsRepositoriesOpen] = useState(false);
+  // Held here rather than in the modal so the header can flag a running or
+  // failed clone too. Its stream is open only while the modal is, or while a
+  // clone runs.
+  const boardClone = useBoardClone(projectId, boardId, {
+    live: isRepositoriesOpen,
+  });
   // Deleting a board happens from inside it. The kanban home lists the work
   // across every board, not the boards themselves — the board list is in the
   // sidebar, which is navigation and no place for a destructive action.
@@ -798,9 +806,15 @@ export default function KanbanBoardClient() {
             <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
             All boards
           </Link>
-          <h1 className="truncate text-2xl font-semibold text-foreground">
-            {board.name}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-2xl font-semibold text-foreground">
+              {board.name}
+            </h1>
+            <BoardCloneIndicator
+              clone={boardClone}
+              onOpen={() => setIsRepositoriesOpen(true)}
+            />
+          </div>
           {board.description && (
             <p className="mt-1 text-sm text-muted">{board.description}</p>
           )}
@@ -1154,6 +1168,7 @@ export default function KanbanBoardClient() {
         projectId={projectId}
         boardId={boardId}
         canEdit={canManageRepositories}
+        clone={boardClone}
       />
 
       <CreateTaskModal

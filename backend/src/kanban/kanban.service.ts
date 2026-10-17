@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
@@ -25,6 +26,7 @@ import { KanbanTaskTag } from '../entities/kanban-task-tag.entity';
 import { Notification } from '../entities/notification.entity';
 import { TaskEmbeddingChunk } from '../entities/task-embedding-chunk.entity';
 import { ProjectsService } from '../projects/projects.service';
+import { BoardWorkspaces } from '../projects/board-workspaces';
 import {
   applyBodyEdits,
   BodyPatchError,
@@ -365,6 +367,9 @@ export class KanbanService implements OnModuleInit {
     private readonly projectsService: ProjectsService,
     private readonly taskEmbeddings: TaskEmbeddingService,
     private readonly dataSource: DataSource,
+    // Last and optional so the specs' positional constructors stay valid.
+    @Optional()
+    private readonly boardClone?: BoardWorkspaces,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -1302,6 +1307,8 @@ export class KanbanService implements OnModuleInit {
   ): Promise<void> {
     const board = await this.findBoard(projectId, boardId, userId);
     await this.boardRepo.remove(board);
+    // Cancels its clone and deletes <base>/boards/<boardId>; logs, never throws.
+    await this.boardClone?.removeBoardWorkspace(boardId);
   }
 
   /** The board's linked repositories, in `position` order. Any member may read. */
@@ -1339,18 +1346,18 @@ export class KanbanService implements OnModuleInit {
 
     const linkRepo = this.dataSource.getRepository(BoardRepository);
     const ids = dto.repositoryIds;
+    const current = await linkRepo.find({
+      select: { repositoryId: true },
+      where: { boardId },
+    });
+    const alreadyLinked = new Set(current.map((link) => link.repositoryId));
     if (ids.length > 0) {
-      const [repositories, current] = await Promise.all([
-        this.dataSource.getRepository(RepoEntity).find({
+      const repositories = await this.dataSource
+        .getRepository(RepoEntity)
+        .find({
           where: { id: In(ids) },
           relations: { gitAccount: true },
-        }),
-        linkRepo.find({
-          select: { repositoryId: true },
-          where: { boardId },
-        }),
-      ]);
-      const alreadyLinked = new Set(current.map((link) => link.repositoryId));
+        });
       for (const id of ids) {
         const repo = repositories.find((r) => r.id === id);
         const allowed =
@@ -1386,6 +1393,27 @@ export class KanbanService implements OnModuleInit {
         );
       }
     });
+
+    // A changed set (membership, not order) re-clones the board in the
+    // background; the owner check above is what `POST .../clone` demands too.
+    // Emptying the set removes the old clone rather than leave it stale.
+    const next = new Set(ids);
+    const changed =
+      next.size !== alreadyLinked.size ||
+      [...next].some((id) => !alreadyLinked.has(id));
+    if (changed && this.boardClone) {
+      if (next.size > 0) {
+        this.boardClone.startClone(projectId, boardId).catch((err) => {
+          this.logger.warn(
+            `Could not start the clone for board ${boardId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        });
+      } else {
+        void this.boardClone.removeBoardWorkspace(boardId);
+      }
+    }
 
     return this.loadBoardRepositories(boardId);
   }

@@ -310,8 +310,18 @@ export class GitService {
    * An authenticated URL for whichever stored repository matches `remoteUrl`,
    * or null when none does. Lets a checked-out workspace fetch without keeping
    * a credential in its `.git/config`.
+   *
+   * The same remote can be stored once per git account that synced it, and
+   * those accounts' credentials are not interchangeable. Pass
+   * `preferRepositoryIds` — the repository rows actually linked to the
+   * workspace — and a match among them wins, so the fetch uses the credential
+   * of the account that owns the linked row rather than whichever user's copy
+   * happens to come first.
    */
-  async authenticatedUrlForRemote(remoteUrl: string): Promise<string | null> {
+  async authenticatedUrlForRemote(
+    remoteUrl: string,
+    preferRepositoryIds?: readonly string[],
+  ): Promise<string | null> {
     const wanted = normalizeGitRemote(remoteUrl);
     if (!wanted) return null;
 
@@ -319,12 +329,35 @@ export class GitService {
       relations: { gitAccount: true },
     });
 
-    const match = candidates.find(
-      (repo) => repo.cloneUrl && normalizeGitRemote(repo.cloneUrl) === wanted,
+    const matches = candidates.filter(
+      (repo) =>
+        repo.cloneUrl &&
+        repo.gitAccount &&
+        normalizeGitRemote(repo.cloneUrl) === wanted,
     );
+    const preferred = preferRepositoryIds?.length
+      ? matches.find((repo) => preferRepositoryIds.includes(repo.id))
+      : undefined;
+    const match = preferred ?? matches[0];
     if (!match?.cloneUrl || !match.gitAccount) return null;
 
     return this.buildAuthenticatedCloneUrl(match.gitAccount, match.cloneUrl);
+  }
+
+  /**
+   * An authenticated clone URL for one stored repository row, using the
+   * credential of the git account that owns that row. Null when the row is
+   * gone, has no clone URL, or has lost its account.
+   */
+  async authenticatedUrlForRepository(
+    repositoryId: string,
+  ): Promise<string | null> {
+    const repo = await this.repositoryRepo.findOne({
+      where: { id: repositoryId },
+      relations: { gitAccount: true },
+    });
+    if (!repo?.cloneUrl || !repo.gitAccount) return null;
+    return this.buildAuthenticatedCloneUrl(repo.gitAccount, repo.cloneUrl);
   }
 
   private async exchangeCodeForToken(code: string): Promise<string> {
