@@ -31,6 +31,7 @@ import {
   Cog6ToothIcon,
   PencilIcon,
   PlusIcon,
+  RectangleStackIcon,
   TagIcon,
   TrashIcon,
   ViewColumnsIcon,
@@ -58,6 +59,7 @@ import {
 import { KanbanViewControls } from "@/components/kanban/view-controls";
 import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
 import { ManageTagsModal } from "@/components/kanban/manage-tags-modal";
+import { BoardRepositoriesModal } from "@/components/kanban/board-repositories-modal";
 import { useAuth } from "@/contexts/auth-context";
 import { MentionSourcesProvider } from "@/contexts/mention-sources-context";
 import {
@@ -132,6 +134,7 @@ export default function KanbanBoardClient() {
   const [columnName, setColumnName] = useState("");
 
   const [isManageTagsOpen, setIsManageTagsOpen] = useState(false);
+  const [isRepositoriesOpen, setIsRepositoriesOpen] = useState(false);
   // Deleting a board happens from inside it. The kanban home lists the work
   // across every board, not the boards themselves — the board list is in the
   // sidebar, which is navigation and no place for a destructive action.
@@ -199,6 +202,13 @@ export default function KanbanBoardClient() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const { user } = useAuth();
+
+  // Only an owner (or a Super Admin, whom the backend lets through the same
+  // owner-only routes) may change the board's repositories. If the members
+  // list failed to load this is false, and the modal opens read-only.
+  const canManageRepositories =
+    (user?.isSuperAdmin ?? false) ||
+    members.some((m) => m.userId === user?.id && m.role === "owner");
 
   /**
    * What the `@` and `#` menus offer in a task body. Both lists are already
@@ -824,6 +834,8 @@ export default function KanbanBoardClient() {
                     setIsAddColumnOpen(true);
                   } else if (key === "manage-tags") {
                     setIsManageTagsOpen(true);
+                  } else if (key === "repositories") {
+                    setIsRepositoriesOpen(true);
                   } else if (key === "delete-board") {
                     setIsDeleteBoardOpen(true);
                   }
@@ -836,6 +848,10 @@ export default function KanbanBoardClient() {
                 <Dropdown.Item id="manage-tags" textValue="Manage Tags">
                   <TagIcon aria-hidden="true" className="size-4" />
                   Manage Tags
+                </Dropdown.Item>
+                <Dropdown.Item id="repositories" textValue="Repositories">
+                  <RectangleStackIcon aria-hidden="true" className="size-4" />
+                  Repositories
                 </Dropdown.Item>
                 <Dropdown.Item
                   id="delete-board"
@@ -1127,6 +1143,14 @@ export default function KanbanBoardClient() {
           void loadBoard();
           if (openTaskId) void refreshTaskDetail(openTaskId);
         }}
+      />
+
+      <BoardRepositoriesModal
+        isOpen={isRepositoriesOpen}
+        onClose={() => setIsRepositoriesOpen(false)}
+        projectId={projectId}
+        boardId={boardId}
+        canEdit={canManageRepositories}
       />
 
       <CreateTaskModal

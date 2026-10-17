@@ -521,6 +521,25 @@ export interface KanbanOverviewBoard extends KanbanBoard {
   columns: KanbanColumn[];
   /** Every tag the board defines, in name order. */
   tags: KanbanTag[];
+  /** The board's linked repositories, in `position` order. */
+  repositoryIds: string[];
+}
+
+/** The most repositories one board may link; mirrors the backend DTO. */
+export const MAX_BOARD_REPOSITORIES = 20;
+
+/**
+ * One repository linked to a board. A board links any number of them, with no
+ * roles — `position` is only their order. The repository carries no git
+ * account, so no token ever rides along.
+ */
+export interface BoardRepository {
+  id: string;
+  boardId: string;
+  repositoryId: string;
+  position: number;
+  createdAt: string;
+  repository: Repository;
 }
 
 /**
@@ -1286,6 +1305,28 @@ export const api = {
       return request<void>(
         `/api/projects/${projectId}/kanban/boards/${boardId}`,
         { method: "DELETE" },
+      );
+    },
+
+    /** Any project member may read a board's repositories. */
+    getBoardRepositories(projectId: string, boardId: string) {
+      return request<BoardRepository[]>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/repositories`,
+      );
+    },
+
+    /**
+     * Replaces the board's whole set; the array order becomes `position`, and
+     * an empty array unlinks everything. Owner-only — anyone else gets a 403.
+     */
+    setBoardRepositories(
+      projectId: string,
+      boardId: string,
+      repositoryIds: string[],
+    ) {
+      return request<BoardRepository[]>(
+        `/api/projects/${projectId}/kanban/boards/${boardId}/repositories`,
+        { method: "PUT", body: JSON.stringify({ repositoryIds }) },
       );
     },
 
