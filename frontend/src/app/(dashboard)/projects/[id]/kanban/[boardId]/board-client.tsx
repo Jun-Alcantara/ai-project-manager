@@ -201,14 +201,17 @@ export default function KanbanBoardClient() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const { user } = useAuth();
+  const { user, can } = useAuth();
 
   // Only an owner (or a Super Admin, whom the backend lets through the same
-  // owner-only routes) may change the board's repositories. If the members
-  // list failed to load this is false, and the modal opens read-only.
+  // owner-only routes) may change the board's repositories, and the PUT is
+  // also behind General Settings, so a role without it is read-only too. If
+  // the members list failed to load this is false, and the modal opens
+  // read-only.
   const canManageRepositories =
-    (user?.isSuperAdmin ?? false) ||
-    members.some((m) => m.userId === user?.id && m.role === "owner");
+    can("general_settings") &&
+    ((user?.isSuperAdmin ?? false) ||
+      members.some((m) => m.userId === user?.id && m.role === "owner"));
 
   /**
    * What the `@` and `#` menus offer in a task body. Both lists are already

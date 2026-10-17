@@ -54,7 +54,15 @@ interface BoardRepositoriesModalProps {
 
 function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.status === 403) {
-    return "Only the project owner can change this board's repositories.";
+    // A 403 has more than one cause (not the owner, or a role without General
+    // Settings), so the backend's own reason is shown when it gives one.
+    // request() falls back to "Request failed with status 403" when the body
+    // has no message; that says nothing, so it gets the neutral text instead.
+    const hasReason =
+      err.message && !err.message.startsWith("Request failed with status");
+    return hasReason
+      ? err.message
+      : "You don't have permission to change this board's repositories.";
   }
   return err instanceof Error ? err.message : fallback;
 }
@@ -80,6 +88,9 @@ export function BoardRepositoriesModal({
   const [error, setError] = useState<string | null>(null);
   // Flips on a 403, so a stale owner check stops offering a save that fails.
   const [forbidden, setForbidden] = useState(false);
+  // Set when the board's current links could not be read. Saving replaces the
+  // whole set, so editing without knowing it would silently wipe the links.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [accounts, setAccounts] = useState<GitAccount[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
@@ -90,7 +101,7 @@ export function BoardRepositoriesModal({
   const [search, setSearch] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const editable = canEdit && !forbidden;
+  const editable = canEdit && !forbidden && !loadFailed;
 
   // Accounts whose repositories were already asked for, so reopening the modal
   // or switching back to an account does not fetch the list again.
@@ -139,6 +150,10 @@ export function BoardRepositoriesModal({
     let cancelled = false;
     setError(null);
     setForbidden(false);
+    setLoadFailed(false);
+    // Dropped so a previous open's unsaved draft can never be saved.
+    setSaved([]);
+    setDraft([]);
     setSearch("");
     setIsLoading(true);
 
@@ -152,6 +167,7 @@ export function BoardRepositoriesModal({
       })
       .catch((err) => {
         if (!cancelled) {
+          setLoadFailed(true);
           setError(errorMessage(err, "Failed to load repositories"));
         }
       })
@@ -248,7 +264,9 @@ export function BoardRepositoriesModal({
             <p className="mt-1.5 text-sm leading-5 text-muted">
               {editable
                 ? "The repositories this board works in. Link as many as it needs."
-                : "The repositories this board works in. Only the project owner can change them."}
+                : loadFailed && canEdit
+                  ? "The board's repositories could not be loaded, so they can't be changed right now. Close and reopen to try again."
+                  : "The repositories this board works in. Only the project owner can change them."}
             </p>
           </Modal.Header>
 
@@ -268,7 +286,7 @@ export function BoardRepositoriesModal({
               </div>
             ) : (
               <div className="flex flex-col gap-2">
-                {draft.length === 0 && (
+                {draft.length === 0 && !loadFailed && (
                   <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted">
                     No repositories linked to this board yet.
                   </p>
