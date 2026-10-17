@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Project } from '../entities/project.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
+import { BoardRepository } from '../entities/board-repository.entity';
+import { Repository } from '../entities/repository.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import { KanbanTaskComment } from '../entities/kanban-task-comment.entity';
@@ -25,6 +27,12 @@ import { KanbanService } from './kanban.service';
     TypeOrmModule.forFeature([
       Project,
       KanbanBoard,
+      // Read through `DataSource.getRepository` rather than injected, so the
+      // service's positional constructor (and the specs that call it) stay
+      // as they are; registering them here is what loads them under
+      // `autoLoadEntities`.
+      BoardRepository,
+      Repository,
       KanbanColumn,
       KanbanTask,
       KanbanTaskComment,

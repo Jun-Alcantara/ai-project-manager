@@ -11,6 +11,8 @@ import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { KanbanBoard } from '../entities/kanban-board.entity';
+import { BoardRepository } from '../entities/board-repository.entity';
+import { Repository as RepoEntity } from '../entities/repository.entity';
 import { KanbanColumn } from '../entities/kanban-column.entity';
 import { KanbanTask } from '../entities/kanban-task.entity';
 import {
@@ -47,6 +49,7 @@ import {
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
   OpenQuestionDto,
+  SetBoardRepositoriesDto,
 } from './dto/kanban.dto';
 import { RealtimeService } from '../events/realtime.service';
 
@@ -213,11 +216,19 @@ export type ProjectTaskSummary = Omit<
   hasDescription: boolean;
 };
 
+/**
+ * One linked repository as the board settings picker reads it. `repository`
+ * is the plain repository row; its git account is deliberately not loaded.
+ */
+export type BoardRepositoryView = Omit<BoardRepository, 'board'>;
+
 export interface ProjectOverviewBoard extends KanbanBoard {
   /** In `position` order — the board's own workflow, left to right. */
   columns: KanbanColumn[];
   /** Every tag the board defines, in name order. */
   tags: KanbanTag[];
+  /** Linked repository ids, in the board's `position` order. */
+  repositoryIds: string[];
 }
 
 /**
@@ -1031,7 +1042,7 @@ export class KanbanService implements OnModuleInit {
     if (boards.length === 0) return { boards: [], tasks: [] };
 
     const boardIds = boards.map((board) => board.id);
-    const [columns, tags, tasks] = await Promise.all([
+    const [columns, tags, tasks, repositoryLinks] = await Promise.all([
       this.columnRepo.find({
         where: { boardId: In(boardIds) },
         order: { position: 'ASC' },
@@ -1043,6 +1054,11 @@ export class KanbanService implements OnModuleInit {
       this.taskRepo.find({
         where: { boardId: In(boardIds) },
         order: { position: 'ASC' },
+      }),
+      this.dataSource.getRepository(BoardRepository).find({
+        select: { boardId: true, repositoryId: true },
+        where: { boardId: In(boardIds) },
+        order: { position: 'ASC', createdAt: 'ASC' },
       }),
     ]);
 
@@ -1059,6 +1075,9 @@ export class KanbanService implements OnModuleInit {
         ...board,
         columns: columns.filter((column) => column.boardId === board.id),
         tags: tags.filter((tag) => tag.boardId === board.id),
+        repositoryIds: repositoryLinks
+          .filter((link) => link.boardId === board.id)
+          .map((link) => link.repositoryId),
       })),
       tasks: counted
         .filter((task) => !task.parentTaskId)
@@ -1283,6 +1302,104 @@ export class KanbanService implements OnModuleInit {
   ): Promise<void> {
     const board = await this.findBoard(projectId, boardId, userId);
     await this.boardRepo.remove(board);
+  }
+
+  /** The board's linked repositories, in `position` order. Any member may read. */
+  async listBoardRepositories(
+    projectId: string,
+    boardId: string,
+    userId: string,
+  ): Promise<BoardRepositoryView[]> {
+    await this.findBoard(projectId, boardId, userId);
+    return this.loadBoardRepositories(boardId);
+  }
+
+  /**
+   * Replaces the board's repository set with `repositoryIds`, in that order.
+   *
+   * Owner-only, the same rule as the project-level `setRepositories`. A
+   * repository must belong to one of the caller's own git accounts — also the
+   * project-level rule — with one exception: a repository already on this
+   * board may stay. Without it, an owner could not reorder or trim a set that
+   * was backfilled from, or linked by, another owner's account.
+   */
+  async setBoardRepositories(
+    projectId: string,
+    boardId: string,
+    dto: SetBoardRepositoriesDto,
+    userId: string,
+  ): Promise<BoardRepositoryView[]> {
+    await this.projectsService.findOneAsOwner(projectId, userId);
+    const board = await this.boardRepo.findOne({
+      where: { id: boardId, projectId },
+    });
+    if (!board) {
+      throw new NotFoundException('Board not found');
+    }
+
+    const linkRepo = this.dataSource.getRepository(BoardRepository);
+    const ids = dto.repositoryIds;
+    if (ids.length > 0) {
+      const [repositories, current] = await Promise.all([
+        this.dataSource.getRepository(RepoEntity).find({
+          where: { id: In(ids) },
+          relations: { gitAccount: true },
+        }),
+        linkRepo.find({
+          select: { repositoryId: true },
+          where: { boardId },
+        }),
+      ]);
+      const alreadyLinked = new Set(current.map((link) => link.repositoryId));
+      for (const id of ids) {
+        const repo = repositories.find((r) => r.id === id);
+        const allowed =
+          !!repo &&
+          (repo.gitAccount?.userId === userId || alreadyLinked.has(id));
+        if (!allowed) {
+          throw new BadRequestException(
+            'One or more repositories are invalid or not accessible.',
+          );
+        }
+      }
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      // Locks the board row so two saves at once queue up instead of racing
+      // each other's delete into a unique violation.
+      const locked = await manager.getRepository(KanbanBoard).findOne({
+        where: { id: boardId, projectId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException('Board not found');
+      }
+      const links = manager.getRepository(BoardRepository);
+      await links.delete({ boardId });
+      if (ids.length > 0) {
+        await links.insert(
+          ids.map((repositoryId, position) => ({
+            boardId,
+            repositoryId,
+            position,
+          })),
+        );
+      }
+    });
+
+    return this.loadBoardRepositories(boardId);
+  }
+
+  private loadBoardRepositories(
+    boardId: string,
+  ): Promise<BoardRepositoryView[]> {
+    // `repository` only — never `gitAccount`, whose row carries the encrypted
+    // access tokens.
+    return this.dataSource.getRepository(BoardRepository).find({
+      where: { boardId },
+      relations: { repository: true },
+      order: { position: 'ASC', createdAt: 'ASC' },
+    });
   }
 
   async createColumn(

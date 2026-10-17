@@ -14,6 +14,7 @@ export { ChatMessage } from './chat-message.entity';
 export { Agent } from './agent.entity';
 export { ToolCall } from './tool-call.entity';
 export { KanbanBoard } from './kanban-board.entity';
+export { BoardRepository } from './board-repository.entity';
 export { KanbanColumn } from './kanban-column.entity';
 export { KanbanTask, type KanbanTaskDraftStatus } from './kanban-task.entity';
 export {

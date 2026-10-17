@@ -351,3 +351,18 @@ export class UpdateTaskCommentDto {
   @IsArray()
   contentJson?: unknown[];
 }
+
+/** How many repositories one board may link. Generous; it only stops abuse. */
+export const MAX_BOARD_REPOSITORIES = 20;
+
+/**
+ * The board's whole repository set, in display order. Replaces what is there;
+ * an empty array unlinks everything.
+ */
+export class SetBoardRepositoriesDto {
+  @IsArray()
+  @ArrayMaxSize(MAX_BOARD_REPOSITORIES)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  repositoryIds: string[];
+}

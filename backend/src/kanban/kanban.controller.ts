@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Param,
   Body,
@@ -31,6 +32,7 @@ import {
   TransferTaskDto,
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
+  SetBoardRepositoriesDto,
 } from './dto/kanban.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -129,6 +131,40 @@ export class KanbanController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.kanbanService.removeBoard(projectId, boardId, req.user.id);
+  }
+
+  @Get('boards/:boardId/repositories')
+  listBoardRepositories(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.listBoardRepositories(
+      projectId,
+      boardId,
+      req.user.id,
+    );
+  }
+
+  /**
+   * Behind General Settings and owner-only, exactly like the project-level
+   * `PUT /api/projects/:id/repositories` it sits beside. The route-level
+   * decorator replaces the controller's `kanban` requirement.
+   */
+  @RequireModule('general_settings')
+  @Put('boards/:boardId/repositories')
+  setBoardRepositories(
+    @Param('projectId') projectId: string,
+    @Param('boardId') boardId: string,
+    @Body() dto: SetBoardRepositoriesDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.kanbanService.setBoardRepositories(
+      projectId,
+      boardId,
+      dto,
+      req.user.id,
+    );
   }
 
   @Post('boards/:boardId/columns')
