@@ -26,7 +26,7 @@ export const PROJECT_NAV: ProjectNavEntry[] = [
   { path: "/chat", label: "Chat", module: "chat" },
   { path: "/settings/members", label: "Users", module: "users" },
   { path: "/settings/slack", label: "Slack", module: "slack" },
-  { path: "/kanban", label: "Kanban", module: "kanban" },
+  { path: "/kanban", label: "Workspaces", module: "kanban" },
   { path: "/documents", label: "Documents", module: "documents" },
   { path: "/agent-connection", label: "Agent Connection", module: "agent_connection" },
 ];

@@ -14,7 +14,6 @@ import {
   ExclamationTriangleIcon,
   FolderIcon,
   LinkIcon,
-  PlusIcon,
   UserGroupIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
@@ -246,10 +245,10 @@ export default function DashboardLayout({
               );
             }
 
-            // The boards hang off the Kanban row, between a fixed "All Tasks"
-            // at the top and "New List" at the bottom. The whole sub-list is
-            // hidden with the other labels when the rail is collapsed — a 4rem
-            // rail has no room for a name, and unnamed rows are unreadable.
+            // The boards hang off the Workspaces row, which is itself the link
+            // to the all-tasks page. The sub-list is hidden with the other
+            // labels when the rail is collapsed — a 4rem rail has no room for a
+            // name, and unnamed rows are unreadable.
             const boards =
               boardNav?.projectId === projectId ? boardNav.boards : [];
 
@@ -291,17 +290,6 @@ export default function DashboardLayout({
 
                 {isKanbanExpanded && (
                   <div className="sidebar-hide mt-0.5 ml-5 flex flex-col gap-0.5 border-l border-border pl-3">
-                    <Link
-                      href={item.href}
-                      className={`truncate rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
-                        pathname === item.href
-                          ? "bg-surface-secondary font-medium text-foreground"
-                          : "text-muted hover:bg-surface-secondary hover:text-foreground"
-                      }`}
-                    >
-                      All Tasks
-                    </Link>
-
                     {boards.map((board) => {
                       const href = `/projects/${projectId}/kanban/${board.id}`;
                       const boardActive = pathname.startsWith(href);
@@ -320,16 +308,6 @@ export default function DashboardLayout({
                         </Link>
                       );
                     })}
-
-                    {/* Lands on the kanban home with the create dialog already
-                        open, so it works from a board page too. */}
-                    <Link
-                      href={`${item.href}?new=board`}
-                      className="flex items-center gap-1.5 truncate rounded-md px-2.5 py-1.5 text-left text-[13px] text-muted transition-colors hover:bg-surface-secondary hover:text-foreground"
-                    >
-                      <PlusIcon aria-hidden="true" className="size-3.5" />
-                      New List
-                    </Link>
                   </div>
                 )}
               </div>

@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   useParams,
@@ -18,14 +17,12 @@ import {
   Alert,
   Button,
   Card,
-  Chip,
   Dropdown,
   FieldError,
   Input,
   Label,
   ListBox,
   Modal,
-  Popover,
   ProgressBar,
   SearchField,
   Select,
@@ -43,7 +40,6 @@ import {
   LinkIcon,
   PlusIcon,
   ViewColumnsIcon,
-  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import {
   api,
@@ -63,10 +59,16 @@ import {
   serializeAssigneeFilter,
   taskMatchesAssigneeFilter,
   todayIso,
+  UNASSIGNED_FILTER_KEY,
   type ProjectTaskGroupBy,
 } from "@/lib/kanban-view";
 import { BOARDS_CHANGED_EVENT } from "@/app/(dashboard)/layout";
-import { KanbanAssigneeFilter } from "@/components/kanban/assignee-filter";
+import { UserAvatar, fullName } from "@/components/user-avatar";
+import {
+  KanbanFilterBuilder,
+  type FilterFieldSpec,
+  type FilterOption,
+} from "@/components/kanban/filter-builder";
 import { TagChip } from "@/components/kanban/tag-chip";
 import { KanbanTaskListView } from "@/components/kanban/task-list-view";
 import { RecentlyViewedTask } from "@/components/kanban/recently-viewed-task";
@@ -172,13 +174,6 @@ function serializeList(values: string[]): string | null {
   return values.length > 0 ? values.join(",") : null;
 }
 
-/** Toggles one value in a list, which is what a tile press and a chip do. */
-function toggleValue(values: string[], value: string): string[] {
-  return values.includes(value)
-    ? values.filter((entry) => entry !== value)
-    : [...values, value];
-}
-
 // Dates ----------------------------------------------------------------
 //
 // `dueDate` is a calendar day, not an instant, so everything here is string
@@ -279,139 +274,6 @@ function compareTasks(
     case "updated":
       return a.updatedAt.localeCompare(b.updatedAt) * factor;
   }
-}
-
-// Toolbar pieces -------------------------------------------------------
-
-interface FilterOption {
-  id: string;
-  label: string;
-  /** Drawn before the label — a tag's own colour, where there is one. */
-  swatch?: ReactNode;
-}
-
-/**
- * A multi-select filter in a Popover rather than a Dropdown, matching
- * `KanbanAssigneeFilter`: a Dropdown is a react-aria `MenuTrigger`, which claims
- * printable keys for typeahead, and the two controls sitting side by side in one
- * toolbar should not behave differently under the keyboard.
- *
- * Below `sm` the trigger drops its label and keeps the count, so an icon-only
- * toolbar still says what is filtered without being opened.
- */
-function FilterPopover({
-  label,
-  options,
-  selectedIds,
-  onChange,
-}: {
-  label: string;
-  options: FilterOption[];
-  selectedIds: string[];
-  onChange: (ids: string[]) => void;
-}) {
-  const count = selectedIds.length;
-
-  return (
-    <Popover>
-      <Button
-        variant="secondary"
-        size="sm"
-        aria-label={count === 0 ? label : `${label}, ${count} selected`}
-        className="shrink-0 gap-1.5"
-      >
-        <span className={count > 0 ? "" : "text-muted"}>{label}</span>
-        {count > 0 && (
-          <Chip color="default" size="sm">
-            {count}
-          </Chip>
-        )}
-        <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      </Button>
-
-      <Popover.Content placement="bottom start">
-        <Popover.Dialog aria-label={label} className="w-[15rem] !p-0">
-          <ListBox
-            aria-label={label}
-            selectionMode="multiple"
-            selectedKeys={new Set(selectedIds)}
-            onSelectionChange={(keys) => {
-              if (keys === "all") {
-                onChange(options.map((option) => option.id));
-                return;
-              }
-              onChange([...keys].map(String));
-            }}
-            items={options}
-            className="max-h-64 overflow-y-auto !border-0 !shadow-none"
-            renderEmptyState={() => (
-              <p className="px-3 py-4 text-center text-xs text-muted">
-                Nothing to filter by.
-              </p>
-            )}
-          >
-            {(option: FilterOption) => (
-              <ListBox.Item id={option.id} textValue={option.label}>
-                {({ isSelected }) => (
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={`flex size-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                        isSelected
-                          ? "border-accent bg-accent text-accent-foreground"
-                          : "border-border bg-surface"
-                      }`}
-                    >
-                      {isSelected && (
-                        <CheckIcon className="size-3" strokeWidth={3} />
-                      )}
-                    </span>
-                    {option.swatch}
-                    <span className="truncate text-sm">{option.label}</span>
-                  </span>
-                )}
-              </ListBox.Item>
-            )}
-          </ListBox>
-
-          {count > 0 && (
-            <div className="border-t border-border p-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                fullWidth
-                className="justify-center text-muted"
-                onPress={() => onChange([])}
-              >
-                Clear filter
-              </Button>
-            </div>
-          )}
-        </Popover.Dialog>
-      </Popover.Content>
-    </Popover>
-  );
-}
-
-/** One removable filter, so the toolbar can say what it is doing in words. */
-function FilterChip({
-  label,
-  onRemove,
-}: {
-  label: string;
-  onRemove: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onRemove}
-      title={`Remove ${label}`}
-      className="focus-visible:focus-ring flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent"
-    >
-      {label}
-      <XMarkIcon aria-hidden="true" className="size-3" />
-    </button>
-  );
 }
 
 // Transfer -------------------------------------------------------------
@@ -1168,15 +1030,6 @@ export default function KanbanHomeClient() {
     return shape.boardById.get(task.boardId) ?? null;
   }, [openTaskId, shape.taskById, shape.boardById]);
 
-  const toggleFlag = useCallback(
-    (flag: TaskFlag) => {
-      setViewParams({
-        flags: toggleValue(flagFilter, flag) as TaskFlag[],
-      });
-    },
-    [flagFilter, setViewParams],
-  );
-
   const clearAllFilters = useCallback(() => {
     setViewParams({
       q: "",
@@ -1188,6 +1041,103 @@ export default function KanbanHomeClient() {
       flags: [],
     });
   }, [setViewParams]);
+
+  /**
+   * What the filter panel can filter on, in the order its dropdown offers them.
+   *
+   * Each field is a view onto the query parameter it already had: the panel
+   * owns which rows are on screen, and nothing about what a filter means.
+   */
+  const filterFields = useMemo<FilterFieldSpec[]>(
+    () => [
+      {
+        id: "board",
+        label: "Board",
+        placeholder: "Select board",
+        options: boards.map((board) => ({ id: board.id, label: board.name })),
+        selectedIds: boardFilter,
+        onChange: (ids) => setViewParams({ boards: ids }),
+        emptyText: "No boards yet.",
+      },
+      {
+        id: "status",
+        label: "Status",
+        placeholder: "Select option",
+        options: shape.statusOptions,
+        selectedIds: statusFilter,
+        onChange: (ids) => setViewParams({ status: ids }),
+      },
+      {
+        id: "tag",
+        label: "Tag",
+        placeholder: "Select tags",
+        options: shape.tagOptions,
+        selectedIds: tagFilter,
+        onChange: (ids) => setViewParams({ tags: ids }),
+        emptyText: "No tags on this project's cards.",
+      },
+      {
+        id: "assignee",
+        label: "Assignee",
+        placeholder: "Select people",
+        options: [
+          { id: UNASSIGNED_FILTER_KEY, label: "Unassigned" },
+          ...members.map((member) => ({
+            id: member.userId,
+            label: fullName(member) || member.email,
+            swatch: <UserAvatar user={member} />,
+          })),
+        ],
+        selectedIds: assigneeFilter,
+        onChange: (ids) => setViewParams({ assignees: ids }),
+        emptyText: "The project's members could not be loaded.",
+      },
+      {
+        // One bucket at a time: the three are mutually exclusive, so picking a
+        // second means swapping, not widening.
+        id: "due",
+        label: "Due",
+        placeholder: "Select option",
+        single: true,
+        options: (Object.keys(DUE_LABELS) as DueBucket[]).map((bucket) => ({
+          id: bucket,
+          label: DUE_LABELS[bucket],
+        })),
+        selectedIds: dueFilter ? [dueFilter] : [],
+        onChange: (ids) =>
+          setViewParams({ due: parseDueBucket(ids[0] ?? null) }),
+      },
+      {
+        id: "flag",
+        label: "Flag",
+        placeholder: "Select option",
+        options: TASK_FLAGS.map((flag) => ({
+          id: flag,
+          label: FLAG_LABELS[flag],
+        })),
+        selectedIds: flagFilter,
+        onChange: (ids) =>
+          setViewParams({
+            flags: ids.filter((id): id is TaskFlag =>
+              TASK_FLAGS.includes(id as TaskFlag),
+            ),
+          }),
+      },
+    ],
+    [
+      assigneeFilter,
+      boardFilter,
+      boards,
+      dueFilter,
+      flagFilter,
+      members,
+      setViewParams,
+      shape.statusOptions,
+      shape.tagOptions,
+      statusFilter,
+      tagFilter,
+    ],
+  );
 
   const toTransferTarget = useCallback(
     (task: KanbanTaskSummary): TransferTarget => ({
@@ -1404,15 +1354,6 @@ export default function KanbanHomeClient() {
     );
   }
 
-  const hasFilters =
-    query.trim().length > 0 ||
-    boardFilter.length > 0 ||
-    assigneeFilter.length > 0 ||
-    statusFilter.length > 0 ||
-    tagFilter.length > 0 ||
-    dueFilter !== null ||
-    flagFilter.length > 0;
-
   const selectedTasks = [...selectedTaskIds]
     .map((id) => shape.taskById.get(id))
     .filter((task): task is KanbanTaskSummary => !!task);
@@ -1427,7 +1368,7 @@ export default function KanbanHomeClient() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Kanban</h1>
+          <h1 className="text-2xl font-semibold text-foreground">All Task</h1>
           <p className="mt-1 text-sm text-muted">
             Every task in this project, across every board.
           </p>
@@ -1525,7 +1466,7 @@ export default function KanbanHomeClient() {
                 {/* `main` is the scroll container and nothing above this sets
                     `overflow: hidden`, so the bar sticks without the route
                     needing a layout of its own. */}
-                <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-2 border-b border-border bg-background/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6">
+                <div className="sticky top-0 z-20 -mx-4 border-b border-border bg-background/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6">
                   <div className="flex flex-wrap items-center gap-2">
                     <div
                       ref={searchWrapRef}
@@ -1545,50 +1486,9 @@ export default function KanbanHomeClient() {
                       </SearchField>
                     </div>
 
-                    <FilterPopover
-                      label="Board"
-                      options={boards.map((board) => ({
-                        id: board.id,
-                        label: board.name,
-                      }))}
-                      selectedIds={boardFilter}
-                      onChange={(ids) => setViewParams({ boards: ids })}
-                    />
-                    <FilterPopover
-                      label="Status"
-                      options={shape.statusOptions}
-                      selectedIds={statusFilter}
-                      onChange={(ids) => setViewParams({ status: ids })}
-                    />
-                    <FilterPopover
-                      label="Tag"
-                      options={shape.tagOptions}
-                      selectedIds={tagFilter}
-                      onChange={(ids) => setViewParams({ tags: ids })}
-                    />
-                    <FilterPopover
-                      label="Due"
-                      options={[
-                        { id: "overdue", label: "Overdue" },
-                        { id: "week", label: "Due this week" },
-                        { id: "none", label: "No due date" },
-                      ]}
-                      selectedIds={dueFilter ? [dueFilter] : []}
-                      onChange={(ids) =>
-                        // One bucket at a time: the three are mutually
-                        // exclusive, so picking a second means swapping, not
-                        // widening. Whichever id is not the current one wins.
-                        setViewParams({
-                          due: parseDueBucket(
-                            ids.find((id) => id !== dueFilter) ?? null,
-                          ),
-                        })
-                      }
-                    />
-                    <KanbanAssigneeFilter
-                      members={members}
-                      selectedUserIds={assigneeFilter}
-                      onChange={(ids) => setViewParams({ assignees: ids })}
+                    <KanbanFilterBuilder
+                      fields={filterFields}
+                      onClearAll={clearAllFilters}
                     />
 
                     <Dropdown>
@@ -1716,85 +1616,6 @@ export default function KanbanHomeClient() {
                     </div>
                   </div>
 
-                  {hasFilters && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {query.trim() && (
-                        <FilterChip
-                          label={`“${query.trim()}”`}
-                          onRemove={() => setViewParams({ q: "" })}
-                        />
-                      )}
-                      {boardFilter.map((id) => (
-                        <FilterChip
-                          key={`board-${id}`}
-                          label={shape.boardById.get(id)?.name ?? "Board"}
-                          onRemove={() =>
-                            setViewParams({
-                              boards: toggleValue(boardFilter, id),
-                            })
-                          }
-                        />
-                      ))}
-                      {statusFilter.map((id) => (
-                        <FilterChip
-                          key={`status-${id}`}
-                          label={
-                            shape.statusOptions.find(
-                              (option) => option.id === id,
-                            )?.label ?? id
-                          }
-                          onRemove={() =>
-                            setViewParams({
-                              status: toggleValue(statusFilter, id),
-                            })
-                          }
-                        />
-                      ))}
-                      {tagFilter.map((id) => (
-                        <FilterChip
-                          key={`tag-${id}`}
-                          label={
-                            shape.tagOptions.find((option) => option.id === id)
-                              ?.label ?? id
-                          }
-                          onRemove={() =>
-                            setViewParams({ tags: toggleValue(tagFilter, id) })
-                          }
-                        />
-                      ))}
-                      {dueFilter && (
-                        <FilterChip
-                          label={DUE_LABELS[dueFilter]}
-                          onRemove={() => setViewParams({ due: null })}
-                        />
-                      )}
-                      {flagFilter.map((flag) => (
-                        <FilterChip
-                          key={`flag-${flag}`}
-                          label={FLAG_LABELS[flag]}
-                          onRemove={() => toggleFlag(flag)}
-                        />
-                      ))}
-                      {assigneeFilter.length > 0 && (
-                        <FilterChip
-                          label={
-                            assigneeFilter.length === 1
-                              ? "1 person"
-                              : `${assigneeFilter.length} people`
-                          }
-                          onRemove={() => setViewParams({ assignees: [] })}
-                        />
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted"
-                        onPress={clearAllFilters}
-                      >
-                        Clear all
-                      </Button>
-                    </div>
-                  )}
                 </div>
 
                 {tasks.length === 0 ? (
