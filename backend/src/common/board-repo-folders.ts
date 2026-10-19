@@ -9,6 +9,18 @@ export interface BoardRepoFolderInput {
   fullName: string;
 }
 
+/**
+ * Written at the board root by the clone; read back after a restart and by
+ * every AI path that needs to know which folders hold a usable clone. Here
+ * rather than in board-clone.service.ts so readers do not import the clone
+ * (and, through it, GitService and the ESM-only octokit).
+ */
+export const BOARD_CLONE_MANIFEST = '.clone-session.json';
+/** One `<folder>.log` per repository. Hidden, so it can never clash with a repo folder. */
+export const BOARD_CLONE_LOG_DIR = '.clone-logs';
+/** Written at the board root by the clone, which owns its content. */
+export const BOARD_AGENTS_MD = 'AGENTS.md';
+
 const MAX_SEGMENT = 80;
 
 /**

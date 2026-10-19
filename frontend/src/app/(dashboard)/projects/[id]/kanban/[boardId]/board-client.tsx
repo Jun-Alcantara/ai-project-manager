@@ -143,6 +143,14 @@ export default function KanbanBoardClient() {
   const boardClone = useBoardClone(projectId, boardId, {
     live: isRepositoriesOpen,
   });
+  // The AI writes cards from the board's cloned repositories, so it needs at
+  // least one. Null while the status loads. A failed status read leaves it
+  // to the backend, which answers "no repository cloned" itself.
+  const aiAvailable: boolean | null = boardClone.state
+    ? boardClone.state.repos.some((repo) => repo.status === "cloned")
+    : boardClone.loading
+      ? null
+      : true;
   // Deleting a board happens from inside it. The kanban home lists the work
   // across every board, not the boards themselves — the board list is in the
   // sidebar, which is navigation and no place for a destructive action.
@@ -1177,6 +1185,7 @@ export default function KanbanBoardClient() {
         boardId={boardId}
         projectName={projectName}
         boardName={board?.name ?? ""}
+        aiAvailable={aiAvailable}
         onClose={() => setTaskColumn(null)}
         onCreated={async (taskId) => {
           setTaskColumn(null);

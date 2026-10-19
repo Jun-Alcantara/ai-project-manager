@@ -2,7 +2,6 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as fs from 'fs';
 import { Project } from '../entities/project.entity';
 import {
   KanbanService,
@@ -21,9 +20,13 @@ import {
   createResolutionCapture,
   type CapturedResolution,
 } from './tools/resolve-question.tool';
-import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { syncWorkspaceToDefault } from './workspace-git';
 import { GitService } from '../git/git.service';
+import { BoardWorkspaceResolver } from '../projects/board-workspace-resolver';
+import {
+  formatBoardReposForPrompt,
+  type BoardWorkspace,
+} from '../common/board-workspace';
 
 /**
  * Far fewer turns than a draft gets. The card already carries the research;
@@ -111,6 +114,7 @@ export class OpenQuestionService {
     private readonly configService: ConfigService,
     private readonly kanbanService: KanbanService,
     private readonly gitService: GitService,
+    private readonly boardWorkspaces: BoardWorkspaceResolver,
   ) {}
 
   async resolve(
@@ -141,9 +145,17 @@ export class OpenQuestionService {
       userId,
     );
 
-    const outcome = await this.ask(
+    // The board's own folder, never the project's. A board with nothing
+    // cloned can still be resolved — reading the thread needs no code — the
+    // run just gets no file tools and is told why.
+    const workspace = await this.boardWorkspaces.resolveBoardWorkspace(
       projectId,
-      this.buildPrompt(detail.task, question.content, replies),
+      boardId,
+    );
+
+    const outcome = await this.ask(
+      workspace,
+      this.buildPrompt(detail.task, question.content, replies, workspace),
     );
 
     if (!outcome.agreed) {
@@ -166,9 +178,18 @@ export class OpenQuestionService {
     task: TaskView,
     question: string,
     replies: CommentWithUser[],
+    workspace: BoardWorkspace,
   ): string {
     const parts: string[] = [
       `Ticket ${task.reference ?? task.id}: ${task.title}`,
+      '',
+      '## Repositories you can read',
+      '',
+      workspace.clonedRepos.length > 0
+        ? 'One folder per repository; paths are relative to the workspace root.\n\n' +
+          formatBoardReposForPrompt(workspace.repos)
+        : 'None — this board has no repository cloned yet, so you have no file' +
+          ' tools. Work from the thread and the ticket alone.',
       '',
       '## The open question',
       '',
@@ -210,22 +231,20 @@ export class OpenQuestionService {
   }
 
   private async ask(
-    projectId: string,
+    workspace: BoardWorkspace,
     prompt: string,
   ): Promise<CapturedResolution> {
     const apiKey =
       this.configService.get<string>('ANTHROPIC_API_KEY', '') ||
       this.configService.get<string>('DEEPSEEK_API_KEY', '');
 
-    const workspaceRoot = resolveWorkspaceRoot(
-      this.configService.get<string>('WORKSPACE_ROOT'),
-      projectId,
-    );
-
-    const hasWorkspace = fs.existsSync(workspaceRoot);
+    const hasWorkspace = workspace.clonedRepos.length > 0;
     if (hasWorkspace) {
-      await syncWorkspaceToDefault(workspaceRoot, (origin) =>
-        this.gitService.authenticatedUrlForRemote(origin),
+      // Per repository folder; the board root itself is not a repository.
+      await syncWorkspaceToDefault(
+        workspace.root,
+        (origin) => this.gitService.authenticatedUrlForRemote(origin),
+        workspace.clonedRepos.map((repo) => repo.folder!),
       );
     }
 
@@ -245,8 +264,8 @@ export class OpenQuestionService {
             submitTool,
           ]
         : [submitTool],
-      workspaceRoot,
-      projectId,
+      workspaceRoot: workspace.root,
+      projectId: workspace.projectId,
       maxTurns: MAX_TURNS,
       finalTurnTool: submitTool.name,
     });

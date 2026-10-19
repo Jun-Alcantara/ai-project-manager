@@ -238,6 +238,12 @@ export interface CloneSession {
 export interface ChatSession {
   id: string;
   projectId: string;
+  /**
+   * The board whose cloned repositories the AI reads. Fixed for the life of
+   * the session. Null only when that board was deleted — the backend then
+   * refuses to stream in it.
+   */
+  boardId: string | null;
   title: string;
   source?: "web" | "slack" | "widget";
   slackChannelId?: string | null;
@@ -1173,15 +1179,21 @@ export const api = {
     // Chat
     // `source: "widget"` keeps the conversation out of the chat page's history
     // sidebar — the backend filters those rows out of listChatSessions.
+    // `boardId` is required: the AI works in that board's cloned repositories,
+    // and the backend 404s a board that is not in this project.
     createChatSession(
       projectId: string,
+      boardId: string,
       title: string,
       agentId?: string,
       source?: "web" | "widget",
     ) {
       return request<ChatSession>(
         `/api/projects/${projectId}/chat/sessions`,
-        { method: "POST", body: JSON.stringify({ title, agentId, source }) },
+        {
+          method: "POST",
+          body: JSON.stringify({ boardId, title, agentId, source }),
+        },
       );
     },
 
@@ -1200,9 +1212,19 @@ export const api = {
       return request<Agent[]>(`/api/projects/${projectId}/chat/agents`);
     },
 
-    listChatSessions(projectId: string) {
+    /**
+     * `boardId` narrows to one board; `null` lists the sessions whose board
+     * was deleted (read-only history).
+     */
+    listChatSessions(projectId: string, boardId?: string | null) {
+      const qs =
+        boardId === null
+          ? "?boardId=none"
+          : boardId
+            ? `?boardId=${encodeURIComponent(boardId)}`
+            : "";
       return request<ChatSession[]>(
-        `/api/projects/${projectId}/chat/sessions`,
+        `/api/projects/${projectId}/chat/sessions${qs}`,
       );
     },
 
@@ -1232,12 +1254,18 @@ export const api = {
       return `${API_BASE}/api/projects/${projectId}/chat/stream?${params.toString()}`;
     },
 
-    saveFile(projectId: string, filePath: string, content: string) {
+    // Writes under the board's workspace; 400 when the board has no clone.
+    saveFile(
+      projectId: string,
+      boardId: string,
+      filePath: string,
+      content: string,
+    ) {
       return request<{ path: string }>(
         `/api/projects/${projectId}/files`,
         {
           method: "POST",
-          body: JSON.stringify({ path: filePath, content }),
+          body: JSON.stringify({ boardId, path: filePath, content }),
         },
       );
     },
@@ -1479,29 +1507,6 @@ export const api = {
         `/api/projects/${projectId}/kanban/boards/${boardId}/tags/${tagId}`,
         { method: "DELETE" },
       );
-    },
-
-    /**
-     * Writes a task title, description and acceptance criteria from a rough
-     * note. Creates nothing — the caller decides whether to keep the draft.
-     */
-    draftKanbanTask(
-      projectId: string,
-      data: {
-        brief: string;
-        attachments?: { url: string; name: string }[];
-      },
-    ) {
-      return request<{
-        title: string;
-        description: string;
-        technicalNotes: string;
-        acceptanceCriteria: string;
-        openQuestions: DraftOpenQuestion[];
-      }>(`/api/projects/${projectId}/kanban/task-draft`, {
-        method: "POST",
-        body: JSON.stringify(data),
-      });
     },
 
     /**

@@ -157,6 +157,9 @@ export function planSweep<
 /** Says whether a workspace has a clone running in it right now. */
 type BusyCheck = (kind: WorkspaceKind, id: string) => boolean;
 
+/** Told after the sweep deleted a workspace folder. */
+type EvictListener = (kind: WorkspaceKind, id: string) => void;
+
 function listDirNames(dir: string): string[] {
   try {
     return fs
@@ -177,11 +180,34 @@ function listDirNames(dir: string): string[] {
 export class WorkspaceSweeper {
   private readonly logger = new Logger(WorkspaceSweeper.name);
   private readonly busyChecks: BusyCheck[] = [];
+  private readonly evictListeners: EvictListener[] = [];
 
   constructor(private readonly configService: ConfigService) {}
 
   registerBusyCheck(check: BusyCheck): void {
     this.busyChecks.push(check);
+  }
+
+  /**
+   * Calls `listener` after the sweep deletes a workspace, so whoever caches
+   * what that folder held (the AI agents' prompts) can forget it.
+   */
+  onEvict(listener: EvictListener): void {
+    this.evictListeners.push(listener);
+  }
+
+  private notifyEvicted(entry: WorkspaceDir): void {
+    for (const listener of this.evictListeners) {
+      try {
+        listener(entry.kind, entry.id);
+      } catch (err) {
+        this.logger.warn(
+          `An evict listener failed for ${entry.kind} workspace ${entry.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
   }
 
   private isBusy(entry: WorkspaceDir): boolean {
@@ -247,6 +273,7 @@ export class WorkspaceSweeper {
         this.logger.log(
           `Evicted ${entry.kind} workspace ${entry.id} (${reason})`,
         );
+        this.notifyEvicted(entry);
         return true;
       } catch (err) {
         this.logger.warn(

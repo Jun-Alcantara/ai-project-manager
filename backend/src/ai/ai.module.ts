@@ -27,6 +27,7 @@ import { PageContextService } from './page-context.service';
 import { TaskDraftService } from './task-draft.service';
 import { TaskDraftController } from './task-draft.controller';
 import { OpenQuestionService } from './open-question.service';
+import { ProjectsModule } from '../projects/projects.module';
 
 @Module({
   imports: [
@@ -41,6 +42,9 @@ import { OpenQuestionService } from './open-question.service';
     ]),
     AuthModule,
     KanbanModule,
+    // BoardWorkspaceResolver (which folder an AI run reads) and the
+    // BoardWorkspaces change feed that clears cached chat agents.
+    ProjectsModule,
     DocumentsModule,
     GitModule,
     EventsModule,

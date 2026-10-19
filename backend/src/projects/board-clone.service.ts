@@ -20,6 +20,9 @@ import {
   resolveBoardsBase,
 } from '../common/workspace-path';
 import {
+  BOARD_AGENTS_MD,
+  BOARD_CLONE_LOG_DIR,
+  BOARD_CLONE_MANIFEST,
   assignBoardRepoFolders,
   resolveBoardRepoDir,
 } from '../common/board-repo-folders';
@@ -33,10 +36,8 @@ import { WorkspaceSweeper, workspaceKey } from './workspace-sweeper';
 import type { CloneJobStatus, CloneSessionStatus } from './clone.service';
 import type { BoardWorkspaces } from './board-workspaces';
 
-/** Written at the board root; read back after a restart. */
-export const BOARD_CLONE_MANIFEST = '.clone-session.json';
-/** One `<folder>.log` per repository. Hidden, so it can never clash with a repo folder. */
-export const BOARD_CLONE_LOG_DIR = '.clone-logs';
+// Defined beside the folder rules so readers need not import this service.
+export { BOARD_CLONE_MANIFEST, BOARD_CLONE_LOG_DIR };
 
 export interface BoardCloneRepo {
   repositoryId: string;
@@ -142,6 +143,8 @@ export class BoardCloneService implements BoardWorkspaces {
   /** Serialises start / cancel / delete per board. */
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly subscribers = new Map<string, Set<Subscriber>>();
+  /** Told whenever a board's folder is about to change or just changed. */
+  private readonly changeListeners = new Set<(boardId: string) => void>();
 
   constructor(
     @InjectRepository(KanbanBoard)
@@ -155,6 +158,11 @@ export class BoardCloneService implements BoardWorkspaces {
     this.sweeper.registerBusyCheck(
       (kind, id) => kind === 'board' && this.isRunning(id),
     );
+    // A sweep (from any clone, project or board) that deletes a board folder
+    // is a workspace change like any other: cached agents must forget it.
+    this.sweeper.onEvict((kind, id) => {
+      if (kind === 'board') this.notifyChange(id);
+    });
   }
 
   // ------------------------------------------------------------- Lookups
@@ -188,6 +196,26 @@ export class BoardCloneService implements BoardWorkspaces {
 
   isRunning(boardId: string): boolean {
     return this.sessions.get(boardId)?.status === 'running';
+  }
+
+  onWorkspaceChange(listener: (boardId: string) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private notifyChange(boardId: string): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener(boardId);
+      } catch (err) {
+        this.logger.warn(
+          `A workspace change listener failed for board ${boardId}`,
+          err,
+        );
+      }
+    }
   }
 
   // -------------------------------------------------------------- Status
@@ -315,6 +343,9 @@ export class BoardCloneService implements BoardWorkspaces {
       this.sessions.set(boardId, session);
       const run: ActiveRun = { session, child: null, done: Promise.resolve() };
       this.runs.set(boardId, run);
+      // The folder is about to be wiped: anything that cached what it held
+      // (the chat agents' prompts) must forget it.
+      this.notifyChange(boardId);
       this.broadcast(session, { type: 'session-status', status: 'running' });
       run.done = this.execute(run, links).catch((err) => {
         this.logger.error(`Board clone ${boardId} crashed`, err);
@@ -357,6 +388,7 @@ export class BoardCloneService implements BoardWorkspaces {
           }`,
         );
       }
+      this.notifyChange(boardId);
     }).catch((err) => {
       this.logger.warn(`Removing board workspace ${boardId} failed`, err);
     });
@@ -446,8 +478,11 @@ export class BoardCloneService implements BoardWorkspaces {
 
     // The disk is fixed-size and never shrinks, so make room before writing
     // rather than discovering it is full mid-clone.
-    // Board clones may only evict other board clones: until the AI reads
-    // board folders (slice 3) the project workspace is what it uses.
+    // Board clones may still only evict other board clones. Chat, task
+    // drafts, comment replies and question resolution read board folders
+    // now, but feature documentation and the project context docs (Learn /
+    // Discover features) still read the project workspace until they move to
+    // boards; a board clone must not take that away from them.
     this.sweeper.sweep(workspaceKey('board', session.boardId), {
       evictKinds: ['board'],
     });
@@ -488,6 +523,10 @@ export class BoardCloneService implements BoardWorkspaces {
     }
 
     this.writeManifest(session);
+    // Only the board's current run: a superseded one already told them.
+    if (this.sessions.get(session.boardId) === session) {
+      this.notifyChange(session.boardId);
+    }
     this.broadcast(session, { type: 'session-status', status: session.status });
     this.broadcast(session, { type: 'done', status: session.status });
   }
@@ -673,7 +712,13 @@ export class BoardCloneService implements BoardWorkspaces {
     }
   }
 
-  /** Mirrors the project clone's AGENTS.md, one row per repository folder. */
+  /**
+   * Mirrors the project clone's AGENTS.md, one row per repository folder.
+   *
+   * The only writer of a board root's AGENTS.md: `AiService.saveFile` and
+   * the write tool refuse that path, and `AiService.upsertAgentsMdReference`
+   * only ever touches the legacy project folder.
+   */
   private async generateAgentsMd(
     session: BoardCloneSession,
     links: LinkWithRepo[],
@@ -727,7 +772,7 @@ export class BoardCloneService implements BoardWorkspaces {
     // Skip if the run was superseded and the folder wiped meanwhile.
     if (this.sessions.get(session.boardId) !== session) return;
     if (!fs.existsSync(session.workspacePath)) return;
-    fs.writeFileSync(path.join(session.workspacePath, 'AGENTS.md'), md);
+    fs.writeFileSync(path.join(session.workspacePath, BOARD_AGENTS_MD), md);
   }
 
   /** Only the board's current session talks to subscribers. */

@@ -18,6 +18,7 @@ import { CloneController } from './clone.controller';
 import { BoardCloneService } from './board-clone.service';
 import { BoardWorkspaces } from './board-workspaces';
 import { WorkspaceSweeper } from './workspace-sweeper';
+import { BoardWorkspaceResolver } from './board-workspace-resolver';
 import { KanbanBoard } from '../entities/kanban-board.entity';
 import { BoardRepository } from '../entities/board-repository.entity';
 import { AuthModule } from '../auth/auth.module';
@@ -60,6 +61,7 @@ import { GitModule } from '../git/git.module';
     WorkspaceSweeper,
     BoardCloneService,
     { provide: BoardWorkspaces, useExisting: BoardCloneService },
+    BoardWorkspaceResolver,
   ],
   // BoardCloneService lives here, not in KanbanModule, so ProjectsService can
   // use it on project delete without KanbanModule ⇄ ProjectsModule imports.
@@ -68,6 +70,7 @@ import { GitModule } from '../git/git.module';
     MembersService,
     BoardCloneService,
     BoardWorkspaces,
+    BoardWorkspaceResolver,
   ],
 })
 export class ProjectsModule {}

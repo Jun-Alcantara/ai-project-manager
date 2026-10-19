@@ -49,6 +49,27 @@ export function findRepositories(workspaceRoot: string): string[] {
   return repos;
 }
 
+/**
+ * The repositories to act on. With `folders` (a board workspace: one clone
+ * per folder, the root itself NOT a repository) only those folders, each a
+ * single visible path segment with its own `.git` — never `.`, so nothing is
+ * ever reset or cleaned at the board root, where the clone keeps its
+ * manifest, logs and AGENTS.md. Without it, the legacy project layout.
+ */
+function reposToSync(workspaceRoot: string, folders?: string[]): string[] {
+  if (!folders) return findRepositories(workspaceRoot);
+  return folders.filter(
+    (folder) =>
+      folder.length > 0 &&
+      folder !== '.' &&
+      folder !== '..' &&
+      !folder.startsWith('.') &&
+      !folder.includes('/') &&
+      !folder.includes('\\') &&
+      fs.existsSync(path.join(workspaceRoot, folder, '.git')),
+  );
+}
+
 /** The branch `origin/HEAD` points at, falling back to whatever exists. */
 async function defaultBranch(cwd: string): Promise<string | null> {
   try {
@@ -224,12 +245,12 @@ export async function checkoutTaskBranch(
   workspaceRoot: string,
   branch: string | null,
   authForRemote?: RemoteAuthResolver,
+  folders?: string[],
 ): Promise<RepoCheckout[]> {
-  const repos = findRepositories(workspaceRoot);
+  const repos = reposToSync(workspaceRoot, folders);
   const results: RepoCheckout[] = [];
 
-  // Sequential: two clones of the same repo would contend, and there are two
-  // of them at most.
+  // Sequential: keeps the git load on the box to one process at a time.
   for (const repo of repos) {
     const result = await checkoutOne(
       workspaceRoot,
@@ -313,10 +334,13 @@ async function syncOne(
   // keeping. `-fd` and not `-fdx` — ignored files are `node_modules` and the
   // like, which are expensive to lose and never the thing in the way.
   //
-  // The exclusions are the clone service's own bookkeeping, which it writes
-  // into the workspace root — and the root is where the primary repo is
-  // cloned, so to git they are untracked files sitting in a repository. Wiping
-  // them leaves the project's clone status unreadable in the UI.
+  // The exclusions are the project clone's own bookkeeping, which it writes
+  // into the workspace root — and in the legacy project layout the root is
+  // where the primary repo is cloned, so to git they are untracked files
+  // sitting in a repository. Wiping them leaves the project's clone status
+  // unreadable in the UI. A board workspace keeps its bookkeeping at the
+  // board root, outside every repository folder, so a clean run inside a
+  // repo folder cannot reach it.
   for (const args of [
     ['reset', '--hard'],
     ['clean', '-fd', '-e', CLONE_MANIFEST, '-e', '*.log'],
@@ -415,12 +439,12 @@ async function syncOne(
 export async function syncWorkspaceToDefault(
   workspaceRoot: string,
   authForRemote?: RemoteAuthResolver,
+  folders?: string[],
 ): Promise<RepoSync[]> {
-  const repos = findRepositories(workspaceRoot);
+  const repos = reposToSync(workspaceRoot, folders);
   const results: RepoSync[] = [];
 
-  // Sequential: two clones of the same repo would contend, and there are two
-  // of them at most.
+  // Sequential: keeps the git load on the box to one process at a time.
   for (const repo of repos) {
     const result = await syncOne(workspaceRoot, repo, authForRemote);
     logger.log(

@@ -6,9 +6,11 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Project } from './project.entity';
 import { Agent } from './agent.entity';
+import { KanbanBoard } from './kanban-board.entity';
 
 export type ChatSessionSource = 'web' | 'slack' | 'widget';
 
@@ -26,6 +28,23 @@ export class ChatSession {
   @ManyToOne(() => Project, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'projectId' })
   project: Project;
+
+  /**
+   * The board whose cloned repositories the AI reads in this conversation.
+   * Fixed for the life of the session. Required on create; NULL only when the
+   * board was deleted afterwards (ON DELETE SET NULL keeps the history), and
+   * the chat stream then refuses the session.
+   */
+  @Index('IDX_chat_sessions_boardId')
+  @Column({ type: 'uuid', nullable: true })
+  boardId: string | null;
+
+  @ManyToOne(() => KanbanBoard, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({
+    name: 'boardId',
+    foreignKeyConstraintName: 'FK_chat_sessions_board',
+  })
+  board: KanbanBoard | null;
 
   @Column({ type: 'varchar', nullable: true })
   opencodeSessionId: string | null;

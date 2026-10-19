@@ -339,8 +339,17 @@ export class SlackService {
         const title =
           cleanedText.slice(0, 100) + (cleanedText.length > 100 ? '…' : '');
 
+        // Slack has no way to pick a board yet, so it uses the project's
+        // first one.
+        const boardId = await this.aiService.firstBoardIdForProject(project.id);
+        if (!boardId) {
+          await this.replyBoardNeeded(slackClient, event);
+          return;
+        }
+
         session = this.sessionRepo.create({
           projectId: project.id,
+          boardId,
           title,
           agentId: 'slack-assistant',
           source: 'slack',
@@ -349,6 +358,19 @@ export class SlackService {
         });
         await this.sessionRepo.save(session);
       }
+    }
+
+    // A session whose board was deleted since (the column is SET NULL) moves
+    // to the project's first board; the web chat refuses such a session, but
+    // Slack has no other way to carry on the thread.
+    if (!session.boardId) {
+      const boardId = await this.aiService.firstBoardIdForProject(project.id);
+      if (!boardId) {
+        await this.replyBoardNeeded(slackClient, event);
+        return;
+      }
+      session.boardId = boardId;
+      await this.sessionRepo.save(session);
     }
 
     // Show thinking indicator below the message input box
@@ -415,6 +437,18 @@ export class SlackService {
     if (!event.thread_ts) {
       this.scheduleTimers(session.id, event.channel, teamId);
     }
+  }
+
+  /** The AI reads a board's repositories, so a project with no board gets this. */
+  private async replyBoardNeeded(
+    slackClient: WebClient,
+    event: SlackEventPayload['event'],
+  ): Promise<void> {
+    await slackClient.chat.postMessage({
+      channel: event.channel,
+      thread_ts: event.thread_ts,
+      text: 'This project has no board yet. Create a board (and link its repositories) in AI Project Manager, then ask me again.',
+    });
   }
 
   private scheduleTimers(

@@ -13,10 +13,12 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  BadRequestException,
   UnauthorizedException,
   ForbiddenException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { isUUID } from 'class-validator';
 import { JwtService } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ModuleAccessGuard } from '../roles/module-access.guard';
@@ -86,8 +88,10 @@ export class ChatController {
     @Param('projectId') projectId: string,
     @Body() dto: CreateSessionDto,
   ) {
+    // 404 when `boardId` is not a board of this project.
     return this.aiService.createSession(
       projectId,
+      dto.boardId,
       dto.title,
       dto.agentId,
       dto.source,
@@ -140,8 +144,23 @@ export class ChatController {
 
   @Get('chat/sessions')
   @UseGuards(JwtAuthGuard, ModuleAccessGuard)
-  async listSessions(@Param('projectId') projectId: string) {
-    return this.aiService.getSessions(projectId);
+  async listSessions(
+    @Param('projectId') projectId: string,
+    @Query('boardId') boardId?: string,
+  ) {
+    // `none` lists the sessions with no board — their board was deleted
+    // (ON DELETE SET NULL) or the backfill had none to give. The chat page
+    // shows them read-only, so that history stays reachable.
+    if (boardId === undefined || boardId === '') {
+      return this.aiService.getSessions(projectId);
+    }
+    if (boardId === 'none') {
+      return this.aiService.getSessions(projectId, null);
+    }
+    if (!isUUID(boardId)) {
+      throw new BadRequestException('boardId must be a UUID or "none"');
+    }
+    return this.aiService.getSessions(projectId, boardId);
   }
 
   @Patch('chat/sessions/:sessionId')
@@ -240,6 +259,11 @@ export class ChatController {
   @UseGuards(JwtAuthGuard, ModuleAccessGuard)
   @HttpCode(HttpStatus.OK)
   saveFile(@Param('projectId') projectId: string, @Body() dto: SaveFileDto) {
-    return this.aiService.saveFile(projectId, dto.path, dto.content);
+    return this.aiService.saveFile(
+      projectId,
+      dto.boardId,
+      dto.path,
+      dto.content,
+    );
   }
 }

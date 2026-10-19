@@ -1,8 +1,9 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { spawn } from 'child_process';
-import { resolveSafePath } from './path-sandbox';
+import { resolveSafePath, resolveSafeWritePath } from './path-sandbox';
 import type { AITool } from './tool.interface';
+import { boardWriteRefusal } from '../../common/board-workspace';
 
 const MAX_FILE_SIZE = 100_000;
 
@@ -524,19 +525,21 @@ export const writeDocumentTool: AITool = {
         'Error: cannot write inside frontend/ or backend/ directories.',
       );
     }
-
-    const workspaceRoot = path.resolve(context.workspaceRoot);
-    const absolutePath = path.resolve(workspaceRoot, cleanPath);
-    if (
-      absolutePath !== workspaceRoot &&
-      !absolutePath.startsWith(workspaceRoot + path.sep)
-    ) {
-      return Promise.resolve('Error: path must be within the workspace.');
+    // A board workspace's root holds the clone's own files; leave them be.
+    const boardRefusal = boardWriteRefusal(cleanPath);
+    if (boardRefusal) {
+      return Promise.resolve(`Error: ${boardRefusal}`);
     }
 
-    const dir = path.dirname(absolutePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    let absolutePath: string;
+    try {
+      // Follows symlinks: a cloned repo's committed link must not carry the
+      // write into another board's folder or the project folder.
+      absolutePath = resolveSafeWritePath(context.workspaceRoot, cleanPath);
+    } catch (err) {
+      return Promise.resolve(
+        `Error: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     fs.writeFileSync(absolutePath, content, 'utf-8');
 
