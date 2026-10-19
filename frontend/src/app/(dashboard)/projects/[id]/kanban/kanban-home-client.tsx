@@ -863,12 +863,21 @@ export default function KanbanHomeClient() {
       for (const column of board.columns) columnById.set(column.id, column);
     }
 
-    const boardNameByTaskId = new Map<string, string>();
+    const breadcrumbByTaskId = new Map<string, string>();
     const taskById = new Map<string, KanbanTaskSummary>();
 
     for (const task of tasks) {
       taskById.set(task.id, task);
-      boardNameByTaskId.set(task.id, boardById.get(task.boardId)?.name ?? "");
+      // "Board / Status", the small line above each title in the list.
+      breadcrumbByTaskId.set(
+        task.id,
+        [
+          boardById.get(task.boardId)?.name,
+          columnById.get(task.columnId)?.name,
+        ]
+          .filter(Boolean)
+          .join(" / "),
+      );
     }
 
     // Statuses and tags are keyed by NAME, not id: each board owns its own
@@ -919,7 +928,7 @@ export default function KanbanHomeClient() {
       weekEnd,
       boardById,
       columnById,
-      boardNameByTaskId,
+      breadcrumbByTaskId,
       taskById,
       statusOptions,
       tagOptions,
@@ -1148,6 +1157,24 @@ export default function KanbanHomeClient() {
     [],
   );
 
+  const toggleSelected = useCallback((taskId: string) => {
+    setSelectedTaskIds((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(taskId)) next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  // Only while something is selected: the menu's "Select" starts a selection,
+  // and from then on every row has a checkbox to add to it.
+  const listSelection = useMemo(
+    () =>
+      selectedTaskIds.size > 0
+        ? { selectedIds: selectedTaskIds, onToggle: toggleSelected }
+        : undefined,
+    [selectedTaskIds, toggleSelected],
+  );
+
   const handleRowAction = useCallback(
     (key: React.Key, taskId: string) => {
       const task = shape.taskById.get(taskId);
@@ -1161,11 +1188,7 @@ export default function KanbanHomeClient() {
         return;
       }
       if (key === "select") {
-        setSelectedTaskIds((previous) => {
-          const next = new Set(previous);
-          if (!next.delete(taskId)) next.add(taskId);
-          return next;
-        });
+        toggleSelected(taskId);
         return;
       }
       if (key === "copy" && task.reference) {
@@ -1175,7 +1198,7 @@ export default function KanbanHomeClient() {
           .catch(() => setNotice("Could not copy the reference"));
       }
     },
-    [openTask, shape.taskById, toTransferTarget],
+    [openTask, shape.taskById, toTransferTarget, toggleSelected],
   );
 
   const renderRowActions = useCallback(
@@ -1653,9 +1676,10 @@ export default function KanbanHomeClient() {
                 ) : (
                   <KanbanTaskListView
                     groups={groups}
-                    boardNameByTaskId={shape.boardNameByTaskId}
+                    breadcrumbByTaskId={shape.breadcrumbByTaskId}
                     renderRowActions={renderRowActions}
                     showMeta={false}
+                    selection={listSelection}
                     onOpenTask={openTask}
                   />
                 )}
@@ -1663,9 +1687,9 @@ export default function KanbanHomeClient() {
         </>
       )}
 
-      {/* Selection has no checkbox column — the list is shared with the board,
-          which has none — so it is built from each row's menu, and this bar is
-          what says a selection exists and what can be done with it. */}
+      {/* A selection starts from a row's menu; once it exists every row grows
+          a checkbox to add more. This bar says a selection exists and what can
+          be done with it. */}
       {selectedTasks.length > 0 && (
         <div className="fixed inset-x-4 bottom-4 z-40 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2 shadow-lg sm:inset-x-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2">
           <span className="text-sm text-foreground">

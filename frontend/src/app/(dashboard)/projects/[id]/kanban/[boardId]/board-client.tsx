@@ -777,6 +777,16 @@ export default function KanbanBoardClient() {
     [visibleBoard, groupBy],
   );
 
+  // The status above each title in the list view. The board's name would say
+  // the same thing on every row of a page that is already that board.
+  const statusByTaskId = useMemo(() => {
+    const byTask = new Map<string, string>();
+    for (const column of visibleBoard?.columns ?? []) {
+      for (const task of column.tasks) byTask.set(task.id, column.name);
+    }
+    return byTask;
+  }, [visibleBoard]);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -913,6 +923,7 @@ export default function KanbanBoardClient() {
           <div className="min-h-0 flex-1 overflow-y-auto">
             <KanbanTaskListView
               groups={listGroups}
+              breadcrumbByTaskId={statusByTaskId}
               onOpenTask={openTaskById}
               onAddTask={openAddTask}
             />
