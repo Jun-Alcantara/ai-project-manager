@@ -10,7 +10,6 @@ import {
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 
 @Controller('api/auth')
@@ -26,11 +25,6 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   me(@Req() req: { user: { id: string } }) {
     return this.authService.me(req.user.id);
-  }
-
-  @Post('register')
-  register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
   }
 
   @Post('login')

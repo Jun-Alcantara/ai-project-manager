@@ -9,8 +9,8 @@ import { UsersService } from '../users/users.service';
 import { RolesService } from '../roles/roles.service';
 import { User } from '../entities/user.entity';
 import type { ModuleKey } from '../common/modules';
-import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { REMEMBERED_SESSION_TTL } from './session-ttl';
 
 export interface AuthUserView {
   id: string;
@@ -62,19 +62,6 @@ export class AuthService {
     };
   }
 
-  async register(dto: RegisterDto) {
-    const passwordHash = await bcrypt.hash(dto.password, 12);
-    const user = await this.usersService.create({
-      email: dto.email,
-      firstName: dto.firstName,
-      lastName: dto.lastName,
-      passwordHash,
-    });
-
-    const token = this.signToken(user.id, user.email);
-    return { token, user: await this.me(user.id) };
-  }
-
   async login(dto: LoginDto) {
     const user = await this.usersService.findByEmail(dto.email);
     if (!user) {
@@ -86,11 +73,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const token = this.signToken(user.id, user.email);
+    const token = this.jwtService.sign(
+      { sub: user.id, email: user.email },
+      dto.rememberMe ? { expiresIn: REMEMBERED_SESSION_TTL } : undefined,
+    );
     return { token, user: await this.me(user.id) };
-  }
-
-  private signToken(userId: string, email: string): string {
-    return this.jwtService.sign({ sub: userId, email });
   }
 }

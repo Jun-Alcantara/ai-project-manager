@@ -138,6 +138,30 @@ export function BlockNoteEditor({
     [editor, mentions],
   );
 
+  /**
+   * Tab while a suggestion menu is open takes the highlighted entry, the same
+   * as in the comment composer. BlockNote only answers to Enter on the editor
+   * element, so this hands it that Enter rather than tracking the row itself.
+   * Captured on the wrapper so it runs before ProseMirror's own Tab (indent).
+   */
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      editor &&
+      document.querySelector(".bn-suggestion-menu")
+    ) {
+      event.preventDefault();
+      editor.domElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+  };
+
   return (
     // An empty document collapses to a single line, leaving nothing to aim at
     // on a brand-new task. The wrapper guarantees a visible editing surface and
@@ -152,6 +176,7 @@ export function BlockNoteEditor({
         if (!editable) return;
         if (event.target === event.currentTarget) editor?.focus();
       }}
+      onKeyDownCapture={handleKeyDown}
     >
       <BlockNoteView
         editor={editor}

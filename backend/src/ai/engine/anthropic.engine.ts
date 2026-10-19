@@ -55,6 +55,11 @@ export class AnthropicEngine implements AIEngine {
     this.client = new Anthropic({
       apiKey: config.apiKey,
       baseURL: config.baseUrl,
+      // This only ever runs on the server. BlockNote's server-util swaps a
+      // jsdom `window`/`document` onto globalThis while a conversion is in
+      // flight, which trips the SDK's browser check for any client built in
+      // that moment.
+      dangerouslyAllowBrowser: true,
     });
     this.model = config.model;
     this.workspaceRoot = config.workspaceRoot;
