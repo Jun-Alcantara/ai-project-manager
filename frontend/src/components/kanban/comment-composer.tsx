@@ -9,6 +9,7 @@ import {
   useCreateBlockNote,
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
+import { offset, shift, size } from "@floating-ui/react";
 import { Button } from "@heroui/react";
 import { PaperAirplaneIcon } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -30,6 +31,31 @@ const ENTER_IS_NATIVE = new Set([
   "numberedListItem",
   "checkListItem",
 ]);
+
+/**
+ * The `@` / `#` menus open upwards here. BlockNote picks above or below by
+ * measuring the space inside the composer's own little scroll box, which is
+ * small both ways, so it chose below — and the composer sits at the very
+ * bottom of the panel, where the menu was clipped to a sliver. Above is the
+ * only side with room, so it is fixed there, and the height is capped by the
+ * viewport rather than by that scroll box.
+ */
+const SUGGESTION_MENU_FLOATING = {
+  useFloatingOptions: {
+    placement: "top-start" as const,
+    middleware: [
+      offset(10),
+      shift(),
+      size({
+        boundary: typeof document === "undefined" ? undefined : document.body,
+        padding: 10,
+        apply({ elements, availableHeight }) {
+          elements.floating.style.maxHeight = `${Math.max(0, Math.min(availableHeight, 320))}px`;
+        },
+      }),
+    ],
+  },
+};
 
 function themeSubscribe(callback: () => void) {
   const observer = new MutationObserver(callback);
@@ -275,10 +301,12 @@ export function KanbanCommentComposer({
           <SuggestionMenuController
             triggerCharacter="@"
             getItems={getMentionItems}
+            floatingUIOptions={SUGGESTION_MENU_FLOATING}
           />
           <SuggestionMenuController
             triggerCharacter="#"
             getItems={getTaskItems}
+            floatingUIOptions={SUGGESTION_MENU_FLOATING}
           />
         </BlockNoteView>
       </div>
