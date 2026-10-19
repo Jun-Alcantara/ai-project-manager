@@ -18,7 +18,7 @@ aiproject-manager/
 app/
   layout.tsx                Root layout — wraps app in AuthProvider, sets <body suppressHydrationWarning>
   globals.css               Tailwind + HeroUI CSS setup (import order matters, see below)
-  login/ · register/        Auth pages (public)
+  login/ · invite/[token]/  Auth pages (public) — no open sign-up; accounts come from invites
   (dashboard)/              Route group behind auth (layout.tsx redirects to /login if no user)
     layout.tsx              Sidebar nav + auth guard
     page.tsx                Dashboard home
@@ -34,7 +34,7 @@ lib/api.ts                  Single API client — all backend calls go through h
 ```
 main.ts            Bootstrap — CORS (FRONTEND_URL), global ValidationPipe, listens on PORT ?? 3001
 app.module.ts      Root module — ConfigModule + TypeORM (postgres, synchronize: true in dev)
-auth/              register/login → JWT. jwt.strategy.ts + jwt-auth.guard.ts protect routes. dto/ for validation
+auth/              login → JWT (8 days, 30 with "keep me logged in"; see auth/session-ttl.ts). jwt.strategy.ts + jwt-auth.guard.ts protect routes. dto/ for validation
 users/             UsersService (user lookup/creation)
 github/            OAuth + PAT linking, token encryption (AES-256-GCM), repo sync via octokit
 repositories/      Repository query service
@@ -48,7 +48,7 @@ entities/          TypeORM entities: user, github-account, repository, project, 
 
 ## How frontend & backend connect
 - Frontend talks to backend **only** through `frontend/src/lib/api.ts`. Base URL from `NEXT_PUBLIC_API_URL` (`frontend/.env.local`, default `http://localhost:3001`). Add new endpoints there, not ad-hoc `fetch`.
-- **Auth:** login/register return a JWT; `api.ts` stores it in `localStorage("auth_token")` and sends `Authorization: Bearer <token>`. On `401` it clears storage and redirects to `/login`. Backend validates via `JwtAuthGuard` + `jwt.strategy.ts`.
+- **Auth:** login (and accepting an invite) return a JWT. It expires a fixed time after sign-in — 8 days, or 30 with "Keep me logged in" — and activity does not extend it; `api.ts` stores it in `localStorage("auth_token")` and sends `Authorization: Bearer <token>`. On `401` it clears storage and redirects to `/login`. Backend validates via `JwtAuthGuard` + `jwt.strategy.ts`.
 - **CORS:** backend allows `FRONTEND_URL` (default `http://localhost:3000`) with credentials.
 - **GitHub OAuth redirect flow:** browser navigates to `${API_BASE}/api/auth/github` (full-page, not fetch); backend redirects to GitHub, handles the callback, then redirects back to `/repositories?connected=true` (or `?error=`).
 - **DB:** TypeORM with `synchronize: true` in dev — entity changes auto-apply on backend restart (watch mode restarts on save). No migrations.

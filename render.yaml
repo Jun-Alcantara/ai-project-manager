@@ -97,8 +97,6 @@ services:
         value: "14"
       - key: JWT_SECRET
         generateValue: true
-      - key: JWT_EXPIRES_IN
-        value: 7d
       # Must be exactly 32 characters — generateValue produces a longer random
       # string, so set this one by hand.
       - key: ENCRYPTION_KEY

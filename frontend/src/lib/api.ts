@@ -70,7 +70,7 @@ async function request<T>(
       // ignore parse errors
     }
 
-    // Only redirect if user had a token (session expired), not on fresh login/register
+    // Only redirect if user had a token (session expired), not on a fresh login
     if (typeof window !== "undefined" && token) {
       localStorage.removeItem("auth_token");
       localStorage.removeItem("auth_user");
@@ -893,21 +893,11 @@ export const api = {
   },
 
   auth: {
-    login(email: string, password: string) {
+    /** `rememberMe` asks for a 30-day session instead of the usual 8 days. */
+    login(email: string, password: string, rememberMe = false) {
       return request<AuthResponse>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-    },
-    register(data: {
-      firstName: string;
-      lastName: string;
-      email: string;
-      password: string;
-    }) {
-      return request<AuthResponse>("/api/auth/register", {
-        method: "POST",
-        body: JSON.stringify(data),
+        body: JSON.stringify({ email, password, rememberMe }),
       });
     },
     /** Re-reads the session, so a role change reaches an already-open tab. */
