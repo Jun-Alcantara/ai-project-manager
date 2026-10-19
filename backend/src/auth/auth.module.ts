@@ -7,6 +7,7 @@ import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { UsersModule } from '../users/users.module';
+import { SESSION_TTL } from './session-ttl';
 
 @Module({
   imports: [
@@ -17,7 +18,10 @@ import { UsersModule } from '../users/users.module';
       useFactory: (config: ConfigService) => ({
         secret: config.get<string>('JWT_SECRET'),
 
-        signOptions: { expiresIn: '7d' },
+        // Every token signed without its own `expiresIn` (a normal sign-in,
+        // accepting an invite) lasts this long. "Keep me logged in" overrides
+        // it in AuthService.login.
+        signOptions: { expiresIn: SESSION_TTL },
       }),
     }),
   ],

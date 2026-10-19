@@ -20,14 +20,8 @@ type AuthState = {
   can: (module: ModuleKey) => boolean;
   /** Pull the session again — after a role or permission change lands. */
   refresh: () => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
-  register: (data: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    password: string;
-  }) => Promise<void>;
-  /** Adopt a session created outside login/register (e.g. accepting an invite). */
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
+  /** Adopt a session created outside login (e.g. accepting an invite). */
   setSession: (token: string, user: User) => void;
   logout: () => void;
 };
@@ -77,20 +71,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return storedUser;
   });
 
-  const login = useCallback(async (email: string, password: string) => {
-    const response = await api.auth.login(email, password);
-    saveAuth(response.token, response.user);
-    setUser(response.user);
-  }, []);
-
-  const register = useCallback(
-    async (data: {
-      firstName: string;
-      lastName: string;
-      email: string;
-      password: string;
-    }) => {
-      const response = await api.auth.register(data);
+  const login = useCallback(
+    async (email: string, password: string, rememberMe = false) => {
+      const response = await api.auth.login(email, password, rememberMe);
       saveAuth(response.token, response.user);
       setUser(response.user);
     },
@@ -159,7 +142,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         can,
         refresh,
         login,
-        register,
         setSession,
         logout,
       }}

@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import {
   Alert,
   Button,
   Card,
+  Checkbox,
   FieldError,
   Form,
   Input,
@@ -40,6 +40,8 @@ export default function LoginPage() {
   const { login } = useAuth();
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Off: the session lasts 8 days. On: 30 days.
+  const [rememberMe, setRememberMe] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -51,7 +53,7 @@ export default function LoginPage() {
 
     setIsPending(true);
     try {
-      await login(email, password);
+      await login(email, password, rememberMe);
       // `?next=` lets flows like invite links send the user back where they were.
       const next = new URLSearchParams(window.location.search).get("next");
       router.push(next && next.startsWith("/") ? next : "/");
@@ -117,6 +119,15 @@ export default function LoginPage() {
               <FieldError />
             </TextField>
 
+            <Checkbox isSelected={rememberMe} onChange={setRememberMe}>
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                Keep me logged in for 30 days
+              </Checkbox.Content>
+            </Checkbox>
+
             <Button
               type="submit"
               variant="primary"
@@ -137,12 +148,7 @@ export default function LoginPage() {
             </Button>
           </Form>
 
-          <p className="mt-6 text-center text-sm text-muted">
-            Don&apos;t have an account?{" "}
-            <Link href="/register" className="text-accent hover:underline">
-              Create one
-            </Link>
-          </p>
+          {/* No sign-up link: accounts are created by accepting an invite. */}
         </Card.Content>
       </Card>
     </div>
