@@ -385,6 +385,81 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
+ * Images in the comment box sit side by side as tiles.
+ *
+ * The box is a few lines tall and BlockNote draws an image at page width, so a
+ * couple of screenshots pushed the words being written out of view. Each image
+ * block here is an inline tile instead: consecutive ones share a row and wrap,
+ * while anything that is not an image still takes a line of its own — so a
+ * run of images between two paragraphs looks the way it will once posted, as
+ * a grid (components/markdown-content.tsx).
+ *
+ * Inline-block rather than a flex or grid parent because the parent is
+ * ProseMirror's own block group, and changing its layout reaches every block
+ * in the editor. This touches the image blocks and nothing else.
+ *
+ * Scoped to `.comment-composer`: the task bodies are page-width editors where
+ * an image at full size is the point.
+ * -------------------------------------------------------------------------- */
+.comment-composer
+  .bn-block-outer:has(> .bn-block > [data-content-type="image"]) {
+  display: inline-block;
+  width: 6rem;
+  margin: 0.25rem 0.5rem 0.25rem 0;
+  vertical-align: top;
+}
+
+/* BlockNote writes the preview width inline; a tile is as wide as its slot. */
+.comment-composer
+  [data-content-type="image"]
+  .bn-file-block-content-wrapper,
+.comment-composer [data-content-type="image"] .bn-visual-media-wrapper {
+  width: 100% !important;
+}
+
+.comment-composer [data-content-type="image"] .bn-visual-media {
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 1px solid var(--color-border);
+}
+
+/* A tile is too small to resize or caption, and a posted grid shows neither. */
+.comment-composer [data-content-type="image"] .bn-resize-handle,
+.comment-composer [data-content-type="image"] .bn-file-caption {
+  display: none;
+}
+
+/* Still uploading, or an empty one `/image` left behind: the tile's shape, so
+   the row does not jump when the picture arrives. */
+.comment-composer [data-content-type="image"] .bn-add-file-button,
+.comment-composer [data-content-type="image"] .bn-file-loading-preview {
+  display: flex;
+  aspect-ratio: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px dashed var(--color-border);
+  border-radius: 4px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+/* BlockNote's own word for it is "Loading...", which reads like the page is
+   stuck. Swapped, for every kind of file, for what is actually happening. */
+.comment-composer .bn-file-loading-preview {
+  font-size: 0;
+}
+
+.comment-composer .bn-file-loading-preview::after {
+  content: "Uploading…";
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+/* ---------------------------------------------------------------------------
  * A line of text with a highlight travelling along it, for work that is
  * happening right now and has no progress to report.
  *

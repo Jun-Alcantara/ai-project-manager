@@ -1,7 +1,7 @@
 "use client";
 
 import "@blocknote/mantine/style.css";
-import type { BlockNoteEditor, PartialBlock } from "@blocknote/core";
+import type { Block, BlockNoteEditor, PartialBlock } from "@blocknote/core";
 import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
@@ -11,9 +11,13 @@ import {
 } from "@blocknote/react";
 import { offset, shift, size } from "@floating-ui/react";
 import { Button } from "@heroui/react";
-import { PaperAirplaneIcon } from "@heroicons/react/24/outline";
+import {
+  PaperAirplaneIcon,
+  PaperClipIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, type ProjectMember } from "@/lib/api";
+import { api, ApiError, type ProjectMember } from "@/lib/api";
 import {
   personMentionItems,
   taskMentionItems,
@@ -56,6 +60,60 @@ const SUGGESTION_MENU_FLOATING = {
     ],
   },
 };
+
+/** The server's ceiling for one file (backend/src/uploads/uploads.service.ts). */
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** The same cap a new card takes on its attachments (create-task-modal.tsx). */
+const MAX_ATTACHMENTS = 20;
+
+const ATTACHMENT_LIMIT_MESSAGE = `Up to ${MAX_ATTACHMENTS} attachments per comment — the rest were not attached.`;
+
+/** Blocks that hold an uploaded file rather than text. */
+const FILE_BLOCK_TYPES = new Set(["image", "video", "audio", "file"]);
+
+/** Nested blocks included: a file can sit inside a list item. */
+function countAttachments(blocks: Block[]): number {
+  return blocks.reduce(
+    (count, block) =>
+      count +
+      (FILE_BLOCK_TYPES.has(block.type) ? 1 : 0) +
+      countAttachments(block.children),
+    0,
+  );
+}
+
+/**
+ * The document without file blocks that never got a file: a placeholder
+ * `/image` left unfilled, or one whose upload has not come back. Neither has
+ * anything to show once posted, and a saved draft that kept one would reopen
+ * with an empty "Add image" box in it.
+ */
+function withoutEmptyFiles(blocks: Block[]): Block[] {
+  return blocks.filter(
+    (block) =>
+      !FILE_BLOCK_TYPES.has(block.type) ||
+      !!(block.props as { url?: string }).url,
+  );
+}
+
+/** The block a picked file goes into, the same way a dropped one is chosen. */
+function blockTypeFor(file: File): string {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("audio/")) return "audio";
+  return "file";
+}
+
+/** Why a file did not attach, to follow its name. */
+function uploadFailure(error: unknown): string {
+  // A refusal from the server already says why ("Unsupported file type:
+  // .svg"). Anything else is the request never arriving, whose own message
+  // names the API's address — no help to someone attaching a screenshot.
+  return error instanceof ApiError
+    ? error.message
+    : "The upload did not finish — check your connection and try again.";
+}
 
 function themeSubscribe(callback: () => void) {
   const observer = new MutationObserver(callback);
@@ -122,11 +180,82 @@ export function KanbanCommentComposer({
     themeGetServerSnapshot,
   );
   const [isEmpty, setIsEmpty] = useState(true);
+  // How many files are on their way up. While any are, the comment cannot be
+  // sent: the block a file is going into has no url yet, so posting would
+  // drop it from the comment without a word.
+  const [uploadCount, setUploadCount] = useState(0);
+  // One line per file that did not attach, naming it and saying why.
+  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // For the upload callback, which BlockNote is handed before the editor it
+  // belongs to exists.
+  const editorRef = useRef<BlockNoteEditor | null>(null);
+
+  const reportUploadError = useCallback((message: string) => {
+    setUploadErrors((current) =>
+      current.includes(message) ? current : [...current, message],
+    );
+  }, []);
+
+  /**
+   * Every file that reaches this comment comes through here — picked with the
+   * paperclip, dropped, pasted, or chosen from `/image` — so the checks and
+   * the reporting are the same whichever way it arrived.
+   *
+   * A file that does not make it resolves to an empty url rather than
+   * throwing. BlockNote's drop and paste handlers fire this without anyone
+   * awaiting the result, so a throw went nowhere and left an empty "Add image"
+   * box behind. Instead the failure is reported by name and the placeholder is
+   * taken out — on the next tick, once BlockNote has finished writing the
+   * empty url onto it, since it would throw on a block that was already gone.
+   */
+  const uploadFile = async (file: File, blockId?: string): Promise<string> => {
+    const refuse = (message: string) => {
+      reportUploadError(message);
+      const editor = editorRef.current;
+      if (editor && blockId) {
+        setTimeout(() => {
+          if (!editor.getBlock(blockId)) return;
+          // The only block in the box becomes an empty line instead: the
+          // document always has to hold one.
+          if (editor.document.length === 1) {
+            editor.replaceBlocks([blockId], [{ type: "paragraph" }]);
+          } else {
+            editor.removeBlocks([blockId]);
+          }
+        }, 0);
+      }
+      return "";
+    };
+
+    // The block this file is going into is already in the document, so a
+    // count over the cap means this is the file that went over it.
+    if (
+      editorRef.current &&
+      countAttachments(editorRef.current.document) > MAX_ATTACHMENTS
+    ) {
+      return refuse(ATTACHMENT_LIMIT_MESSAGE);
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return refuse(
+        `"${file.name}" was not attached. It is over the ${MAX_UPLOAD_BYTES / 1024 / 1024} MB limit.`,
+      );
+    }
+
+    setUploadCount((count) => count + 1);
+    try {
+      return (await api.uploadFile(file)).url;
+    } catch (error) {
+      return refuse(`"${file.name}" was not attached. ${uploadFailure(error)}`);
+    } finally {
+      setUploadCount((count) => count - 1);
+    }
+  };
 
   const editor = useCreateBlockNote({
     // Presence of this option is what makes BlockNote accept a pasted or
-    // dropped image — the same upload path the task bodies use.
-    uploadFile: async (file: File) => (await api.uploadFile(file)).url,
+    // dropped file — the same upload endpoint the task bodies use.
+    uploadFile,
     initialContent: initialJson?.length
       ? (initialJson as PartialBlock[])
       : undefined,
@@ -141,21 +270,29 @@ export function KanbanCommentComposer({
     },
   });
 
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
+
   // Kept in a ref so the Enter handler, which is bound once, always sees the
   // current submit callback rather than the one from its first render.
   const submitRef = useRef<() => void>(() => {});
 
   const isDocumentEmpty = useCallback(
-    (ed: BlockNoteEditor) => ed.blocksToMarkdownLossy().trim().length === 0,
+    (ed: BlockNoteEditor) =>
+      ed.blocksToMarkdownLossy(withoutEmptyFiles(ed.document)).trim()
+        .length === 0,
     [],
   );
 
   const handleSubmit = useCallback(() => {
-    if (!editor || submitting) return;
-    const content = editor.blocksToMarkdownLossy().trim();
+    if (!editor || submitting || uploadCount > 0) return;
+    const blocks = withoutEmptyFiles(editor.document);
+    const content = editor.blocksToMarkdownLossy(blocks).trim();
     if (!content) return;
 
-    onSubmit({ content, contentJson: editor.document });
+    onSubmit({ content, contentJson: blocks });
+    setUploadErrors([]);
 
     // Edit mode hands the comment back to the thread and unmounts; the
     // composer stays put and has to clear itself for the next one.
@@ -164,7 +301,57 @@ export function KanbanCommentComposer({
       setIsEmpty(true);
       onDraftChange?.(null);
     }
-  }, [editor, submitting, onSubmit, onCancel, onDraftChange]);
+  }, [editor, submitting, uploadCount, onSubmit, onCancel, onDraftChange]);
+
+  /**
+   * Files from the paperclip. Each gets its block straight away, where
+   * BlockNote shows it as loading, and they upload side by side — the same
+   * blocks a drop or a paste produces, so the comment reads the same either
+   * way.
+   */
+  const attachFiles = async (files: File[]) => {
+    if (!editor || files.length === 0) return;
+    // A fresh pick starts a fresh list: what is shown is about this batch.
+    setUploadErrors([]);
+
+    const room = MAX_ATTACHMENTS - countAttachments(editor.document);
+    const taken = files.slice(0, Math.max(0, room));
+    if (taken.length < files.length) reportUploadError(ATTACHMENT_LIMIT_MESSAGE);
+    if (taken.length === 0) return;
+
+    const fileBlocks = taken.map(
+      (file) =>
+        ({ type: blockTypeFor(file), props: { name: file.name } }) as PartialBlock,
+    );
+    const cursor = editor.getTextCursorPosition().block;
+    const isBlankLine =
+      cursor.type === "paragraph" &&
+      Array.isArray(cursor.content) &&
+      cursor.content.length === 0;
+    // Files at the very end of the box would leave nowhere to put the caret
+    // after them — the trailing strip BlockNote offers for that is switched
+    // off here — so a line to carry on typing on comes with them.
+    const tail: PartialBlock[] =
+      editor.document.at(-1)?.id === cursor.id ? [{ type: "paragraph" }] : [];
+    const inserted = isBlankLine
+      ? editor.replaceBlocks([cursor], [...fileBlocks, ...tail]).insertedBlocks
+      : editor.insertBlocks([...fileBlocks, ...tail], cursor, "after");
+    if (tail.length > 0) {
+      editor.setTextCursorPosition(inserted[inserted.length - 1], "end");
+    }
+    editor.focus();
+
+    await Promise.all(
+      inserted.slice(0, taken.length).map(async (block, index) => {
+        const url = await editor.uploadFile?.(taken[index], block.id);
+        // Left alone if it failed (the upload took its block out) or if the
+        // person removed it while it was still on its way.
+        if (typeof url === "string" && url && editor.getBlock(block.id)) {
+          editor.updateBlock(block.id, { props: { url } } as PartialBlock);
+        }
+      }),
+    );
+  };
 
   // Written in an effect rather than during render: the Enter handler is bound
   // once and has to see the current callback, but a ref must not be touched
@@ -181,7 +368,7 @@ export function KanbanCommentComposer({
     if (!editor) return;
     const empty = isDocumentEmpty(editor);
     setIsEmpty(empty);
-    onDraftChange?.(empty ? null : editor.document);
+    onDraftChange?.(empty ? null : withoutEmptyFiles(editor.document));
   }, [editor, isDocumentEmpty, onDraftChange]);
 
   /**
@@ -261,7 +448,9 @@ export function KanbanCommentComposer({
       // `bg-surface`, the same as a comment card: the column behind it is
       // painted darker than the panel now, and on that ground a box the
       // colour of the background had no edge to speak of.
-      className="rounded-md border border-border bg-surface focus-within:border-primary"
+      //
+      // `comment-composer` is the hook for the image tiles in globals.css.
+      className="comment-composer rounded-md border border-border bg-surface focus-within:border-primary"
       onKeyDownCapture={handleKeyDown}
     >
       {/* The composer starts exactly one line tall and grows with what is
@@ -311,13 +500,60 @@ export function KanbanCommentComposer({
         </BlockNoteView>
       </div>
 
+      {/* Next to the files they are about rather than in a toast: a batch
+          can have several, and each one names its file. They stay until
+          dismissed, the next pick, or the comment going out. */}
+      {uploadErrors.length > 0 && (
+        <div className="flex items-start gap-2 border-t border-border px-3 py-1.5">
+          <ul className="min-w-0 flex-1 space-y-0.5 text-[11px] leading-relaxed text-danger">
+            {uploadErrors.map((message) => (
+              <li key={message}>{message}</li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            aria-label="Dismiss upload messages"
+            onClick={() => setUploadErrors([])}
+            className="mt-0.5 shrink-0 text-muted transition-colors hover:text-foreground"
+          >
+            <XMarkIcon aria-hidden="true" className="size-3" />
+          </button>
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
         <p className="text-[11px] text-muted">
-          {onCancel
-            ? "Enter to save · Escape to cancel"
-            : "Enter to send · Shift+Enter for a new line · @ people · # tickets"}
+          {uploadCount > 0
+            ? `Uploading ${uploadCount} ${uploadCount === 1 ? "file" : "files"} — you can send once ${uploadCount === 1 ? "it is" : "they are"} done`
+            : onCancel
+              ? "Enter to save · Escape to cancel"
+              : "Enter to send · Shift+Enter for a new line · @ people · # tickets"}
         </p>
         <div className="flex items-center gap-1">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              // Copied out before the reset below, which empties the list.
+              const files = Array.from(event.target.files ?? []);
+              // Without this, picking the same file twice in a row fires no
+              // change event the second time.
+              event.target.value = "";
+              void attachFiles(files);
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            aria-label="Attach files"
+            onPress={() => fileInputRef.current?.click()}
+            className="!size-7 !min-w-0 text-muted"
+          >
+            <PaperClipIcon aria-hidden="true" className="size-3.5" />
+          </Button>
           {onCancel && (
             <Button variant="ghost" size="sm" onPress={onCancel}>
               Cancel
@@ -327,7 +563,7 @@ export function KanbanCommentComposer({
             variant={onCancel ? "primary" : "ghost"}
             size="sm"
             isIconOnly={!onCancel}
-            isDisabled={isEmpty}
+            isDisabled={isEmpty || uploadCount > 0}
             isPending={submitting}
             onPress={handleSubmit}
             className={onCancel ? "" : "!size-7 !min-w-0 text-primary"}
