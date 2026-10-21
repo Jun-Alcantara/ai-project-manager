@@ -877,6 +877,13 @@ export interface SlackNotificationStatus {
   teamNames: string[];
 }
 
+/**
+ * The largest file `api.uploadFile` will get through. Matches MAX_UPLOAD_BYTES
+ * on the uploads service, which is the authority — this is here so a file
+ * that is too big can be named before it is sent rather than after.
+ */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 export const api = {
   getApiBase() {
     return API_BASE;
