@@ -50,8 +50,11 @@ export function ImageLightbox({
   const image = gallery ? gallery.images[gallery.index] : null;
   const count = gallery?.images.length ?? 0;
   const index = gallery?.index ?? 0;
-  const hasPrevious = index > 0;
-  const hasNext = index < count - 1;
+  // Round from either end rather than stopping there. A button disabled at
+  // the end of the set would drop the focus it was holding, and a keyboard
+  // reader with it.
+  const previous = (index - 1 + count) % count;
+  const next = (index + 1) % count;
 
   // On the window rather than the dialog: focus starts on the close button and
   // moves with the reader, and the arrows should work wherever it has got to.
@@ -60,17 +63,21 @@ export function ImageLightbox({
   useEffect(() => {
     if (count < 2) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "ArrowLeft" && hasPrevious) {
+      // A held modifier makes it the browser's shortcut — Alt+Left is Back.
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (event.key === "ArrowLeft") {
         event.preventDefault();
-        onNavigate(index - 1);
-      } else if (event.key === "ArrowRight" && hasNext) {
+        onNavigate(previous);
+      } else if (event.key === "ArrowRight") {
         event.preventDefault();
-        onNavigate(index + 1);
+        onNavigate(next);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [count, index, hasPrevious, hasNext, onNavigate]);
+  }, [count, previous, next, onNavigate]);
 
   return (
     <Modal.Backdrop
@@ -108,9 +115,8 @@ export function ImageLightbox({
                     <button
                       type="button"
                       aria-label="Previous image"
-                      disabled={!hasPrevious}
-                      onClick={() => onNavigate(index - 1)}
-                      className="rounded-full p-0.5 transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted"
+                      onClick={() => onNavigate(previous)}
+                      className="rounded-full p-0.5 transition-colors hover:text-foreground"
                     >
                       <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
                     </button>
@@ -120,9 +126,8 @@ export function ImageLightbox({
                     <button
                       type="button"
                       aria-label="Next image"
-                      disabled={!hasNext}
-                      onClick={() => onNavigate(index + 1)}
-                      className="rounded-full p-0.5 transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted"
+                      onClick={() => onNavigate(next)}
+                      className="rounded-full p-0.5 transition-colors hover:text-foreground"
                     >
                       <ChevronRightIcon aria-hidden="true" className="size-3.5" />
                     </button>

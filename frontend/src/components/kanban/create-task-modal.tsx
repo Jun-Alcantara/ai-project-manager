@@ -18,10 +18,7 @@ import {
   SparklesIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import { api } from "@/lib/api";
-
-/** Matches MAX_UPLOAD_BYTES on the uploads controller. */
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+import { api, MAX_UPLOAD_BYTES } from "@/lib/api";
 
 /** Matches MAX_ATTACHMENTS on the task-draft service. */
 const MAX_ATTACHMENTS = 20;
