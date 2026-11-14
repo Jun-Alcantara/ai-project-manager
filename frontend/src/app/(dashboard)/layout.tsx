@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button, Separator } from "@heroui/react";
 import {
   BookOpenIcon,
   ChatBubbleLeftRightIcon,
+  ChevronRightIcon,
   Cog6ToothIcon,
   CpuChipIcon,
   DocumentTextIcon,
@@ -16,7 +17,7 @@ import {
   UserGroupIcon,
   ViewColumnsIcon,
 } from "@heroicons/react/24/outline";
-import type { ModuleKey } from "@/lib/api";
+import { api, type KanbanBoard, type ModuleKey } from "@/lib/api";
 import { PROJECT_NAV } from "@/lib/modules";
 import { useAuth } from "@/contexts/auth-context";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -61,6 +62,14 @@ function SignOutIcon({ className }: { className?: string }) {
   );
 }
 
+/**
+ * The kanban page creates and the board page deletes, but the board list lives
+ * out here. Either one dispatches this on `window` so the sidebar refetches
+ * without a navigation — otherwise a board you just made is missing from the
+ * nav until the next route change.
+ */
+export const BOARDS_CHANGED_EVENT = "kanban:boards-changed";
+
 const defaultNavItems = [
   { href: "/", label: "Home", icon: HomeIcon },
   { href: "/repositories", label: "Repositories", icon: FolderIcon },
@@ -99,6 +108,45 @@ export default function DashboardLayout({
   const router = useRouter();
   const pathname = usePathname();
 
+  const projectMatch = pathname.match(/^\/projects\/([^/]+)/);
+  const projectId = projectMatch ? projectMatch[1] : null;
+  const canKanban = can("kanban");
+
+  // Keyed by project so switching projects never shows the previous one's
+  // boards while the new list is in flight.
+  const [boardNav, setBoardNav] = useState<{
+    projectId: string;
+    boards: KanbanBoard[];
+  } | null>(null);
+
+  const [isKanbanExpanded, setIsKanbanExpanded] = useState(true);
+
+  useEffect(() => {
+    if (!user || !projectId || !canKanban) return;
+
+    let cancelled = false;
+
+    const load = () => {
+      api.projects
+        .listKanbanBoards(projectId)
+        .then((boards) => {
+          if (!cancelled) setBoardNav({ projectId, boards });
+        })
+        .catch(() => {
+          // The sidebar is navigation. A board list that fails to load drops
+          // the sub-items; it does not get to put an error in the nav.
+          if (!cancelled) setBoardNav({ projectId, boards: [] });
+        });
+    };
+
+    load();
+    window.addEventListener(BOARDS_CHANGED_EVENT, load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(BOARDS_CHANGED_EVENT, load);
+    };
+  }, [user, projectId, canKanban]);
+
   useEffect(() => {
     if (!user) {
       // Keep the destination so deep links (e.g. /connect from the plugin)
@@ -110,7 +158,6 @@ export default function DashboardLayout({
 
   if (!user) return null;
 
-  const projectMatch = pathname.match(/^\/projects\/([^/]+)/);
   const navItems = projectMatch
     ? PROJECT_NAV.filter((item) => can(item.module)).map((item) => ({
         href: `/projects/${projectMatch[1]}${item.path}`,
@@ -150,6 +197,11 @@ export default function DashboardLayout({
 
   const isFullWidth = /\/projects\/[^/]+\/kanban\/[^/]+/.test(pathname);
 
+  // The kanban home is a work queue across every board: a wide table and a
+  // five-tile row. It wants the whole window, but unlike a board it still
+  // scrolls the page normally, so it is not `isFullWidth`.
+  const isEdgeToEdge = /^\/projects\/[^/]+\/kanban\/?$/.test(pathname);
+
   return (
     <div className="dashboard-shell flex h-screen overflow-hidden bg-background">
       <aside className="sidebar hidden h-full shrink-0 flex-col border-r border-border bg-surface p-4 md:flex">
@@ -171,19 +223,94 @@ export default function DashboardLayout({
         <nav className="mt-4 flex flex-1 flex-col gap-1">
           {navItems.map((item) => {
             const active = isActive(item.href);
+            const kanbanHref = projectId
+              ? `/projects/${projectId}/kanban`
+              : null;
+            const isKanbanRow = kanbanHref !== null && item.href === kanbanHref;
+
+            if (!isKanbanRow) {
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`sidebar-row flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    active
+                      ? "bg-accent font-medium text-accent-foreground"
+                      : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                  }`}
+                >
+                  <item.icon className="size-4 shrink-0" />
+                  <span className="sidebar-label">{item.label}</span>
+                </Link>
+              );
+            }
+
+            // The boards hang off the Workspaces row, which is itself the link
+            // to the all-tasks page. The sub-list is hidden with the other
+            // labels when the rail is collapsed — a 4rem rail has no room for a
+            // name, and unnamed rows are unreadable.
+            const boards =
+              boardNav?.projectId === projectId ? boardNav.boards : [];
+
             return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`sidebar-row flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                  active
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted hover:bg-surface-secondary hover:text-foreground"
-                }`}
-              >
-                <item.icon className="size-4 shrink-0" />
-                <span className="sidebar-label">{item.label}</span>
-              </Link>
+              <div key={item.href}>
+                <div
+                  className={`sidebar-row flex items-center rounded-lg transition-colors ${
+                    active
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                  }`}
+                >
+                  <Link
+                    href={item.href}
+                    className={`flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left text-sm ${
+                      active ? "font-medium" : ""
+                    }`}
+                  >
+                    <item.icon className="size-4 shrink-0" />
+                    <span className="sidebar-label">{item.label}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    aria-expanded={isKanbanExpanded}
+                    aria-label={
+                      isKanbanExpanded ? "Collapse Kanban" : "Expand Kanban"
+                    }
+                    onClick={() => setIsKanbanExpanded((open) => !open)}
+                    className="sidebar-hide mr-1.5 rounded p-1 transition-colors hover:bg-foreground/10"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={`size-3.5 transition-transform ${
+                        isKanbanExpanded ? "rotate-90" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {isKanbanExpanded && (
+                  <div className="sidebar-hide mt-0.5 ml-5 flex flex-col gap-0.5 border-l border-border pl-3">
+                    {boards.map((board) => {
+                      const href = `/projects/${projectId}/kanban/${board.id}`;
+                      const boardActive = pathname.startsWith(href);
+                      return (
+                        <Link
+                          key={board.id}
+                          href={href}
+                          title={board.name}
+                          className={`truncate rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                            boardActive
+                              ? "bg-surface-secondary font-medium text-foreground"
+                              : "text-muted hover:bg-surface-secondary hover:text-foreground"
+                          }`}
+                        >
+                          {board.name}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>
@@ -238,13 +365,15 @@ export default function DashboardLayout({
         >
           <div
             className={`mx-auto w-full ${
-              isFullWidth ? "p-4 md:p-6" : "p-6 md:p-10"
+              isFullWidth || isEdgeToEdge ? "p-4 md:p-6" : "p-6 md:p-10"
             } ${
               isFullWidth
                 ? "flex min-h-0 flex-1 flex-col"
-                : isWidePage
-                  ? "max-w-7xl"
-                  : "max-w-4xl"
+                : isEdgeToEdge
+                  ? "max-w-none"
+                  : isWidePage
+                    ? "max-w-7xl"
+                    : "max-w-4xl"
             }`}
           >
             <div className="mb-6 flex items-center justify-between md:hidden">

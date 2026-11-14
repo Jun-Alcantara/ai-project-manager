@@ -5,6 +5,7 @@ import {
   IsString,
   MaxLength,
   IsArray,
+  IsUUID,
 } from 'class-validator';
 
 export class SendMessageDto {
@@ -24,6 +25,13 @@ export class CreateSessionDto {
   @IsString()
   @MaxLength(100)
   agentId?: string;
+
+  /**
+   * The board whose cloned repositories the AI reads. Required, and fixed
+   * for the life of the session; it must be a board of this project.
+   */
+  @IsUUID()
+  boardId: string;
 
   /**
    * 'widget' hides the conversation from the chat page's history sidebar.
@@ -97,6 +105,10 @@ export class UpdateAgentDto {
 }
 
 export class SaveFileDto {
+  /** The board whose workspace the file is written into. */
+  @IsUUID()
+  boardId: string;
+
   @IsNotEmpty()
   @IsString()
   path: string;

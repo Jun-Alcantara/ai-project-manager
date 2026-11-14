@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -283,6 +284,37 @@ export class MoveTaskDto {
   position: number;
 }
 
+/**
+ * Moving a card to a different board.
+ *
+ * Its own DTO rather than two more optional fields on `MoveTaskDto`: that one
+ * is the drag hot path, and keeping it at exactly two fields is what makes the
+ * global `whitelist: true` pipe (main.ts) strip a stray `boardId` off a drag
+ * instead of honouring it. A transfer is a different verb with a different
+ * route, and it should have to say so.
+ *
+ * No `position`: the server always appends to the bottom of the destination
+ * column. A rank computed against one board's column means nothing in another.
+ */
+export class TransferTaskDto {
+  @IsUUID()
+  toBoardId: string;
+
+  @IsUUID()
+  toColumnId: string;
+
+  /**
+   * What happens to the card's tags. Tags are board-scoped, so none of them can
+   * travel as-is. `match` (the default) re-applies the destination board's own
+   * tags wherever a name matches and drops the rest; `drop` clears them all.
+   * Nothing is created on the destination board either way — that would quietly
+   * pollute another board's vocabulary.
+   */
+  @IsOptional()
+  @IsIn(['match', 'drop'])
+  tagMode?: 'match' | 'drop';
+}
+
 export class CreateTaskCommentDto {
   /** Markdown. Stays the canonical body — everything downstream reads this. */
   @IsString()
@@ -318,4 +350,19 @@ export class UpdateTaskCommentDto {
   @IsOptional()
   @IsArray()
   contentJson?: unknown[];
+}
+
+/** How many repositories one board may link. Generous; it only stops abuse. */
+export const MAX_BOARD_REPOSITORIES = 20;
+
+/**
+ * The board's whole repository set, in display order. Replaces what is there;
+ * an empty array unlinks everything.
+ */
+export class SetBoardRepositoriesDto {
+  @IsArray()
+  @ArrayMaxSize(MAX_BOARD_REPOSITORIES)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  repositoryIds: string[];
 }

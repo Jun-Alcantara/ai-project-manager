@@ -268,8 +268,9 @@ export class FeatureDocumentationService {
 
   // ---- Progress file I/O ----
 
+  /** The legacy project folder; feature docs move to boards in a later slice. */
   getWorkspaceRoot(projectId: string): string {
-    return this.aiService.getWorkspaceRoot(projectId);
+    return this.aiService.getProjectFolderRoot(projectId);
   }
 
   getProgress(projectId: string): FeaturesProgress | null {
@@ -294,19 +295,22 @@ export class FeatureDocumentationService {
   }
 
   private progressPath(projectId: string): string {
-    const wsRoot = this.aiService.getWorkspaceRoot(projectId);
+    const wsRoot = this.aiService.getProjectFolderRoot(projectId);
     return path.join(wsRoot, CONTEXT_DIR, PROGRESS_FILE);
   }
 
   private workspacePath(projectId: string, ...segments: string[]): string {
-    return path.join(this.aiService.getWorkspaceRoot(projectId), ...segments);
+    return path.join(
+      this.aiService.getProjectFolderRoot(projectId),
+      ...segments,
+    );
   }
 
   // ---- Features helper ----
 
   private featuresFilePath(projectId: string): string {
     return path.join(
-      this.aiService.getWorkspaceRoot(projectId),
+      this.aiService.getProjectFolderRoot(projectId),
       CONTEXT_DIR,
       'features.json',
     );
@@ -574,7 +578,7 @@ export class FeatureDocumentationService {
     const prompt = `${PLANNING_PROMPT}\n\nFEATURES DATA:\n${JSON.stringify(featuresData, null, 2)}`;
 
     const projectName = 'project';
-    const agent = await this.aiService.createAgent(
+    const agent = await this.aiService.createProjectFolderAgent(
       projectId,
       projectName,
       'project-assistant',
@@ -673,7 +677,7 @@ export class FeatureDocumentationService {
       projectMemory,
     );
 
-    const agent = await this.aiService.createAgent(
+    const agent = await this.aiService.createProjectFolderAgent(
       projectId,
       projectName,
       'project-assistant',
@@ -733,7 +737,7 @@ export class FeatureDocumentationService {
     control: { cancelFlag: boolean },
   ): Promise<boolean> {
     const prompt = buildRollupPrompt(featureName, subDocs);
-    const agent = await this.aiService.createAgent(
+    const agent = await this.aiService.createProjectFolderAgent(
       projectId,
       projectName,
       'project-assistant',

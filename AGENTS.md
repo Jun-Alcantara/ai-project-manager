@@ -24,8 +24,11 @@ app/
     page.tsx                Dashboard home
     repositories/page.tsx   GitHub accounts + repos UI
     admin/agents/             Agent management (list + detail with debug logging toggle)
+    projects/[id]/kanban/   Kanban home — board rail, triage tiles, cross-board task list
+      [boardId]/            One board — columns, drag and drop, inline task detail
   component-showcase/       Living UI reference — CHECK BEFORE building new UI (see DESIGN.md)
 components/                 Shared components (theme-toggle, password-strength, showcase sections)
+components/kanban/          Board + kanban-home primitives (flow bar, stat tile, board summary card, task list)
 contexts/auth-context.tsx   useAuth() — JWT in localStorage("auth_token"), user in "auth_user"
 lib/api.ts                  Single API client — all backend calls go through here
 ```
@@ -33,11 +36,12 @@ lib/api.ts                  Single API client — all backend calls go through h
 ### `backend/src/` (NestJS, feature-module per folder)
 ```
 main.ts            Bootstrap — CORS (FRONTEND_URL), global ValidationPipe, listens on PORT ?? 3001
-app.module.ts      Root module — ConfigModule + TypeORM (postgres, synchronize: true in dev)
+app.module.ts      Root module — ConfigModule + TypeORM (postgres, migrations run on boot, synchronize off)
 auth/              login → JWT (8 days, 30 with "keep me logged in"; see auth/session-ttl.ts). jwt.strategy.ts + jwt-auth.guard.ts protect routes. dto/ for validation
 users/             UsersService (user lookup/creation)
 github/            OAuth + PAT linking, token encryption (AES-256-GCM), repo sync via octokit
 repositories/      Repository query service
+kanban/            Boards, columns, tags, tasks, comments (KanbanController + KanbanService), dto/
 ai/                AI engine, agents, tools, chat, feature documentation
   agents/            AgentsService (DB CRUD + seed), template-variables.ts (handlebars prompt templates)
   engine/            AI engine adapters (OpenCode, Anthropic)
@@ -51,7 +55,8 @@ entities/          TypeORM entities: user, github-account, repository, project, 
 - **Auth:** login (and accepting an invite) return a JWT. It expires a fixed time after sign-in — 8 days, or 30 with "Keep me logged in" — and activity does not extend it; `api.ts` stores it in `localStorage("auth_token")` and sends `Authorization: Bearer <token>`. On `401` it clears storage and redirects to `/login`. Backend validates via `JwtAuthGuard` + `jwt.strategy.ts`.
 - **CORS:** backend allows `FRONTEND_URL` (default `http://localhost:3000`) with credentials.
 - **GitHub OAuth redirect flow:** browser navigates to `${API_BASE}/api/auth/github` (full-page, not fetch); backend redirects to GitHub, handles the callback, then redirects back to `/repositories?connected=true` (or `?error=`).
-- **DB:** TypeORM with `synchronize: true` in dev — entity changes auto-apply on backend restart (watch mode restarts on save). No migrations.
+- **DB:** TypeORM with **migrations**, in `backend/src/migrations/`. `migrationsRun` defaults to `true` (`DB_MIGRATIONS_RUN`), so every pending migration applies on each backend boot — watch mode restarts on save, so a new migration file runs as soon as you write it. `synchronize` is **off** unless `DB_SYNCHRONIZE=true` (`app.module.ts`); leaving it on lets a stray entity edit silently drop a column in production, which is why `.env.example` and `render.yaml` both ship it `false`.
+- **A schema change requires a migration.** Editing an entity alone changes nothing. Add the entity change *and* a `backend/src/migrations/<timestamp>-<Name>.ts` whose timestamp is higher than every existing one, then let the backend restart to apply it. Follow the idempotent house style (`CREATE INDEX IF NOT EXISTS`, a `pg_constraint` probe before adding a constraint) — migrations re-run against databases in different states.
 
 ## Agent System
 
@@ -102,6 +107,24 @@ Each agent has an `isDebugLogging` boolean (default `false`). Toggle per-agent v
 | `PUT` | `/api/projects/:projectId/chat/agents/:agentId` | JWT | Update agent |
 | `DELETE` | `/api/projects/:projectId/chat/agents/:agentId` | JWT | Soft-deactivate agent |
 
+## Kanban
+
+### Screens (frontend)
+- **`/projects/:id/kanban`** — the project's work queue, not a folder listing. A board rail (one `BoardSummaryCard` per board, each with a `FlowBar` of its own column counts), five triage tiles that are filter presets rather than readouts, and a two-tab body whose **default** tab is one searchable, filterable, sortable, groupable task list spanning every board. Thin `page.tsx` shell + `kanban-home-client.tsx`. Every view option lives in the URL (`?tab`, `?q`, `?boards`, `?assignees`, `?status`, `?tags`, `?due`, `?flags`, `?sort`, `?dir`, `?groupBy`), written with `router.replace` and stripped when it equals the default, so a filtered view is shareable.
+- **`/projects/:id/kanban/:boardId`** — one board: columns, drag and drop, and the inline task detail opened by `?taskId=`. Rows on the home screen navigate here instead of duplicating the task modal.
+
+Board create and delete live on the home screen (header button, per-card kebab). It is the only surface in the product that can make or destroy a board, and its empty state is the only way into kanban for a project with none.
+
+### API endpoints (project-scoped, on `KanbanController`)
+All of these inherit `JwtAuthGuard` + `ModuleAccessGuard` + `@RequireModule('kanban')` from the class decorators. Paths are relative to `/api/projects/:projectId/kanban`.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/overview` | JWT | Every board, column, tag and top-level task in the project in one request — what the kanban home screen loads. Task bodies are dropped and replaced with `hasDescription: boolean`; there is no `LIMIT`, because subtask counts are derived in JS from the whole set. |
+| `PATCH` | `/boards/:boardId/tasks/:taskId/transfer` | JWT | `{ toBoardId, toColumnId, tagMode?: 'match' \| 'drop' }` — move a card to another board in the **same project**. One transaction: subtasks follow, tags are re-matched onto the destination board by name, notifications and embedding chunks are repointed. Returns `{ task, tagsMatched, tagsDropped, subtasksMoved }`. |
+
+`/boards/:boardId/tasks/:taskId/move` stays at two fields (`columnId`, `position`): it is the drag hot path, and the global `ValidationPipe` (`whitelist: true`, `main.ts`) strips a stray `boardId` from it rather than honouring it. Cross-board moves go through `/transfer`, never through `/move`. A transfer publishes `task.removed` to the source board — the frontend hand-mirrors the `BoardEvent` union in `board-client.tsx`, so adding a variant to `backend/src/events/realtime.types.ts` does **not** propagate; edit both.
+
 ## Tech stack
 - **Frontend:** Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · Tailwind CSS v4 · HeroUI v3. `src/` dir, import alias `@/*`.
 - **Backend:** NestJS 11 · TypeScript · TypeORM · PostgreSQL · Passport JWT · octokit.
@@ -114,7 +137,7 @@ Each agent has an `isDebugLogging` boolean (default `false`). Toggle per-agent v
 - No test runner configured. Do not assume one exists; add + document it before writing tests.
 
 ### `backend/`
-- `npm run start:dev` — dev server, watch mode (auto-restart, re-runs TypeORM sync)
+- `npm run start:dev` — dev server, watch mode (auto-restart; runs pending migrations on every boot)
 - `npm run build` — `nest build` (also typechecks)
 - `npm run lint` — ESLint (auto-fix)
 - `npm run test` — Jest (unit); `npm run test:e2e` for e2e. Requires a running PostgreSQL.

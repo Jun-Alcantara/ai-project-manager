@@ -38,6 +38,12 @@ interface CreateTaskModalProps {
   boardId: string;
   projectName: string;
   boardName: string;
+  /**
+   * Whether the AI can write the card: it reads the board's cloned
+   * repositories, so a board with none cloned cannot generate. Null while the
+   * clone status is still loading.
+   */
+  aiAvailable: boolean | null;
   onClose: () => void;
   /** Called once the task exists, with its id. Opens the finished card. */
   onCreated: (taskId: string) => void | Promise<void>;
@@ -79,6 +85,10 @@ function attachmentsMarkdown(attachments: Attachment[]): string {
  * as is" skips that and files the note verbatim — its first line becomes the
  * title and the rest the description, which is the shape a one-line note and a
  * pasted paragraph both land in sensibly.
+ *
+ * On a board with no cloned repository the AI has nothing to read, so the
+ * order flips: "Create task" is the default and Generate is offered but
+ * disabled, with a hint saying what unlocks it.
  */
 export function CreateTaskModal({
   column,
@@ -86,6 +96,7 @@ export function CreateTaskModal({
   boardId,
   projectName,
   boardName,
+  aiAvailable,
   onClose,
   onCreated,
   onDrafting,
@@ -317,6 +328,13 @@ export function CreateTaskModal({
                 </p>
               )}
 
+              {aiAvailable === false && (
+                <p className="flex items-center gap-2 text-xs text-muted">
+                  <SparklesIcon aria-hidden="true" className="size-4" />
+                  Link and clone a repository to use AI.
+                </p>
+              )}
+
               {error && <p className="text-xs text-danger">{error}</p>}
             </div>
           </Modal.Body>
@@ -325,13 +343,53 @@ export function CreateTaskModal({
             <Button variant="secondary" isDisabled={busy} onPress={close}>
               Cancel
             </Button>
-            {/* A split button: the AI draft is the default, and filing the
-                note verbatim is the deliberate second choice behind it. */}
+            {aiAvailable === false ? (
+              // No clone, so nothing for the AI to read: filing the note as is
+              // is the default, and Generate stays visible but disabled.
+              <ButtonGroup>
+                <Button
+                  variant="primary"
+                  isPending={pending === "asis"}
+                  isDisabled={busy || !note.trim()}
+                  onPress={createAsIs}
+                >
+                  {pending === "asis" ? "Creating..." : "Create task"}
+                </Button>
+                <Dropdown>
+                  <Button
+                    variant="primary"
+                    isIconOnly
+                    aria-label="Other ways to create this task"
+                    isDisabled={busy || !note.trim()}
+                  >
+                    <ChevronDownIcon aria-hidden="true" className="size-4" />
+                  </Button>
+                  <Dropdown.Popover>
+                    <Dropdown.Menu disabledKeys={["generate"]}>
+                      <Dropdown.Item
+                        id="generate"
+                        textValue="Generate with AI. Link and clone a repository to use AI."
+                      >
+                        <span className="flex flex-col">
+                          <span>Generate with AI</span>
+                          <span className="text-xs text-muted">
+                            Link and clone a repository to use AI
+                          </span>
+                        </span>
+                      </Dropdown.Item>
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown>
+              </ButtonGroup>
+            ) : (
+            /* A split button: the AI draft is the default, and filing the
+                note verbatim is the deliberate second choice behind it.
+                While the clone status loads, Generate waits for it. */
             <ButtonGroup>
               <Button
                 variant="primary"
                 isPending={pending === "generate"}
-                isDisabled={busy || !note.trim()}
+                isDisabled={busy || !note.trim() || aiAvailable === null}
                 onPress={generate}
               >
                 <SparklesIcon aria-hidden="true" className="size-4" />
@@ -362,6 +420,7 @@ export function CreateTaskModal({
                 </Dropdown.Popover>
               </Dropdown>
             </ButtonGroup>
+            )}
           </Modal.Footer>
         </Modal.Dialog>
       </Modal.Container>

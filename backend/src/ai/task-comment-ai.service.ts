@@ -2,7 +2,6 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as fs from 'fs';
 import { Project } from '../entities/project.entity';
 import {
   KanbanTaskComment,
@@ -21,8 +20,9 @@ import {
   searchCodeTool,
 } from './tools/file-tools';
 import { listImportsTool } from './tools/list-imports.tool';
-import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { checkoutTaskBranch, type RepoCheckout } from './workspace-git';
+import { BoardWorkspaceResolver } from '../projects/board-workspace-resolver';
+import type { BoardWorkspace } from '../common/board-workspace';
 import { GitService } from '../git/git.service';
 import { mentionsAi } from '../kanban/mentions';
 import { RealtimeService } from '../events/realtime.service';
@@ -123,6 +123,7 @@ export class TaskCommentAiService {
     private readonly gitService: GitService,
     private readonly realtime: RealtimeService,
     private readonly aiRuns: AiRunsService,
+    private readonly boardWorkspaces: BoardWorkspaceResolver,
   ) {}
 
   /**
@@ -192,20 +193,20 @@ export class TaskCommentAiService {
     question: CommentWithUser,
   ): Promise<void> {
     try {
-      const workspaceRoot = resolveWorkspaceRoot(
-        this.configService.get<string>('WORKSPACE_ROOT'),
+      // The board's own clones. Nothing cloned means "This board has no
+      // repository cloned yet.", posted into the thread below.
+      const workspace = await this.boardWorkspaces.requireClonedWorkspace(
         projectId,
+        boardId,
       );
-      if (!fs.existsSync(workspaceRoot)) {
-        throw new BadRequestException(
-          'This project has no workspace yet. Clone its repositories first.',
-        );
-      }
 
+      // Each cloned repository folder on its own; the board root is not a
+      // repository and is never checked out or cleaned.
       const checkouts = await checkoutTaskBranch(
-        workspaceRoot,
+        workspace.root,
         detail.task.branch,
         (origin) => this.gitService.authenticatedUrlForRemote(origin),
+        workspace.clonedRepos.map((repo) => repo.folder!),
       );
 
       const project = await this.projectRepo.findOne({
@@ -213,12 +214,12 @@ export class TaskCommentAiService {
       });
 
       const answer = await this.ask(
-        projectId,
-        workspaceRoot,
+        workspace,
         this.buildPrompt(
           detail,
           question,
           checkouts,
+          workspace,
           project?.name ?? 'this project',
         ),
       );
@@ -249,8 +250,7 @@ export class TaskCommentAiService {
   }
 
   private async ask(
-    projectId: string,
-    workspaceRoot: string,
+    workspace: BoardWorkspace,
     prompt: string,
   ): Promise<string> {
     const apiKey =
@@ -269,8 +269,8 @@ export class TaskCommentAiService {
         searchCodeTool,
         listImportsTool,
       ],
-      workspaceRoot,
-      projectId,
+      workspaceRoot: workspace.root,
+      projectId: workspace.projectId,
       maxTurns: MAX_ANSWER_TURNS,
     });
 
@@ -288,21 +288,31 @@ export class TaskCommentAiService {
     detail: TaskWithDetails,
     question: CommentWithUser,
     checkouts: RepoCheckout[],
+    workspace: BoardWorkspace,
     projectName: string,
   ): string {
     const { task } = detail;
     const parts: string[] = [
       `Project: ${projectName}`,
+      `Board: ${workspace.boardName}`,
       `Task ${task.reference ?? task.id}: ${task.title}`,
     ];
+
+    const fullNames = new Map(
+      workspace.clonedRepos.map((repo) => [repo.folder, repo.fullName]),
+    );
+    const notCloned = workspace.repos.filter((repo) => !repo.cloned);
 
     // Which branch the answer is about — the AI should not describe code from
     // a branch it isn't standing on.
     parts.push(
       '\n## Checked-out code\n' +
+        'The workspace root holds one folder per repository; every path is' +
+        ' relative to the workspace root and starts with the folder.\n\n' +
         checkouts
           .map((c) => {
-            const where = c.repo === '.' ? 'workspace root' : c.repo;
+            const name = fullNames.get(c.repo);
+            const where = name ? `\`./${c.repo}/\` (${name})` : c.repo;
             const note = c.error
               ? ` — ${c.error}`
               : c.matchedRequest
@@ -310,7 +320,12 @@ export class TaskCommentAiService {
                 : ' (no task branch, so the default branch)';
             return `- ${where}: \`${c.branch ?? 'unknown'}\`${note}`;
           })
-          .join('\n'),
+          .join('\n') +
+        (notCloned.length > 0
+          ? `\n\nLinked to the board but not cloned, so you cannot read them: ${notCloned
+              .map((repo) => repo.fullName)
+              .join(', ')}.`
+          : ''),
     );
 
     if (task.description?.trim()) {

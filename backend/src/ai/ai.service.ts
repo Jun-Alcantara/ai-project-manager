@@ -1,6 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
   ChatSession,
@@ -29,6 +36,61 @@ import { listImportsTool } from './tools/list-imports.tool';
 import type { AITool } from './tools/tool.interface';
 import type { AIEngine, StreamEvent } from './engine/ai-engine.interface';
 import { KanbanService } from '../kanban/kanban.service';
+import { BoardWorkspaceResolver } from '../projects/board-workspace-resolver';
+import { BoardWorkspaces } from '../projects/board-workspaces';
+import {
+  NO_CLONED_REPO_MESSAGE,
+  boardWriteRefusal,
+  formatBoardReposForPrompt,
+  formatRepositoriesTemplateValue,
+  type BoardWorkspace,
+} from '../common/board-workspace';
+import { resolveSafeWritePath } from './tools/path-sandbox';
+import type { TemplateVariableKey } from './agents/template-variables';
+
+/** What the chat stream says for a session with no board. */
+export const PICK_BOARD_MESSAGE = 'Pick a board for this chat.';
+
+/**
+ * The cache-key segment of the legacy project-folder scope, in the place a
+ * board id sits for a board scope. Board ids are UUIDs, so it cannot clash.
+ */
+const PROJECT_FOLDER_SCOPE = 'project-folder';
+
+/**
+ * Where an agent runs and what it is told about it. Engines and agents are
+ * cached per `${key}:${agentId}`, where `key` is `${projectId}:${boardId}`
+ * for a board — or `${projectId}:project-folder` for the legacy folder.
+ */
+interface AgentScope {
+  key: string;
+  projectId: string;
+  workspaceRoot: string;
+  vars: Partial<Record<TemplateVariableKey, string>>;
+  /** Appended to every agent's system prompt in this scope. */
+  workspaceNote: string | null;
+  /**
+   * What the folder held when this scope was read. A cached agent built
+   * under a different fingerprint describes an older workspace and is
+   * rebuilt, so the cache never outlives a missed change event.
+   */
+  fingerprint: string;
+}
+
+interface CachedAgent {
+  agent: ConfigurableAgent;
+  fingerprint: string;
+}
+
+function boardWorkspaceFingerprint(ws: BoardWorkspace): string {
+  const repos = ws.repos
+    .map(
+      (r) =>
+        `${r.folder ?? ''}:${r.repositoryId}:${r.cloned ? 1 : 0}:${r.branch ?? ''}`,
+    )
+    .sort();
+  return [ws.root, ws.boardName, ...repos].join('|');
+}
 
 const CONTEXT_DIR = '.aiprojectmanager';
 const FEATURES_FILE = 'features.json';
@@ -237,10 +299,11 @@ import * as path from 'path';
 import * as fs from 'fs';
 
 @Injectable()
-export class AiService {
+export class AiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AiService.name);
   private readonly engines = new Map<string, AIEngine>();
-  private readonly agents = new Map<string, ConfigurableAgent>();
+  private readonly agents = new Map<string, CachedAgent>();
+  private unsubscribeBoardChanges: (() => void) | null = null;
 
   constructor(
     @InjectRepository(ChatSession)
@@ -256,13 +319,82 @@ export class AiService {
     private readonly configService: ConfigService,
     private readonly agentsService: AgentsService,
     private readonly kanbanService: KanbanService,
+    private readonly boardWorkspaces: BoardWorkspaceResolver,
+    private readonly boardClones: BoardWorkspaces,
   ) {}
 
-  private resolveWorkspaceRoot(projectId: string): string {
+  onModuleInit(): void {
+    // A clone starting, finishing or being deleted changes what a cached
+    // agent's prompt says the workspace holds; drop that board's agents so
+    // the next message rebuilds them. Covers board delete and a changed
+    // repository set too — both go through the clone service.
+    this.unsubscribeBoardChanges = this.boardClones.onWorkspaceChange(
+      (boardId) => {
+        void this.shutdownBoard(boardId).catch((err) => {
+          this.logger.warn(
+            `Could not clear cached agents for board ${boardId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        });
+      },
+    );
+  }
+
+  onModuleDestroy(): void {
+    this.unsubscribeBoardChanges?.();
+    this.unsubscribeBoardChanges = null;
+  }
+
+  /**
+   * `<base>/<projectId>` — the legacy project folder. Only feature
+   * documentation and the project context docs still read it; every chat and
+   * task AI path reads a board workspace instead.
+   */
+  private resolveProjectFolderRoot(projectId: string): string {
     return resolveWorkspaceRoot(
       this.configService.get<string>('WORKSPACE_ROOT'),
       projectId,
     );
+  }
+
+  private boardScope(projectName: string, ws: BoardWorkspace): AgentScope {
+    return {
+      key: `${ws.projectId}:${ws.boardId}`,
+      projectId: ws.projectId,
+      workspaceRoot: ws.root,
+      vars: {
+        projectName,
+        workspaceRoot: ws.root,
+        boardName: ws.boardName,
+        repositories: formatRepositoriesTemplateValue(ws.repos),
+      },
+      workspaceNote: [
+        '\n\n---\n## WORKSPACE\n',
+        `This conversation belongs to the board "${ws.boardName}". Its`,
+        `workspace root (${ws.root}) holds one folder per repository, and`,
+        'every path you read or quote is relative to the workspace root,',
+        'starting with the repository folder.',
+        '',
+        formatBoardReposForPrompt(ws.repos),
+      ].join('\n'),
+      fingerprint: boardWorkspaceFingerprint(ws),
+    };
+  }
+
+  private projectFolderScope(
+    projectId: string,
+    projectName: string,
+  ): AgentScope {
+    const root = this.resolveProjectFolderRoot(projectId);
+    return {
+      key: `${projectId}:${PROJECT_FOLDER_SCOPE}`,
+      projectId,
+      workspaceRoot: root,
+      vars: { projectName, workspaceRoot: root },
+      workspaceNote: null,
+      fingerprint: root,
+    };
   }
 
   /**
@@ -311,12 +443,13 @@ export class AiService {
   }
 
   private getOrCreateEngine(
-    projectId: string,
+    scope: AgentScope,
     agentId: string,
     toolNames: string[],
     agentModel?: string | null,
+    cache = true,
   ): AIEngine {
-    const key = `${projectId}:${agentId}`;
+    const key = `${scope.key}:${agentId}`;
     const existing = this.engines.get(key);
     if (existing) return existing;
 
@@ -330,29 +463,32 @@ export class AiService {
     const model =
       agentModel ||
       this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro');
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
 
     const engine = new AnthropicEngine({
       apiKey,
       baseUrl,
       model,
       tools: this.agentsService.resolveToolsFromNames(toolNames),
-      workspaceRoot,
-      projectId,
+      workspaceRoot: scope.workspaceRoot,
+      projectId: scope.projectId,
     });
 
-    this.engines.set(key, engine);
+    if (cache) this.engines.set(key, engine);
     return engine;
   }
 
   private async getOrCreateAgent(
-    projectId: string,
-    projectName: string,
+    scope: AgentScope,
     agentId: string,
   ): Promise<ConfigurableAgent> {
-    const key = `${projectId}:${agentId}`;
+    const key = `${scope.key}:${agentId}`;
+    // Checked against the scope the caller just read, not only the change
+    // events: a sweep or a change that landed during the `findOne` await
+    // below would otherwise leave an agent describing the old folder cached.
     const existing = this.agents.get(key);
-    if (existing) return existing;
+    if (existing && existing.fingerprint === scope.fingerprint) {
+      return existing.agent;
+    }
 
     this.ensureToolMap();
 
@@ -361,16 +497,16 @@ export class AiService {
       throw new Error(`Agent not found: ${agentId}`);
     }
 
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    let systemPrompt = this.agentsService.resolveSystemPrompt(agentEntity, {
-      projectName,
-      workspaceRoot,
-    });
+    let systemPrompt = this.agentsService.resolveSystemPrompt(
+      agentEntity,
+      scope.vars,
+    );
 
-    systemPrompt = this.injectProjectContext(workspaceRoot, systemPrompt);
+    systemPrompt = this.injectProjectContext(scope.workspaceRoot, systemPrompt);
+    if (scope.workspaceNote) systemPrompt += scope.workspaceNote;
 
     const engine = this.getOrCreateEngine(
-      projectId,
+      scope,
       agentId,
       agentEntity.toolNames,
       agentEntity.model,
@@ -382,7 +518,7 @@ export class AiService {
       systemPrompt,
       tools: this.agentsService.resolveTools(agentEntity),
     });
-    this.agents.set(key, agent);
+    this.agents.set(key, { agent, fingerprint: scope.fingerprint });
     return agent;
   }
 
@@ -421,15 +557,25 @@ export class AiService {
     return this.agentsService.findAll(projectId);
   }
 
+  /**
+   * A new conversation on `boardId`, which must be a board of `projectId`
+   * (404 otherwise). The board is fixed for the life of the session.
+   */
   async createSession(
     projectId: string,
+    boardId: string,
     title: string,
     agentId?: string,
     source: ChatSessionSource = 'web',
   ): Promise<ChatSession> {
+    const board = await this.boardWorkspaces.findBoardInProject(
+      projectId,
+      boardId,
+    );
     const resolvedAgentId = await this.agentsService.resolveAgentId(agentId);
     const session = this.sessionRepo.create({
       projectId,
+      boardId: board.id,
       title: title.slice(0, 200),
       agentId: resolvedAgentId,
       source,
@@ -437,14 +583,32 @@ export class AiService {
     return this.sessionRepo.save(session);
   }
 
+  /** The project's first board (oldest), or null when it has none. */
+  firstBoardIdForProject(projectId: string): Promise<string | null> {
+    return this.boardWorkspaces.firstBoardId(projectId);
+  }
+
   /**
    * Backs the chat page's history sidebar, so it lists only the sources that
    * belong there — 'widget' conversations from the floating chat head are
    * deliberately excluded and reachable only by their own session id.
+   * `boardId` narrows it to one board's conversations; `null` to the ones
+   * with no board (their board was deleted), which the page shows read-only.
    */
-  async getSessions(projectId: string): Promise<ChatSession[]> {
+  async getSessions(
+    projectId: string,
+    boardId?: string | null,
+  ): Promise<ChatSession[]> {
     return this.sessionRepo.find({
-      where: { projectId, source: In(VISIBLE_CHAT_SOURCES) },
+      where: {
+        projectId,
+        source: In(VISIBLE_CHAT_SOURCES),
+        ...(boardId === null
+          ? { boardId: IsNull() }
+          : boardId
+            ? { boardId }
+            : {}),
+      },
       order: { updatedAt: 'DESC' },
     });
   }
@@ -519,9 +683,23 @@ export class AiService {
     const session = await this.sessionRepo.findOne({
       where: { id: sessionId, projectId },
     });
-    const agentId = await this.agentsService.resolveAgentId(session?.agentId);
+    if (!session) {
+      throw new NotFoundException('Session not found');
+    }
+    // Never the project folder: a session reads its own board or nothing.
+    // NULL means its board was deleted (or it predates boards on a project
+    // that had none); the board cannot be changed, so start a new chat.
+    if (!session.boardId) {
+      throw new BadRequestException(PICK_BOARD_MESSAGE);
+    }
+    const workspace = await this.boardWorkspaces.resolveBoardWorkspace(
+      projectId,
+      session.boardId,
+    );
+    const scope = this.boardScope(project.name, workspace);
+    const agentId = await this.agentsService.resolveAgentId(session.agentId);
 
-    const agent = await this.getOrCreateAgent(projectId, project.name, agentId);
+    const agent = await this.getOrCreateAgent(scope, agentId);
 
     await this.saveMessage(
       sessionId,
@@ -614,7 +792,10 @@ export class AiService {
 
     if (isFirstExchange && fullTextResponse.trim()) {
       try {
-        const engine = this.getOrCreateEngine(projectId, agentId, []);
+        // Not cached when missing: a clone may have cleared this board's
+        // cache mid-stream, and a tool-less engine cached here would then be
+        // handed to the next agent built for it.
+        const engine = this.getOrCreateEngine(scope, agentId, [], null, false);
         const title = await engine.generateTitle(
           userMessage,
           fullTextResponse,
@@ -631,44 +812,49 @@ export class AiService {
     }
   }
 
-  saveFile(
+  /**
+   * Writes a Markdown file into a board's workspace, relative to its root.
+   * Refuses the clone's own bookkeeping (manifest, log folder, the root
+   * AGENTS.md) and any path outside the root. 400 when nothing is cloned:
+   * an uncloned board has no folder, and making one here would leave a
+   * folder the clone later wipes and the sweep never recognises.
+   */
+  async saveFile(
     projectId: string,
+    boardId: string,
     filePath: string,
     content: string,
-  ): { path: string } {
+  ): Promise<{ path: string }> {
     if (!filePath.endsWith('.md')) {
-      throw new Error('Only .md files can be saved');
+      throw new BadRequestException('Only .md files can be saved');
     }
 
     if (filePath.includes('..')) {
-      throw new Error('Path traversal not allowed');
+      throw new BadRequestException('Path traversal not allowed');
     }
 
     const cleanPath = filePath.replace(/^[/\\]+/, '');
+    const refusal = boardWriteRefusal(cleanPath);
+    if (refusal) {
+      throw new BadRequestException(refusal);
+    }
 
-    const lowerPath = cleanPath.toLowerCase();
-    if (
-      lowerPath.startsWith('frontend/') ||
-      lowerPath.startsWith('backend/') ||
-      lowerPath === 'frontend' ||
-      lowerPath === 'backend'
-    ) {
-      throw new Error(
-        'Cannot save files inside frontend/ or backend/ directories',
+    const workspace = await this.boardWorkspaces.resolveBoardWorkspace(
+      projectId,
+      boardId,
+    );
+    if (workspace.clonedRepos.length === 0) {
+      throw new BadRequestException(NO_CLONED_REPO_MESSAGE);
+    }
+    let absolutePath: string;
+    try {
+      // Follows symlinks, so a link committed in a cloned repo cannot carry
+      // the write into another board's folder.
+      absolutePath = resolveSafeWritePath(workspace.root, cleanPath);
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error ? err.message : String(err),
       );
-    }
-
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
-    const absolutePath = path.resolve(workspaceRoot, cleanPath);
-
-    if (!absolutePath.startsWith(workspaceRoot)) {
-      throw new Error('Path must be within the workspace');
-    }
-
-    const dir = path.dirname(absolutePath);
-
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
     }
 
     fs.writeFileSync(absolutePath, content, 'utf-8');
@@ -677,6 +863,11 @@ export class AiService {
     return { path: cleanPath };
   }
 
+  /**
+   * Only for `streamLearnContext`, which still runs in the legacy project
+   * folder — the one place `repositoryMode` still describes the layout. Board
+   * agents are told their repositories by `boardScope` instead.
+   */
   private buildContextPrompt(
     def: ContextDocDefinition,
     project: Project,
@@ -727,7 +918,7 @@ export class AiService {
       throw new Error(`Unknown context document: ${docKey}`);
     }
 
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     const relPath = path.posix.join(CONTEXT_DIR, def.fileName);
     const absolutePath = path.join(workspaceRoot, CONTEXT_DIR, def.fileName);
 
@@ -758,16 +949,17 @@ export class AiService {
       throw new Error('Project not found');
     }
 
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     if (!fs.existsSync(workspaceRoot)) {
       throw new Error(
         'Project workspace not found. Clone the repositories first.',
       );
     }
 
+    // Project folder on purpose: the context docs move to boards in a later
+    // slice, together with the project context screen that drives them.
     const agent = await this.getOrCreateAgent(
-      projectId,
-      project.name,
+      this.projectFolderScope(projectId, project.name),
       this.configService.get<string>('LEARN_AGENT_ID', 'project-assistant'),
     );
 
@@ -792,7 +984,7 @@ export class AiService {
   }
 
   getProjectFeatures(projectId: string): { features: ProjectFeature[] } {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     const absolutePath = path.join(workspaceRoot, CONTEXT_DIR, FEATURES_FILE);
 
     if (!fs.existsSync(absolutePath)) {
@@ -819,16 +1011,16 @@ export class AiService {
       throw new Error('Project not found');
     }
 
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     if (!fs.existsSync(workspaceRoot)) {
       throw new Error(
         'Project workspace not found. Clone the repositories first.',
       );
     }
 
+    // Project folder on purpose, like `streamLearnContext`.
     const agent = await this.getOrCreateAgent(
-      projectId,
-      project.name,
+      this.projectFolderScope(projectId, project.name),
       this.configService.get<string>('LEARN_AGENT_ID', 'project-assistant'),
     );
 
@@ -1002,21 +1194,58 @@ export class AiService {
     return uniqueId(base, used);
   }
 
-  public getWorkspaceRoot(projectId: string): string {
-    return this.resolveWorkspaceRoot(projectId);
+  /**
+   * `<base>/<projectId>`, the legacy project folder. For feature
+   * documentation only, until it moves to board workspaces; nothing new
+   * should use it.
+   */
+  public getProjectFolderRoot(projectId: string): string {
+    return this.resolveProjectFolderRoot(projectId);
   }
 
+  /**
+   * An agent running in the board's workspace (its cloned repositories), as
+   * chat uses. 404 when the board is not in the project.
+   */
   public async createAgent(
+    projectId: string,
+    boardId: string,
+    agentId: string,
+  ): Promise<ConfigurableAgent> {
+    const project = await this.projectRepo.findOne({
+      where: { id: projectId },
+    });
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+    const workspace = await this.boardWorkspaces.resolveBoardWorkspace(
+      projectId,
+      boardId,
+    );
+    return this.getOrCreateAgent(
+      this.boardScope(project.name, workspace),
+      agentId,
+    );
+  }
+
+  /**
+   * An agent running in the legacy project folder. For feature
+   * documentation only, until it moves to board workspaces.
+   */
+  public async createProjectFolderAgent(
     projectId: string,
     projectName: string,
     agentId: string,
   ): Promise<ConfigurableAgent> {
-    return this.getOrCreateAgent(projectId, projectName, agentId);
+    return this.getOrCreateAgent(
+      this.projectFolderScope(projectId, projectName),
+      agentId,
+    );
   }
 
   private writeFeaturesDebug(projectId: string, raw: string): void {
     try {
-      const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+      const workspaceRoot = this.resolveProjectFolderRoot(projectId);
       const dir = path.join(workspaceRoot, CONTEXT_DIR);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
@@ -1031,7 +1260,7 @@ export class AiService {
     projectId: string,
     features: ProjectFeature[],
   ): void {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     const dir = path.join(workspaceRoot, CONTEXT_DIR);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -1059,7 +1288,7 @@ export class AiService {
     def: ContextDocDefinition,
     content: string,
   ): string {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     const dir = path.join(workspaceRoot, CONTEXT_DIR);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -1070,8 +1299,16 @@ export class AiService {
     return path.posix.join(CONTEXT_DIR, def.fileName);
   }
 
+  /**
+   * Maintains the context-docs block in the LEGACY PROJECT FOLDER's AGENTS.md
+   * only. A board root's AGENTS.md has a single owner, the board clone
+   * (`BoardCloneService.generateAgentsMd`), which rewrites it on every clone;
+   * this method never writes there, and `saveFile` / `write_document` refuse
+   * that path, so the two never fight. When the context docs move to boards
+   * the block has to become part of the clone's writer, not a second one.
+   */
   private upsertAgentsMdReference(projectId: string): void {
-    const workspaceRoot = this.resolveWorkspaceRoot(projectId);
+    const workspaceRoot = this.resolveProjectFolderRoot(projectId);
     const contextDir = path.join(workspaceRoot, CONTEXT_DIR);
     const agentsPath = path.join(workspaceRoot, 'AGENTS.md');
 
@@ -1127,16 +1364,28 @@ export class AiService {
 
   async shutdownProject(projectId: string): Promise<void> {
     const prefix = `${projectId}:`;
-    for (const [key, engine] of this.engines) {
-      if (key.startsWith(prefix)) {
-        await engine.shutdown();
-        this.engines.delete(key);
-      }
+    await this.dropCached((key) => key.startsWith(prefix));
+  }
+
+  /**
+   * Forgets every cached engine and agent built for `boardId` (keys are
+   * `${projectId}:${boardId}:${agentId}`), so the next message rebuilds its
+   * prompt from what is on disk now. Called on every board workspace change.
+   */
+  async shutdownBoard(boardId: string): Promise<void> {
+    await this.dropCached((key) => key.split(':')[1] === boardId);
+  }
+
+  private async dropCached(match: (key: string) => boolean): Promise<void> {
+    // Agents first and synchronously, so nothing new picks up a stale one
+    // while the engines below are shutting down.
+    for (const key of [...this.agents.keys()]) {
+      if (match(key)) this.agents.delete(key);
     }
-    for (const key of this.agents.keys()) {
-      if (key.startsWith(prefix)) {
-        this.agents.delete(key);
-      }
+    for (const [key, engine] of [...this.engines]) {
+      if (!match(key)) continue;
+      this.engines.delete(key);
+      await engine.shutdown();
     }
   }
 }

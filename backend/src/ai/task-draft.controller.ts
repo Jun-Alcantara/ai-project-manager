@@ -66,23 +66,15 @@ export class TaskDraftController {
   ) {}
 
   /**
-   * Writes a title, description and acceptance criteria from a rough note,
-   * plus the questions it could not settle on its own. Creates nothing — the
-   * caller decides whether to keep the draft.
-   */
-  @Post('task-draft')
-  draft(@Param('projectId') projectId: string, @Body() dto: DraftTaskDto) {
-    return this.taskDraft.draft(projectId, dto.brief, dto.attachments ?? []);
-  }
-
-  /**
    * Files the card from a note and returns it straight away; the agent writes
-   * it in the background.
+   * it in the background, reading the board's cloned repositories.
    *
-   * The opposite trade to `task-draft` above, which hands the draft back and
-   * creates nothing. Research takes minutes, so this returns in one round trip
-   * and the board is what reports the run — the card is on screen the whole
-   * time rather than a dialog nobody can navigate away from.
+   * Research takes minutes, so this returns in one round trip and the board
+   * is what reports the run — the card is on screen the whole time rather
+   * than a dialog nobody can navigate away from.
+   *
+   * 400 "This board has no repository cloned yet." when the board has no
+   * usable clone; nothing is filed, and the dialog offers create-as-is.
    */
   @Post('boards/:boardId/task-draft')
   createDrafted(

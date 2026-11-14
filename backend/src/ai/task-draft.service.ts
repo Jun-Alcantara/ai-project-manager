@@ -2,7 +2,6 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as fs from 'fs';
 import { Project } from '../entities/project.entity';
 import { AnthropicEngine } from './engine/anthropic.engine';
 import {
@@ -18,10 +17,14 @@ import {
   type CapturedDraft,
   type OpenQuestion,
 } from './tools/task-draft.tool';
-import { resolveWorkspaceRoot } from '../common/workspace-path';
 import { syncWorkspaceToDefault } from './workspace-git';
 import { GitService } from '../git/git.service';
 import { KanbanService, type TaskView } from '../kanban/kanban.service';
+import { BoardWorkspaceResolver } from '../projects/board-workspace-resolver';
+import {
+  formatBoardReposForPrompt,
+  type BoardWorkspace,
+} from '../common/board-workspace';
 
 /** A card is read in a modal. Past this it stops being a brief. */
 const MAX_DESCRIPTION_CHARS = 8000;
@@ -159,10 +162,12 @@ const SYSTEM_PROMPT = [
   'it" — that is the next stage, not yours. No build order, no schema, no API',
   'design, no file-by-file task list.',
   '',
-  'EVERY PATH RELATIVE TO THE PROJECT ROOT. `src/kanban/kanban.service.ts`,',
-  'never an absolute path and never a home directory. Your tools will hand you',
-  'absolute paths; strip the prefix before writing them down. The same goes for',
-  'localhost dev URLs and any personal directory name.',
+  'EVERY PATH RELATIVE TO THE WORKSPACE ROOT. The workspace holds one folder',
+  'per repository (listed in the prompt), so a path starts with that folder:',
+  '`api/src/kanban/kanban.service.ts`, never an absolute path and never a home',
+  'directory. Your tools will hand you absolute paths; strip the prefix before',
+  'writing them down. The same goes for localhost dev URLs and any personal',
+  'directory name.',
   '',
   '=== acceptanceCriteria — what the work is signed off against ===',
   'A "- [ ] " checklist, one list, no ## headings. Each item is something the',
@@ -216,6 +221,7 @@ export class TaskDraftService {
     private readonly configService: ConfigService,
     private readonly gitService: GitService,
     private readonly kanban: KanbanService,
+    private readonly boardWorkspaces: BoardWorkspaceResolver,
   ) {}
 
   /**
@@ -242,6 +248,15 @@ export class TaskDraftService {
     // message in the dialog the person is still looking at, not a card that
     // appears on the board and immediately fails.
     const note = this.assertDraftable(brief, attachments);
+
+    // The access check comes first, so a non-member learns nothing about the
+    // board from the workspace check below.
+    await this.kanban.getBoardSummary(projectId, boardId, userId);
+
+    // A board with nothing cloned has nothing to research, and a spec written
+    // without the code is what this feature exists not to produce. 400 before
+    // any card is filed; the dialog offers "create the task as is" instead.
+    await this.boardWorkspaces.requireClonedWorkspace(projectId, boardId);
 
     const task = await this.kanban.createDraftingTask(
       projectId,
@@ -273,7 +288,13 @@ export class TaskDraftService {
     attachments: DraftAttachment[],
   ): Promise<void> {
     try {
-      const draft = await this.draft(projectId, brief, attachments);
+      // Read again rather than reused from the request: a re-clone started in
+      // between would have wiped the folders it described.
+      const workspace = await this.boardWorkspaces.requireClonedWorkspace(
+        projectId,
+        boardId,
+      );
+      const draft = await this.draft(workspace, brief, attachments);
       await this.kanban.applyDraft(boardId, taskId, draft);
     } catch (err) {
       const message =
@@ -293,7 +314,7 @@ export class TaskDraftService {
     }
   }
 
-  /** The limits both draft paths share. Returns the trimmed note. */
+  /** The note and attachment limits. Returns the trimmed note. */
   private assertDraftable(
     brief: string,
     attachments: DraftAttachment[],
@@ -315,20 +336,26 @@ export class TaskDraftService {
     return note;
   }
 
-  async draft(
-    projectId: string,
+  /** Writes the draft against a board workspace with at least one clone. */
+  private async draft(
+    workspace: BoardWorkspace,
     brief: string,
     attachments: DraftAttachment[] = [],
   ): Promise<TaskDraft> {
     const note = this.assertDraftable(brief, attachments);
 
     const project = await this.projectRepo.findOne({
-      where: { id: projectId },
+      where: { id: workspace.projectId },
     });
 
     const parsed = await this.ask(
-      projectId,
-      this.buildPrompt(note, project?.name ?? 'this project', attachments),
+      workspace,
+      this.buildPrompt(
+        note,
+        project?.name ?? 'this project',
+        workspace,
+        attachments,
+      ),
     );
 
     return {
@@ -346,9 +373,18 @@ export class TaskDraftService {
   private buildPrompt(
     note: string,
     projectName: string,
+    workspace: BoardWorkspace,
     attachments: DraftAttachment[],
   ): string {
-    const parts: string[] = [`Project: ${projectName}`];
+    const parts: string[] = [
+      `Project: ${projectName}`,
+      `Board: ${workspace.boardName}`,
+      '\n## Repositories in this workspace\n' +
+        'The workspace root holds one folder per repository. Every path you' +
+        ' read or write down is relative to the workspace root and starts' +
+        ' with one of these folders.\n\n' +
+        formatBoardReposForPrompt(workspace.repos),
+    ];
 
     if (attachments.length > 0) {
       // Named, not linked: the model cannot see an image, and a url it was
@@ -368,42 +404,34 @@ export class TaskDraftService {
     return parts.join('\n');
   }
 
-  private async ask(projectId: string, prompt: string): Promise<CapturedDraft> {
+  private async ask(
+    workspace: BoardWorkspace,
+    prompt: string,
+  ): Promise<CapturedDraft> {
     const apiKey =
       this.configService.get<string>('ANTHROPIC_API_KEY', '') ||
       this.configService.get<string>('DEEPSEEK_API_KEY', '');
 
-    const workspaceRoot = resolveWorkspaceRoot(
-      this.configService.get<string>('WORKSPACE_ROOT'),
-      projectId,
+    // The spec has to describe the code as it stands on the mainline. These
+    // clones are shared and read-only, so whatever is in the tree is a
+    // leftover — a branch checked out for an older question, a half-applied
+    // change — and a ticket written against that is a ticket about a state
+    // nobody else can see. Each cloned repository folder is synced on its
+    // own; the board root is not a repository and is never touched. Never
+    // throws; a repo that will not sync is read as it last stood and said so
+    // in the log.
+    const synced = await syncWorkspaceToDefault(
+      workspace.root,
+      (origin) => this.gitService.authenticatedUrlForRemote(origin),
+      workspace.clonedRepos.map((repo) => repo.folder!),
     );
-
-    // A project whose repositories have never been cloned still gets a draft —
-    // just one written from the note alone. Handing the engine file tools
-    // pointed at a directory that isn't there only buys failed tool calls.
-    const hasWorkspace = fs.existsSync(workspaceRoot);
-    if (!hasWorkspace) {
+    const stale = synced.filter((repo) => !repo.upToDate);
+    if (stale.length > 0) {
       this.logger.warn(
-        `No workspace at ${workspaceRoot}; drafting from the note alone.`,
+        `Drafting against stale checkouts: ${stale
+          .map((repo) => `${repo.repo} (${repo.error ?? 'unknown'})`)
+          .join('; ')}`,
       );
-    } else {
-      // The spec has to describe the code as it stands on the mainline. These
-      // clones are shared and read-only, so whatever is in the tree is a
-      // leftover — a branch checked out for an older question, a half-applied
-      // change — and a ticket written against that is a ticket about a state
-      // nobody else can see. Never throws; a repo that will not sync is read
-      // as it last stood and said so in the log.
-      const synced = await syncWorkspaceToDefault(workspaceRoot, (origin) =>
-        this.gitService.authenticatedUrlForRemote(origin),
-      );
-      const stale = synced.filter((repo) => !repo.upToDate);
-      if (stale.length > 0) {
-        this.logger.warn(
-          `Drafting against stale checkouts: ${stale
-            .map((repo) => `${repo.repo} (${repo.error ?? 'unknown'})`)
-            .join('; ')}`,
-        );
-      }
     }
 
     const { tool: submitTool, captured } = createTaskDraftCapture();
@@ -411,24 +439,22 @@ export class TaskDraftService {
     // Read-only, matching the comment AI: drafting inspects the project, it
     // does not change it. `web_fetch` is here so a note that quotes a link —
     // an error page, a doc, a vendor changelog — can be followed.
-    const readTools = hasWorkspace
-      ? [
-          readFileTool,
-          readFilesTool,
-          listDirectoryTool,
-          searchCodeTool,
-          listImportsTool,
-          webFetchTool,
-        ]
-      : [webFetchTool];
+    const readTools = [
+      readFileTool,
+      readFilesTool,
+      listDirectoryTool,
+      searchCodeTool,
+      listImportsTool,
+      webFetchTool,
+    ];
 
     const engine = new AnthropicEngine({
       apiKey,
       baseUrl: this.configService.get<string>('ANTHROPIC_BASE_URL'),
       model: this.configService.get<string>('AI_MODEL', 'deepseek-v4-pro'),
       tools: [...readTools, submitTool],
-      workspaceRoot,
-      projectId,
+      workspaceRoot: workspace.root,
+      projectId: workspace.projectId,
       maxTurns: MAX_RESEARCH_TURNS,
       finalTurnTool: submitTool.name,
     });
